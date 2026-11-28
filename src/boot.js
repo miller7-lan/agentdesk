@@ -7,6 +7,11 @@
 // 3.3s  a greeting with the real connection state; 3.5s each logo's face shows that member's real state
 // 5.0s  everything dissolves into the app (or offers retry / offline when the cloud is unreachable)
 // The SVG mark and text are animated by boot.css; this file draws the light, the members and their trails.
+//
+// When the anime intro (src/intro/) is available it replaces the sequence above (see startIntro): it plays its
+// shared opening while the connection is checked, then branches on the real result. Online, it dives through the
+// lead's portal and opens a hole of light onto the app itself; offline, it ends on its own retry / offline buttons.
+// Reduced motion, or an intro that fails to load, falls back to the sequence above.
 (function () {
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
@@ -38,6 +43,9 @@
 
   let run;
   let exitTimer;
+  const INTRO_SRC = 'intro/index.html?embed=1&drive=host&bg=transparent';
+  const INTRO_LOAD_TIMEOUT = 3000;
+  let introBroken = false;
 
   function size() {
     const width = innerWidth;
@@ -233,8 +241,7 @@
     return hour < 5 ? '夜深了' : hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : hour < 23 ? '晚上好' : '夜深了';
   }
 
-  function status(data) {
-    const element = $('bootGreet');
+  function statusOf(data) {
     const agents = data.nodes.filter((node) => node.id !== 'local');
     const checked = agents.every((node) => Number.isFinite(node.at));
     let text;
@@ -248,6 +255,12 @@
       text = greeting() + '，' + ready + ' 位成员已就位';
       warn = ready === 0;
     }
+    return { text, warn };
+  }
+
+  function status(data) {
+    const element = $('bootGreet');
+    const { text, warn } = statusOf(data);
     const key = text + warn;
     if (element.dataset.key === key) return;
     element.dataset.key = key;
@@ -262,11 +275,14 @@
     clearTimeout(run.timer);
     clearTimeout(run.moodTimer);
     run.cancelChecks();
+    if (run.onMessage) removeEventListener('message', run.onMessage);
+    const intro = run.intro;
     run = null;
     const hide = () => {
       root.dataset.bootplay = 'no';
       delete root.dataset.boot;
-      boot.classList.remove('leaving', 'run', 'still');
+      intro?.remove();
+      boot.classList.remove('leaving', 'run', 'still', 'intro', 'entered');
       $('input')?.focus({ preventScroll: true });
     };
     if (fade && !motion.matches) {
@@ -278,11 +294,15 @@
   function start() {
     finish();
     clearTimeout(exitTimer);
-    boot.classList.remove('leaving', 'run', 'still');
+    boot.classList.remove('leaving', 'run', 'still', 'intro', 'entered');
     actions.hidden = true;
     root.dataset.bootplay = 'yes';
     root.dataset.boot = 'playing';
     $('bootBuild').textContent = 'V' + (window.desk.system.version || '');
+    if (!motion.matches && !introBroken) {
+      startIntro();
+      return;
+    }
     const word = $('bootWord');
     word.replaceChildren(...[...'AgentDesk'].map((letter, i) => {
       const span = document.createElement('span');
@@ -334,6 +354,69 @@
     active.timer = setTimeout(end, quick ? 1000 : DURATION * 1000);
   }
 
+  // The anime intro runs in an iframe over the app. It tells us where it is (ready / handoff / done / fail / retry /
+  // offline) and we feed it the real connection state; see the protocol at the top of src/intro/v2.js.
+  function startIntro() {
+    boot.classList.add('intro');
+    const frame = document.createElement('iframe');
+    frame.className = 'boot-intro';
+    frame.title = 'AgentDesk 开场动画';
+    frame.setAttribute('allow', 'autoplay');
+    frame.src = INTRO_SRC;
+    boot.prepend(frame);
+    const active = { intro: frame, data: feed.buildBootData(), cancelChecks: () => {} };
+    run = active;
+    const send = (cmd, extra = {}) => frame.contentWindow?.postMessage({ type: 'agentdesk-intro-cmd', cmd, ...extra }, '*');
+    active.send = send;
+    const report = (data) => {
+      active.data = data;
+      status(data);
+      send('status', statusOf(data));
+      // The intro only takes the result before its branch point, so later changes cannot flip a played ending.
+      if (!data.pending) send('result', { online: !data.offline });
+    };
+    const check = () => {
+      active.cancelChecks();
+      active.cancelChecks = feed.collect(window.desk, report);
+      report(active.data);
+    };
+    // Never leave the user staring at a blank overlay: if the intro has not said hello in time, play the classic one.
+    active.timer = setTimeout(() => {
+      if (run !== active || active.ready) return;
+      introBroken = true;
+      start();
+    }, INTRO_LOAD_TIMEOUT);
+    active.onMessage = (event) => {
+      if (event.source !== frame.contentWindow || event.data?.type !== 'agentdesk-intro' || run !== active) return;
+      switch (event.data.state) {
+        case 'ready':
+          active.ready = true;
+          clearTimeout(active.timer);
+          frame.focus();
+          check();
+          break;
+        case 'handoff':   // through the portal: the hole of light now shows the real app underneath
+          boot.classList.add('entered');
+          root.dataset.bootEnter = '';
+          setTimeout(() => delete root.dataset.bootEnter, 900);
+          break;
+        case 'done':
+          finish();
+          break;
+        case 'retry':
+          // Forget the old result first, or it would be replayed straight back and lock the same ending again.
+          active.data = { ...active.data, pending: true, offline: false };
+          send('rewind');
+          check();
+          break;
+        case 'offline':
+          finish(true);
+          break;
+      }
+    };
+    addEventListener('message', active.onMessage);
+  }
+
   window.__boot = {
     skip: () => finish(),
     replay: start,
@@ -342,6 +425,7 @@
     // Stops the sequence at t seconds, for screenshots and design review.
     freeze(t) {
       if (!run) return;
+      if (run.intro) { run.send('freeze', { t }); return; }
       cancelAnimationFrame(run.frame);
       clearTimeout(run.timer);
       for (const animation of boot.getAnimations({ subtree: true })) {
@@ -353,16 +437,18 @@
       draw(t);
     },
   };
-  $('bootSkip').addEventListener('click', () => finish());
+  // With the intro, skipping jumps it ahead (online: straight to the dive through the portal) instead of cutting away.
+  const skip = () => (run?.intro ? run.send('skip') : finish());
+  $('bootSkip').addEventListener('click', skip);
   $('bootOffline').addEventListener('click', () => finish());
   $('bootRetry').addEventListener('click', start);
-  boot.addEventListener('dblclick', () => finish());
+  boot.addEventListener('dblclick', skip);
   document.addEventListener('keydown', (event) => {
     if (!run || !['Escape', 'Enter', ' '].includes(event.key)) return;
     if (!actions.hidden && event.key !== 'Escape' && event.target.closest('#bootActions button')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    finish();
+    skip();
   }, true);
   if (root.dataset.bootplay === 'yes') start();
 })();

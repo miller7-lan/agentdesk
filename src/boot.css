@@ -78,3 +78,21 @@ html[data-bootplay="yes"] #boot { display: block; }
 .boot.still .boot-tile, .boot.still .boot-cursor, .boot.still .boot-word span, .boot.still .boot-greet, .boot.still .boot-foot { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .boot, .boot-stage { transition: none; } }
 @media (max-height: 520px) { .boot-greet { display: none; } }
+
+/* Anime intro (src/intro/, driven by startIntro in boot.js): an iframe over the whole window. Black until the dive
+   through the portal so the app never flashes through while it loads; transparent afterwards, when the intro's hole
+   of light opens onto the app beneath. */
+.boot.intro { background: #000; }
+.boot.intro.entered { background: transparent; }
+.boot.intro canvas#bootCanvas, .boot.intro .boot-stage { display: none; }
+.boot-intro { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; }
+.boot.intro .boot-foot { animation: boot-fade .6s ease .9s forwards; }
+.boot.intro .boot-skip { color: rgba(255, 255, 255, .72); text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
+.boot.intro .boot-skip:hover, .boot.intro .boot-skip:focus-visible { color: #fff; background: rgba(0, 0, 0, .35); }
+.boot.intro #bootBuild { color: rgba(255, 255, 255, .5); }
+.boot.intro.entered .boot-foot { opacity: 0 !important; transition: opacity .2s; }
+
+/* through the portal: the app settles from slightly enlarged and blurred, as if stepping out of the light */
+html[data-boot-enter] .titlebar, html[data-boot-enter] .workbench { animation: boot-enter .75s cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes boot-enter { from { transform: scale(1.04); filter: blur(6px); } to { transform: none; filter: none; } }
+@media (prefers-reduced-motion: reduce) { html[data-boot-enter] .titlebar, html[data-boot-enter] .workbench { animation: none; } }
