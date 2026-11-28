@@ -2,6 +2,15 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-29 04:20（北京时间）· 0.5.14：二次元开场动画 + 白色新图标
+
+- 用户在 Mac 上和 Claude Code（AgentDesk CLI 单聊）设计的新开场：三格漫画（Gemini 哈基米、GPT 龙娘、Grok Ani）+ Claude 大小姐统领，分成功/失败结局；素材在 src/intro/（约 29MB，视频已去水印、只自用不标注 AI 生成）。改动从 Mac 的 ~/AgentDeskWorkspace/agentdesk 未提交工作区搬到 main。
+- boot.js：动画放在 iframe 里替换原启动动画，边播边检测连接。连上 → 冲进光环、白光圆洞里露出真实界面（界面从放大+模糊收回）；连不上 → 故障结局 + 重试 / 离线进入；检测中 → 停在抬手循环并显示真实状态。双击 / Esc 跳过（在线时跳到冲门）。减少动态效果或 3 秒内动画未就绪 → 退回原启动动画。
+- 图标改白色调：白底圆角 + 青蓝菱形 >_ + 四角 Claude/Gemini/Codex/Grok 色点；32px 以下用 icon-small.svg 简化版。
+- 本次另修：Grok 不破框时不再去加载不存在的 grok_matte.webm（之前报 404）。
+- 验证：npm test 659 通过 0 失败；VPS2 上 xvfb 里用真实 Electron 启动：iframe 在 CSP 下加载、就绪握手成功（未退回旧动画）、三格与破框渲染正常。VPS2 无 GPU、3 核被软件渲染占满，无法验证播放节奏和穿门结局，需真机看。为此 VPS2 装了 libgtk-3-0t64 等运行库。VPS2 服务无改动。
+- 回滚：客户端装回 0.5.13。
+
 ## 2026-11-29 01:30（北京时间）· 0.5.13：CLI 单聊列表更新/重开后丢失
 
 - 现象（用户 Mac，01:03 换装 0.5.12 后）：种子项目下没删的 Codex/Claude/Antigravity 三个 CLI 单聊都不见了，只剩一个新开的 Codex。Mac localStorage 的 leveldb 日志里能看到原来三条，之后被只含新 Codex 的列表覆盖；VPS2 cli-chats/mac/chats/ 里三条会话记录都在。
