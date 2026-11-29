@@ -100,8 +100,8 @@ async function main([socketPath, command, id, argument, ...rest]) {
       ...(flags.arm !== undefined && { arm: flags.arm }),
     } });
   }
-  if (['status', 'cancel', 'apply', 'reconcile'].includes(command) && id) {
-    return send({ kind: 'task.status', task_id: id, body: { operation: command, after: Number(argument) || 0 } });
+  if (['status', 'cancel', 'apply', 'continue_review', 'reconcile'].includes(command) && id) {
+    return send({ kind: 'task.status', task_id: id, body: { operation: command, ...(command === 'continue_review' && { reply: argument }), after: Number(argument) || 0 } });
   }
   if (command === 'route' && ['ssh', 'relay'].includes(id)) {
     return send({ kind: 'task.status', task_id: randomUUID(), body: { operation: 'select_route', route: id } });

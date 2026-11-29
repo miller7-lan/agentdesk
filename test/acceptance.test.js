@@ -197,6 +197,9 @@ test('a crash while awaiting acceptance resumes the queued acceptance step', asy
         attempts: 0, dependsOn: ['edit'], prompt: 'You are the lead accepting this task.' },
     ],
   };
+  const tree = path.join(dir, 'worktrees', id);
+  await fs.mkdir(tree, { recursive: true });
+  await fs.writeFile(path.join(tree, 'edit.patch'), 'diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-base\n+edited\n');
   scheduler.store.saveTask(task, { state: 'awaiting_acceptance', detail: 'acceptance_started' });
   scheduler.tasks.set(id, task);
   const recovered = new Scheduler({
@@ -237,4 +240,55 @@ test('invalid acceptance settings are rejected', async (t) => {
   const { dir, mirror } = await repository(t);
   assert.throws(() => schedulerFor(dir, mirror, async () => ({ output: 'x' }), { mode: 'sure' }), /invalid_acceptance/);
   assert.throws(() => schedulerFor(dir, mirror, async () => ({ output: 'x' }), { mode: 'auto', maxRework: 9 }), /invalid_acceptance/);
+});
+test('planned acceptance sees each revision and the owner can continue a capped task', async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const seen = [];
+  let version = 0;
+  const scheduler = schedulerFor(dir, mirror, async ({ name, cwd, prompt }) => {
+    const file = path.join(cwd, 'README.md');
+    if (name === 'claude') {
+      seen.push(await fs.readFile(file, 'utf8'));
+      if (seen.length >= 4) assert.match(prompt, /check delivery/);
+      return { output: verdict(seen.length === 5 ? 'accept' : 'rework') };
+    }
+    await fs.writeFile(file, String(++version));
+    return { output: 'edited' };
+  });
+  t.after(() => scheduler.store.close());
+  const task = writerTask(scheduler, head);
+  task.planRaw = JSON.stringify([...JSON.parse(task.planRaw),
+    { id: 'accept', capability: 'accept', prompt: 'inspect', dependsOn: ['edit'] }]);
+  const run = () => scheduler.run(task, new AbortController().signal);
+  await run();
+  assert.deepEqual(seen, ['1', '2', '3']);
+  assert.equal(task.detail, 'acceptance_limit');
+  scheduler.pump = () => {};
+  task.group = 'room';
+  const frame = { kind: 'task.status', task_id: randomUUID(), body: { operation: 'start_plan',
+    group: 'room', workspace: 'mac', replyTo: task.id, prompt: 'check delivery' } };
+  assert.equal(scheduler.control(frame, 'admin').id, task.id);
+  assert.equal(scheduler.control(frame, 'admin').id, task.id);
+  assert.deepEqual(task.userMessages, ['check delivery']);
+  await run();
+  assert.deepEqual(seen, ['1', '2', '3', '3', '4']);
+  assert.equal(task.detail, 'patches_ready');
+});
+
+test('group replies feed earlier results to the model within the same conversation only', async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  let captured;
+  const scheduler = schedulerFor(dir, mirror, async ({ prompt }) => { captured = prompt; return { output: 'done' }; });
+  t.after(() => scheduler.store.close());
+  const parent = writerTask(scheduler, head, 'prior request');
+  parent.group = 'room';
+  parent.steps = [{ output: 'prior result' }];
+  const child = scheduler.submit(randomUUID(), { workspace: 'mac', group: 'room', mode: 'chat', provider: 'codex', prompt: 'continue', replyTo: parent.id });
+  child.base = head;
+  await scheduler.run(child, new AbortController().signal);
+  assert.match(captured, /prior request/);
+  assert.match(captured, /prior result/);
+  for (const field of ['workspace', 'owner', 'group', 'project']) {
+    assert.deepEqual(scheduler.groupConversation({ ...child, [field]: 'other' }), []);
+  }
 });

@@ -369,9 +369,31 @@ class Scheduler {
     return this.router.availableRoles();
   }
 
+  groupConversation(task) {
+    const turns = [];
+    const seen = new Set([task.id]);
+    let previous = this.tasks.get(task.replyTo);
+    while (task.group && previous && turns.length < 8 && !seen.has(previous.id) &&
+        previous.group === task.group && previous.project === task.project &&
+        previous.workspace === task.workspace && previous.owner === task.owner) {
+      seen.add(previous.id);
+      const last = previous.steps?.filter((item) => item.output).at(-1);
+      turns.unshift({ request: clip(previous.prompt, 800), state: previous.detail || previous.state,
+        replies: [...(previous.groupPlan?.rounds || []).map((item) => item.reply),
+          ...(previous.userMessages || [])].filter(Boolean).slice(-3).map((text) => clip(text, 300)),
+        plan: clip(previous.groupPlan?.rounds?.at(-1)?.summary || '', 500),
+        result: clip(last?.output || '', 900), acceptance: clip(previous.acceptance?.summary || '', 500) });
+      previous = this.tasks.get(previous.replyTo);
+    }
+    return turns;
+  }
+
   // Runs one CLI call. When the CLI reports an expired login or an exhausted quota, the CLI is set aside
   // for a while and the step moves to the next candidate for its capability. Every move is recorded.
   async execute(task, step, folder, signal, prompt) {
+    const history = this.groupConversation(task);
+    if (history.length) prompt = 'Earlier conversation in this group (historical context):\n' +
+      JSON.stringify(history) + '\n\nCurrent instruction:\n' + prompt;
     for (;;) {
       try {
         const result = await this.invoke(task, step, folder, signal, prompt);
@@ -2782,7 +2804,7 @@ event(task, state, detail) {
     // would ask the lead the same question over the same tree for no new evidence.
     const planned = [...task.steps].reverse().find((step) => step.capability === 'accept' &&
       !this.isAcceptStep(step) && step.state === 'completed' && step.verdict);
-    if (planned && task.acceptance?.stepId !== planned.id) return this.handleAcceptance(task, planned);
+    if (planned && !task.acceptance) return this.handleAcceptance(task, planned);
     const acceptSteps = task.steps.filter((step) => this.isAcceptStep(step));
     const pending = acceptSteps.find((step) => ['queued', 'running'].includes(step.state));
     if (pending) {
@@ -2800,7 +2822,7 @@ event(task, state, detail) {
       if (task.acceptance.verdict === 'limit') return 'limit';
       // A rework that already ran falls through to a fresh acceptance round.
     }
-    if (!this.acceptanceRequired(task)) {
+    if (!task.reviewContinuation && !this.acceptanceRequired(task)) {
       this.save(task, task.state, 'acceptance_skipped');
       return 'accept';
     }
@@ -2816,6 +2838,7 @@ event(task, state, detail) {
       dependsOn: task.steps.filter((item) => !this.isAcceptStep(item) && item.state === 'completed').map((item) => item.id),
       prompt: 'You are the lead accepting this task. Decide whether the work satisfies the request and the plan.',
       brief: buildAcceptanceBrief(task),
+      ...(task.reviewContinuation?.reply && { guidance: [{ text: task.reviewContinuation.reply }] }),
     };
     task.steps.push(step);
     task.stage = 'awaiting_acceptance';
@@ -2853,7 +2876,7 @@ event(task, state, detail) {
       return 'accept';
     }
     if (verdict.verdict === 'rework') {
-      if ((task.reworkRounds || 0) >= this.acceptance.maxRework) {
+      if ((task.reworkRounds || 0) >= (task.authorizedReworkLimit ?? this.acceptance.maxRework)) {
         task.acceptance.verdict = 'limit';
         this.save(task, 'needs_review', 'acceptance_limit');
         return 'limit';
@@ -2955,8 +2978,9 @@ event(task, state, detail) {
       if (!sharedWriter?.write) throw new Error('invalid_rework_target');
     }
     const reviewOnly = task.mode === 'review_only';
-    const readonlyStep = step.capability === 'review' && Boolean(sharedWriter || reviewOnly);
-    const treeStep = step.worktreeStep || sharedWriter?.worktreeStep || sharedWriter?.id || step.id;
+    const acceptanceTree = step.capability === 'accept' && !reviewOnly;
+    const readonlyStep = acceptanceTree || step.capability === 'review' && Boolean(sharedWriter || reviewOnly);
+    const treeStep = acceptanceTree ? step.id : step.worktreeStep || sharedWriter?.worktreeStep || sharedWriter?.id || step.id;
     const folder = path.join(root, treeStep);
     await this.ensureWorktree(repo, folder, task, { id: treeStep }, signal);
     if (treeStep !== step.id) step.worktreeStep = treeStep;
@@ -2964,6 +2988,15 @@ event(task, state, detail) {
       .map((dep) => ({ id: dep.id, output: dep.output?.slice(0, 4000), paths: dep.paths?.slice(0, 50),
         patch: dep.paths?.length ? path.join(root, dep.id + '.patch') : undefined,
       }));
+    if (acceptanceTree) {
+      // Each acceptance owns its disposable tree, including after a process restart.
+      await git(folder, ['reset', '--hard', task.base], signal);
+      await git(folder, ['clean', '-fdx'], signal);
+      const patches = task.steps.filter((item) => item.state === 'completed' && item.write && item.paths?.length && !item.supersededBy);
+      for (const writer of patches) {
+        await git(folder, ['apply', '--index', '--binary', path.join(root, writer.id + '.patch')], signal);
+      }
+    }
     if (reviewOnly) {
       const patch = path.join(root, 'review-input.patch');
       await git(folder, ['reset', '--hard', task.base], signal);
@@ -3968,6 +4001,22 @@ event(task, state, detail) {
     return this.status(task.id);
   }
 
+  continueReview(task, reply, requestId) {
+    if (task?.state !== 'needs_review' || !['acceptance_limit', 'acceptance_unparseable'].includes(task.detail) ||
+        task.pendingRequest || task.applied || this.running.has(task.id)) throw new Error('review_not_resumable');
+    const last = task.steps.filter((step) => step.capability === 'accept' && step.state === 'completed').at(-1);
+    if (!last) throw new Error('missing_acceptance');
+    task.reviewContinuation = { reply: clip(String(reply || ''), 12000), at: new Date(this.now()).toISOString() };
+    if (requestId) (task.continuationRequests ||= []).push(requestId);
+    if (task.reviewContinuation.reply) (task.userMessages ||= []).push(task.reviewContinuation.reply);
+    task.authorizedReworkLimit = (task.reworkRounds || 0) + 1;
+    task.acceptance = { stepId: last.id, verdict: 'recheck' };
+    task.stage = 'awaiting_acceptance';
+    this.save(task, 'queued', 'manual_review_continued');
+    this.pump();
+    return this.status(task.id);
+  }
+
   control(frame, route) {
     const { task_id: id, body } = frame;
     if (!taskIdPattern.test(id)) throw new Error('invalid_task_id');
@@ -3993,6 +4042,16 @@ event(task, state, detail) {
       if (named && body.project !== undefined && !this.isProjectMember(body.project, named)) throw new Error('project_access_denied');
       if (broadcast) return this.broadcast(id, body);
       const existing = this.tasks.get(id);
+      const parent = this.tasks.get(body.replyTo);
+      if (startPlan && !existing && body.group && parent?.group === body.group &&
+          parent.workspace === body.workspace && parent.project === body.project &&
+          parent.owner === this.ownerOf(body.workspace) && (!body.mode || body.mode === 'normal') &&
+          !body.attachments?.length && !body.provider) {
+        if (parent.continuationRequests?.includes(id)) return this.status(parent.id);
+        if (parent.state === 'needs_review' && ['acceptance_limit', 'acceptance_unparseable'].includes(parent.detail)) {
+          return this.continueReview(parent, body.prompt, id);
+        }
+      }
       const groupPlan = startPlan || Boolean(named && (!existing || existing.groupPlan));
       return this.status(this.submit(id, body, groupPlan).id);
     }
@@ -4194,6 +4253,10 @@ event(task, state, detail) {
       if (!owner) throw new Error('task_access_denied');
       if (typeof body.stepId !== 'string' || !/^[\w-]{1,64}$/.test(body.stepId)) throw new Error('invalid_step');
       return this.stopStep(task, body.stepId);
+    }
+    if (body.operation === 'continue_review') {
+      if (!owner) throw new Error('task_access_denied');
+      return this.continueReview(task, body.reply);
     }
     if (body.operation === 'reconcile') {
       if (!owner) throw new Error('task_access_denied');
