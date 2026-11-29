@@ -135,6 +135,12 @@ test('a step marked usesBrief receives a summary, not upstream raw output', asyn
   });
   const original = task();
   original.base = head;
+  const tree = path.join(dir, 'worktrees', original.id);
+  await fs.mkdir(tree, { recursive: true });
+  await fs.mkdir(path.join(workspace, 'src'));
+  for (const file of original.steps[0].paths) await fs.writeFile(path.join(workspace, file), 'fixture');
+  git(workspace, 'add', 'src');
+  await fs.writeFile(path.join(tree, 'edit.patch'), git(workspace, 'diff', '--cached', '--binary') + '\n');
   original.steps[1].state = 'completed';
   original.steps.push({
     id: 'accept', role: 'claude', capability: 'accept', write: false, usesBrief: true, state: 'queued',
