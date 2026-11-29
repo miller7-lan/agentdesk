@@ -7,6 +7,7 @@ Electron 桌面端（Windows、macOS）+ VPS2 上的编排主控（任意组员�
 - **把各端升级到最新版本**：按 `docs/UPGRADE-2026-11.md` 逐项执行；交给本机 agent 的现成提示在 `docs/UPGRADE-PROMPTS.md`（Mac 负责 VPS2 和 Mac，Windows 只负责 Windows）。
 - **2026-11-22 上线（权限统一、Mac 原生单聊）**：VPS2、Mac、Windows 各自要做的事和 Antigravity 待改项见 `docs/ROLLOUT-2026-11-22.md`。
 - 当前定下的方向、未验收项和下一步见 `docs/UPDATE-DIRECTION.md`；改群聊行为前先读。
+- CLI 单聊「转交」（额度用完时换 AI 接着做）的架构与实施方案：`docs/CLI-HANDOFF.md`（未实现）。
 - 分工和额度规则在 `orchestrator/routing.js`；组长可以是任意组员、任意模型（`groupFeatures.anyLead: true`，VPS2 已开），Claude 也可以干组员的活；关掉这个开关才回到「Claude 只做规划、诊断、验收」。
 - 真实 IP、私钥、令牌、密码只放在各端配置或 GitHub secret 里，仓库只放 `*.example.json`。
 - 用户界面文字和文档用中文。
