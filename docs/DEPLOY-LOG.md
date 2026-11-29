@@ -2,6 +2,16 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-29 22:15（北京时间）· 0.5.17：群聊完整落地（非 Git 项目、缺 Git、组长直接答复）
+
+- 起因：win3 群聊项目「测试」（win3-2，目录 G:\桌面\agentdesk项目）提问「我该怎么做」直接失败：先 git_status_failed（镜像为空 → restoreDeletedRepository 调 git_baseline），「让组长重新来」又 project_snapshot_failed。群聊在组长开始前硬性要求本机项目是有提交的 Git 仓库且装了 Git。
+- Bridge（客户端，Mac/Windows 共用）：新 orchestrator/project-git.js；`git_project_check`（只读体检）、`git_init_project`（需 confirmed，git init + 默认 .gitignore + AgentDesk 身份初始提交，>5000 文件或 200MB、在别的仓库里拒绝）、`git_install`（winget Git.Git / xcode-select --install）；git 不在 PATH 时查常见安装位置，ENOENT → git_missing。service.js 白名单加 project_prepare（超时 700s）。
+- 主控：规划前先体检；项目没准备好 → 组长在空提交（refs/agentdesk/empty）上规划，可返回 `{answer}` 直接答复（completed/answered）；需要动项目 → 轮次带 action init_git/install_git，等用户点按钮（control `project_prepare`：init/install/skip）。快照类错误改成中文提问轮次而非 failed。replyTo 的新任务带 previousAttempt 给组长诊断。合入了已在线但未进 main 的 codex/group-rework-loop（a46196b）。
+- 客户端界面：组长答复气泡（Markdown + 复制）、初始化/安装/直接回答按钮、约 50 条错误码中文说明。
+- VPS2：scheduler.js、service.js、windows.js、project-git.js 已于 22:11 复制到 /opt/agentdesk-orchestrator 并重启（备份 *.bak-20261129-landing）。旧 Bridge 不认识体检请求时按原流程走。
+- 验证：npm test 672 通过（新增 test/group-landing.test.js 10 项）；本机用 WindowsOperations 对非 Git 中文目录实测体检 → 拒绝未确认初始化 → 初始化 → 快照成功，缺 Git 报 git_missing。win3 实机待更新后验证。
+- 回滚：VPS2 把 *.bak-20261129-landing 拷回并删 project-git.js 后重启；客户端装回 0.5.16。
+
 ## 2026-11-29 12:30（北京时间）· 0.5.16：开场动画不卡顿 + 白光从中心散开进入程序
 
 - 用户在 Mac 装 0.5.15 后反馈：视频卡卡的；最后程序页面出现太生硬，希望光从中间向周边扩散显现；可以慢一点但不能卡。
