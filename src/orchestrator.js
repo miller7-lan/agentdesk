@@ -45,7 +45,43 @@ window.__groupReady = (async () => {
     plan_failed: '组长规划没成功，已说明原因；直接回复就会重新规划。',
     plan_failed_repeatedly: '组长连续多次没能规划出来，请换个说法重新描述任务。',
     invalid_plan: '组长给出的方案格式不对。',
-    invalid_workspace_baseline: '读不到本机项目的 Git 版本（项目目录不是 Git 仓库，或 Bridge 没连上）。',
+    invalid_workspace_baseline: '本机返回的项目 Git 版本不对。请确认项目文件夹是 Git 仓库并且有提交，然后让组长重新来。',
+    git_status_failed: '读不到本机项目的 Git 状态：项目文件夹可能还不是 Git 仓库、还没有提交，或这台电脑没装 Git。点「让组长重新来」，组长会先检查并给出「初始化项目」/「安装 Git」按钮。',
+    git_missing: '这台电脑还没装 Git，组长没法读取和修改项目。点「安装 Git」，或选「不用项目，直接回答」。',
+    project_not_git: '项目文件夹还不是 Git 仓库：点「初始化项目」就能让组长交付改动，或选「不用项目，直接回答」。',
+    project_inside_other_repo: '项目文件夹在另一个 Git 仓库里面：请把项目设为那个仓库的根目录，或把文件夹移出来。',
+    project_check_failed: '读取本机项目时遇到问题，组长已说明怎么处理；处理好后直接回复就会重新开始。',
+    project_initializing: '正在本机初始化项目（建立 Git 记录并提交当前文件）……',
+    project_initialized: '项目已初始化，组长重新规划。',
+    project_init_failed: '初始化项目没成功，原因见上；可以再点一次，或选「不用项目，直接回答」。',
+    project_init_too_large: '项目文件夹太大（超过 5000 个文件或 200 MB），不适合自动初始化。请换成真正的项目目录，或自己 git init 后把大文件加进 .gitignore。',
+    git_installing: '正在这台电脑上安装 Git（Windows 用 winget，最多几分钟）……',
+    git_installed: 'Git 已装好，组长重新规划。',
+    git_install_started: '已打开系统的命令行工具安装窗口：装好后再点一次「安装 Git」，就会继续。',
+    git_install_failed: 'Git 没装成功：可以再试一次，或到 https://git-scm.com 下载安装后再点「安装 Git」。',
+    git_install_unavailable: '这台电脑没有 winget，没法自动安装：请到 https://git-scm.com 下载安装 Git，然后再点「安装 Git」。',
+    answered: '组长已直接答复。',
+    plan_needs_project: '组长认为这件事需要动项目文件，等你准备好项目或补充说明。',
+    project_sync_failed: '把本机的新提交同步到主控时失败：请确认项目仓库完好（git status 能正常运行），然后让组长重新来。',
+    review_snapshot_failed: '读取本机改动给审查用时失败，请确认项目仓库完好后重试。',
+    patch_too_large: '改动太大，超过了一次能传输的上限：请缩小任务范围。',
+    patch_conflict: '补丁和你本机当前的文件冲突（期间你改过这些文件）：请让组长基于最新版本重新来。',
+    patch_apply_failed: '补丁没能应用到本机项目：请确认这些文件没有被其他程序占用，然后重试。',
+    version_conflict: '文件在这期间被改过，为了不覆盖你的改动已停止：请让组长基于最新版本重新来。',
+    workspace_busy: '这台电脑的项目正被另一个操作占用，稍等几秒再试。',
+    workspace_not_authorized: '这个项目没有在本机 Bridge 里登记：请在项目设置里重新连接到主控。',
+    workspace_write_denied: '本机 Bridge 只允许读这个项目，不允许写入：请在 Bridge 配置里打开写入。',
+    command_not_authorized: '本机没有允许这条命令，请在项目设置里添加后重试。',
+    unsupported_operation: '这台电脑的 AgentDesk 版本太旧，不支持这个操作：请更新后再试。',
+    command_timeout: '本机命令超时了：可能电脑太忙或网络断了，稍后重试。',
+    project_repository_changed: '主控上这个项目的仓库位置变了：请重新连接项目。',
+    local_copy_unavailable: '没法在本机准备独立副本（项目需要是 Git 仓库根目录，并且磁盘空间足够）。',
+    local_copy_git_failed: '本机副本的 Git 操作失败，请确认 Git 可用后重试。',
+    local_copy_missing: '本机副本已经不在了，组长会重新准备。',
+    local_copy_busy: '本机副本正在被另一步使用，稍后自动继续。',
+    local_copy_patch_failed: '把改动放进本机副本时失败，请让组长重新来。',
+    env_fix_conflict: '环境修复和你本机当前的文件冲突，已停止，没有改动任何文件。',
+    group_shell_disabled_on_this_computer: '这台电脑关闭了群聊本机命令：可以在设置里打开，或让组长换个不需要本机命令的办法。',
     windows_workspace_dirty: '本机项目有未提交的改动，主控不能在它上面开始。请先提交或暂存。',
     bridge_offline: '本机 Bridge 没有在线。',
     team_timeout: '任务超时。',
@@ -605,6 +641,9 @@ window.__groupReady = (async () => {
   const pill = (status) => `<span class="group-pill" data-status="${statuses[status] ? status : 'unknown'}">${statusName(status)}</span>`;
   function textOf(detail) {
     if (details[detail]) return details[detail];
+    if (/spawn .*git.* ENOENT/i.test(detail || '')) return details.git_missing;
+    const head = String(detail || '').split(':')[0];
+    if (head !== detail && details[head] && /^(?:local_copy_|project_|git_)/.test(head)) return details[head];
     const waiting = /:waiting:(\w+)$/.exec(detail || '');
     if (waiting) return `等待 ${memberName(waiting[1])} 空闲：同一时间每个 AI 只跑一个任务，可能有其他成员正在使用。`;
     const executor = /^executor_waiting:(\w+)$/.exec(detail || '');
@@ -670,7 +709,7 @@ window.__groupReady = (async () => {
     if (/^cli_print_timeout/i.test(raw)) return `成员的 CLI 到达单次输出时限，会话已保留，将尝试有限续跑：${raw}`;
     if (/^write_failed:/i.test(raw)) return `本机文件写入未得到确认，步骤不能算完成：${raw}`;
     if (/^cli_exit_\d+/i.test(raw)) return `成员的命令行异常退出：${raw}`;
-    return raw;
+    return details[raw] || details[raw.split(':')[0]] || raw;
   }
   // What an unfinished task is doing or waiting for, in words, with how long it has been quiet. A running step
   // whose CLI has written nothing for a while is flagged, so a stall is visible instead of a silent spinner.
@@ -708,7 +747,7 @@ window.__groupReady = (async () => {
   function failureReason(task) {
     const step = (task.steps || []).findLast((item) => item.state === 'failed');
     const detail = String(task.detail || '');
-    const known = details[detail] || details[detail.split(':')[0]];
+    const known = details[detail] || details[detail.split(':')[0]] || (/ENOENT/.test(detail) && /git/i.test(detail) ? details.git_missing : '');
     if (step) return `${memberName(step.role === 'claude' ? 'lead' : step.role)} 的${capabilityLabels[step.capability] || '步骤'}失败：${String((step.error && errorText(step.error)) || detail || '未知错误').slice(0, 300)}`;
     return known || (detail ? detail.slice(0, 300) : '主控没有说明原因。');
   }
@@ -798,6 +837,8 @@ window.__groupReady = (async () => {
     </div></article>`;
   }
 
+  const md = (text) => window.__live?.md ? window.__live.md(text) : `<p>${esc(text).replace(/\n/g, '<br>')}</p>`;
+
   function planMessages(task) {
     const show = (id) => (!filterSelect.value || filterSelect.value === id) && (filter !== 'mine' || id === 'you');
     if (task.redacted) return [];
@@ -806,13 +847,25 @@ window.__groupReady = (async () => {
       const active = index === rounds.length - 1 && waitingForPlan(task);
       const localToolLabels = { files: '本机文件', commands: '本机命令', desktop: '本机桌面' };
       const steps = round.steps?.map((step) => `<li><strong>${esc(memberName(step.role))}</strong>${typeof step.write === 'boolean' ? (step.write ? '（可生成补丁）' : '（只读）') : ''}${Object.hasOwn(localToolLabels, step.localTools) ? ' · ' + localToolLabels[step.localTools] : ''} ${esc(step.prompt)}</li>`).join('');
-      const review = active ? `<div class="task-actions">
+      // The project is not ready for the group (no Git repository, no Git): the person decides what to do.
+      const preparing = ['project_initializing', 'git_installing'].includes(task.detail);
+      const prepare = active && round.action && task.state === 'awaiting_details' ? `<div class="task-actions">
+        ${round.action === 'init_git' ? `<button type="button" class="btn primary" data-project-prepare="init" data-plan-task="${esc(task.id)}" ${disabled || (preparing ? 'disabled' : '')}>${task.detail === 'project_initializing' ? '正在初始化…' : '初始化项目'}</button>` : ''}
+        ${round.action === 'install_git' ? `<button type="button" class="btn primary" data-project-prepare="install" data-plan-task="${esc(task.id)}" ${disabled || (preparing ? 'disabled' : '')}>${task.detail === 'git_installing' ? '正在安装…' : '安装 Git'}</button>` : ''}
+        <button type="button" class="btn" data-project-prepare="skip" data-plan-task="${esc(task.id)}" ${disabled || (preparing ? 'disabled' : '')}>不用项目，直接回答</button>
+        <button type="button" class="btn" data-plan-action="reply" data-plan-task="${esc(task.id)}" ${disabled}>补充说明</button>
+      </div>${round.prepareError ? `<p class="err-note">${esc(textOf(task.detail))}（${esc(round.prepareError)}）</p>` : ''}` : '';
+      if (round.answer) {
+        return show('lead') ? [messageRow('lead', '答复', `<div class="group-plan group-answer">${md(round.answer)}
+          <div class="task-actions"><button type="button" class="task-text-link" data-copy-answer="${esc(task.id)}">复制答复</button></div></div>`, 'answer')] : [];
+      }
+      const review = prepare || (active ? `<div class="task-actions">
         <button type="button" class="btn" data-plan-action="reply" data-plan-task="${esc(task.id)}" ${disabled}>${round.questions ? '回答组长' : '要求调整'}</button>
         ${steps ? `<button type="button" class="btn primary" data-plan-action="approve" data-plan-task="${esc(task.id)}" ${disabled}>确认方案并开始</button>` : ''}
-      </div>` : '';
+      </div>` : '');
       const messages = [];
       if (show('lead')) messages.push(messageRow('lead', round.questions ? '待确认的细节' : '方案', `<div class="group-plan">
-        ${round.questions ? `<ol>${round.questions.map((question) => `<li>${esc(question)}</li>`).join('')}</ol>`
+        ${round.questions ? `${round.summary ? `<p>组长的打算：${esc(round.summary)}</p>` : ''}<ol>${round.questions.map((question) => `<li>${esc(question)}</li>`).join('')}</ol>`
           : `<p>${esc(round.summary)}</p>${steps ? `<ol>${steps}</ol>` : ''}`}
         ${steps ? `<button type="button" class="task-text-link" data-task-id="${esc(task.id)}" data-task-view="graph">查看方案调度图 ${svg('chev')}</button>` : ''}
         ${review}
@@ -1111,7 +1164,9 @@ window.__groupReady = (async () => {
         const quote = task.replyTo ? `<button class="group-quote" type="button" data-reference-jump="${esc(task.replyTo)}">查看引用 #${esc(task.replyTo.slice(0, 8))}</button>` : '';
         messages.push(messageRow('you', [memberName(sender), time].filter(Boolean).join(' · '), `${quote}<p class="group-user-text">${esc(task.prompt)}</p>`));
       }
-      if (filter !== 'mine' && (!filterSelect.value || filterSelect.value === sender)) {
+      // A question the lead answered itself is just the answer, without a task card.
+      const answeredOnly = task.detail === 'answered' && !(task.steps || []).length;
+      if (filter !== 'mine' && !answeredOnly && (!filterSelect.value || filterSelect.value === sender)) {
         messages.push(messageRow(sender, task.model || members[sender]?.role, card, 'dispatch'));
       }
       messages.push(...planMessages(task));
@@ -2570,7 +2625,8 @@ window.__groupReady = (async () => {
     const task = id && group?.records.get(id);
     if (!task || groupEnded(group) || stillBusy()) return;
     group.reference = task.id;
-    input.value = `${task.prompt || ''}\n\n（上一次没完成：${failureReason(task)}。请组长换个办法重新安排。）`;
+    // The lead also receives the earlier attempt's failure and step records from VPS2 (previousAttempt).
+    input.value = `${task.prompt || ''}\n\n（上一次没完成：${failureReason(task)}。请组长先查清原因，再换个办法重新安排。）`;
     form.requestSubmit();
   });
 
@@ -2675,6 +2731,31 @@ window.__groupReady = (async () => {
           return;
         }
         openTaskOutput('task_artifacts', { artifact: artifact.dataset.artifact });
+        return;
+      }
+      const prepareButton = event.target.closest('[data-project-prepare]');
+      if (prepareButton) {
+        const group = currentGroup();
+        const id = prepareButton.dataset.planTask;
+        const round = group.records.get(id)?.plan?.rounds.at(-1);
+        if (!round) { A.toast('方案已更新，请按最新一轮操作'); return; }
+        if (stillBusy()) return;
+        const action = prepareButton.dataset.projectPrepare;
+        const current = generation;
+        run(async () => {
+          if (isExample(group.id)) throw new Error('示例项目不能初始化，请先连接到主控。');
+          // Initializing and installing take a while on the computer: show it before the answer comes back.
+          if (action !== 'skip') updateTask(group, id, { ...group.records.get(id), detail: action === 'init' ? 'project_initializing' : 'git_installing' }, true);
+          const answer = await control('project_prepare', { taskId: id, revision: round.revision, action });
+          if (current === generation) updateTask(group, id, answer, true);
+        }, group);
+        return;
+      }
+      const copyAnswer = event.target.closest('[data-copy-answer]');
+      if (copyAnswer) {
+        const task = currentGroup()?.records.get(copyAnswer.dataset.copyAnswer);
+        const text = task?.answer || task?.plan?.rounds?.findLast((round) => round.answer)?.answer;
+        if (text) navigator.clipboard?.writeText(text).then(() => A.toast('已复制'), () => A.toast('复制失败'));
         return;
       }
       const planButton = event.target.closest('[data-plan-action]');

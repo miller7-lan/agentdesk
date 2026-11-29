@@ -11,6 +11,7 @@ const { readBatch, writeBatch, editFile } = require('./file-batch');
 const { searchFiles } = require('./file-search');
 const { installSnapshot, buildCopy, regularFile } = require('./test-snapshot');
 const { GroupLocal } = require('./group-local');
+const projectGit = require('./project-git');
 
 const GROUP_OPERATIONS = new Set(['group_capabilities', 'group_shell', 'copy_sync', 'copy_diff', 'copy_remove', 'env_fix_apply', 'env_fix_revert', 'outside_restore']);
 const GROUP_PROJECT_WRITES = new Set(['env_fix_apply', 'env_fix_revert']);
@@ -728,8 +729,31 @@ class WindowsOperations {
     return version(filename);
   }
 
-  git(root, args, signal, env, limit) {
-    return execute(root, this.config.git || 'git', ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args], 30000, signal, env, limit);
+  // Which git this Bridge runs: config.git, PATH, then the usual install folders (a Git installed while the app
+  // runs is not on its PATH yet). A miss is remembered for a minute so a Mac without the command line tools is
+  // not asked again for every request.
+  async findGit(signal, fresh = false) {
+    const now = Date.now();
+    if (!fresh && this.gitFound && (this.gitFound.binary || now - this.gitFound.at < 60000)) return this.gitFound.binary ? this.gitFound : null;
+    const found = await projectGit.findGit(this.config, signal || new AbortController().signal);
+    this.gitFound = found ? { ...found, at: now } : { at: now };
+    return found;
+  }
+
+  async git(root, args, signal, env, limit) {
+    const found = this.config.git ? { binary: this.config.git } : await this.findGit(signal);
+    if (!found) throw new Error('git_missing');
+    try {
+      return await execute(root, found.binary, ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args], 30000, signal, env, limit);
+    } catch (error) {
+      if (error.code === 'ENOENT') { this.gitFound = null; throw new Error('git_missing'); }
+      throw error;
+    }
+  }
+
+  async projectGitState(root, signal, fresh = false) {
+    const found = await this.findGit(signal, fresh);
+    return projectGit.projectCheck({ git: (...args) => this.git(...args), found }, root, signal);
   }
 
   async baseline(root, signal) {
@@ -857,6 +881,22 @@ class WindowsOperations {
   async command(taskId, id, workspace, root, body) {
     const controller = new AbortController();
     if (body.operation === 'git_baseline') return this.baseline(root, controller.signal);
+    // Group chat asks before planning whether the project can be snapshotted; the two writes below run only after
+    // the person clicked 「初始化项目」 / 「安装 Git」 in the group (VPS2 sends confirmed: true).
+    if (body.operation === 'git_project_check') return this.projectGitState(root, controller.signal, body.fresh === true);
+    if (body.operation === 'git_init_project') {
+      if (body.confirmed !== true) throw new Error('command_not_authorized');
+      if (!workspace.write) throw new Error('workspace_write_denied');
+      const found = await this.findGit(controller.signal, true);
+      return projectGit.initProject({ git: (...args) => this.git(...args), found }, root, controller.signal);
+    }
+    if (body.operation === 'git_install') {
+      if (body.confirmed !== true) throw new Error('command_not_authorized');
+      if (await this.findGit(controller.signal, true)) return { installed: true, git: this.gitFound.version };
+      const result = await projectGit.installGit(controller.signal);
+      const found = await this.findGit(controller.signal, true);
+      return { installed: Boolean(found), git: found?.version || null, started: result.started === true, output: result.output };
+    }
     // VPS2's mirror lacks the commit this project is on (a local commit not pushed yet): pack only what is missing
     // into a Git bundle — the mirror names the commits it already has — for VPS2 to fetch.
     if (body.operation === 'git_sync_bundle') return this.syncBundle(taskId, root, body, controller.signal);

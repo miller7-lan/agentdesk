@@ -1,0 +1,211 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const Store = require('../orchestrator/store');
+const { Scheduler } = require('../orchestrator/scheduler');
+const { execute } = require('../orchestrator/command-runs');
+const projectGit = require('../orchestrator/project-git');
+
+const gitAvailable = (() => { try { execFileSync('git', ['--version']); return true; } catch { return false; } })();
+const signal = () => new AbortController().signal;
+const runGit = (root, args, s) => execute(root, 'git', args, 30000, s, process.env, 64000);
+
+function tempDir(t, prefix) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return fs.realpathSync(dir);
+}
+
+test('project check: a plain folder is not a repository; init makes one commit and a .gitignore', { skip: !gitAvailable }, async (t) => {
+  const root = tempDir(t, 'ad-landing-');
+  fs.writeFileSync(path.join(root, 'notes.md'), 'hello\n');
+  fs.writeFileSync(path.join(root, '.env'), 'SECRET=1\n');
+  const found = await projectGit.findGit({}, signal());
+  assert.ok(found?.version);
+  const before = await projectGit.projectCheck({ git: runGit, found }, root, signal());
+  assert.equal(before.repo, false);
+  assert.equal(before.hasCommit, false);
+  assert.equal(before.files, 2);
+
+  const done = await projectGit.initProject({ git: runGit, found }, root, signal());
+  assert.equal(done.initialized, true);
+  assert.equal(done.wroteIgnore, true);
+  const files = execFileSync('git', ['ls-files'], { cwd: root, encoding: 'utf8' }).trim().split('\n').sort();
+  assert.deepEqual(files, ['.gitignore', 'notes.md']);   // .env stays out
+  const after = await projectGit.projectCheck({ git: runGit, found }, root, signal());
+  assert.deepEqual([after.repo, after.hasCommit], [true, true]);
+
+  // Running it again keeps the existing commit.
+  const again = await projectGit.initProject({ git: runGit, found }, root, signal());
+  assert.equal(again.initialized, false);
+  assert.equal(again.head, done.head);
+});
+
+test('project check: an empty repository only gets a commit; a sub folder of a repository is refused', { skip: !gitAvailable }, async (t) => {
+  const root = tempDir(t, 'ad-landing-');
+  execFileSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'tmp/\n');
+  fs.writeFileSync(path.join(root, 'a.txt'), 'a\n');
+  const found = await projectGit.findGit({}, signal());
+  const empty = await projectGit.projectCheck({ git: runGit, found }, root, signal());
+  assert.deepEqual([empty.repo, empty.hasCommit], [true, false]);
+  const done = await projectGit.initProject({ git: runGit, found }, root, signal());
+  assert.equal(done.wroteIgnore, false);
+  assert.equal(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), 'tmp/\n');
+
+  const inner = path.join(root, 'inner');
+  fs.mkdirSync(inner);
+  const state = await projectGit.projectCheck({ git: runGit, found }, inner, signal());
+  assert.equal(state.insideOtherRepo, true);
+  await assert.rejects(projectGit.initProject({ git: runGit, found }, inner, signal()), /project_inside_other_repo/);
+});
+
+test('project check: too many files are refused before git init', { skip: !gitAvailable }, async (t) => {
+  const root = tempDir(t, 'ad-landing-');
+  for (let index = 0; index < 12; index += 1) fs.writeFileSync(path.join(root, index + '.txt'), 'x');
+  const size = await projectGit.measure(root, { files: 10, bytes: 1e9 });
+  assert.equal(size.tooLarge, true);
+  assert.equal((await projectGit.measure(root)).tooLarge, false);
+});
+
+test('no git on the computer: findGit gives null and the check says so', async () => {
+  const found = await projectGit.findGit({ git: '/nonexistent/git' }, signal(), async (cwd, binary) => {
+    const error = new Error('spawn ' + binary + ' ENOENT');
+    error.code = 'ENOENT';
+    throw error;
+  });
+  assert.equal(found, null);
+  const state = await projectGit.projectCheck({ git: () => { throw new Error('unused'); }, found }, '/tmp', signal());
+  assert.equal(state.git, null);
+});
+
+function setup(t, replies, bridge) {
+  const dir = tempDir(t, 'ad-landing-plan-');
+  const mirror = path.join(dir, 'mirror.git');
+  execFileSync('git', ['init', '-q', '--bare', mirror]);
+  const prompts = [];
+  const calls = [];
+  const scheduler = new Scheduler({
+    config: {
+      stateDir: dir, quota: false, acceptance: { mode: 'off' },
+      adapters: Object.fromEntries(['codex', 'claude', 'grok'].map((name) => [name, { bin: name, env: {} }])),
+      workspaces: { win: { repository: mirror } },
+      mcp: { socket: path.join(dir, 'mcp.sock'), capabilities: new Map() },
+    },
+    store: new Store(':memory:'),
+    files: { endpoint: {}, call: async (route, taskId, kind, body) => { calls.push(body); return bridge(body); } },
+    adapter: async (options) => {
+      prompts.push(options.prompt);
+      const reply = replies.shift();
+      if (typeof reply === 'function') return reply(options);
+      return { output: reply ?? '' };
+    },
+  });
+  t.after(() => scheduler.store.close());
+  return { scheduler, prompts, calls, dir };
+}
+
+test('a question on a project that is not a Git repository is answered by the lead directly', { skip: !gitAvailable }, async (t) => {
+  const { scheduler, prompts, calls } = setup(t, [JSON.stringify({ answer: '## 步骤\n1. 安装 muse\n2. 连接 AgentDesk' })],
+    (body) => {
+      if (body.operation === 'git_project_check') return { git: '2.45', repo: false, hasCommit: false, insideOtherRepo: false, files: 3 };
+      throw new Error('unexpected ' + body.operation);
+    });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '我该怎么搭建 muse 操控 agentdesk' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(task.state, 'completed');
+  assert.equal(task.detail, 'answered');
+  assert.match(task.answer, /安装 muse/);
+  assert.deepEqual(calls.map((body) => body.operation), ['git_project_check']);   // no baseline, no snapshot
+  assert.match(prompts[0], /not ready for the group yet/);
+  assert.match(prompts[0], /"answer"/);
+  assert.equal(scheduler.status(task.id).plan.rounds.at(-1).answer, task.answer);
+});
+
+test('work that needs the project asks to initialize it, then plans again on the real snapshot', { skip: !gitAvailable }, async (t) => {
+  let ready = false;
+  const { scheduler, calls } = setup(t, [
+    JSON.stringify({ summary: '修改 README', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit README' }] }),
+  ], (body) => {
+    if (body.operation === 'git_project_check') return ready ? { git: '2.45', repo: true, hasCommit: true } : { git: '2.45', repo: false, hasCommit: false };
+    if (body.operation === 'git_init_project') { assert.equal(body.confirmed, true); ready = true; return { initialized: true, head: 'x' }; }
+    if (body.operation === 'git_project_snapshot') throw new Error('stop_here');
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '改一下 README' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(task.state, 'awaiting_details');
+  assert.equal(task.detail, 'project_not_git');
+  const round = task.groupPlan.rounds.at(-1);
+  assert.equal(round.action, 'init_git');
+  assert.match(round.questions[0], /初始化项目/);
+  assert.equal(round.summary, '修改 README');
+
+  await scheduler.prepareProject(task, { revision: round.revision, action: 'init' });
+  assert.equal(task.state, 'queued');
+  assert.equal(task.detail, 'project_initialized');
+  // Planning again goes for the real snapshot now (the stub stops there: it is a plain error, shown in words).
+  await assert.rejects(scheduler.run(task, signal()), /stop_here/);
+  assert.ok(calls.some((body) => body.operation === 'git_project_snapshot'));
+  assert.equal(task.groupPlan.noProject, undefined);
+});
+
+test('no Git: the round offers to install it; "skip" plans again for an answer only', { skip: !gitAvailable }, async (t) => {
+  const { scheduler, prompts } = setup(t, [
+    JSON.stringify({ summary: '改代码', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit' }] }),
+    JSON.stringify({ answer: '直接这样做……' }),
+  ], (body) => {
+    if (body.operation === 'git_project_check') return { git: null };
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '帮我改代码' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(task.detail, 'git_missing');
+  assert.equal(task.groupPlan.rounds.at(-1).action, 'install_git');
+  await scheduler.prepareProject(task, { revision: task.groupPlan.rounds.at(-1).revision, action: 'skip' });
+  await scheduler.run(task, signal());
+  assert.match(prompts[1], /without using the project/);
+  assert.equal(task.detail, 'answered');
+});
+
+test('a snapshot problem becomes a question in plain words instead of a failure', { skip: !gitAvailable }, async (t) => {
+  const { scheduler } = setup(t, [], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
+    if (body.operation === 'git_project_snapshot') { const error = new Error('project_snapshot_unmerged'); error.remoteConfirmed = true; throw error; }
+    if (body.operation === 'git_baseline') return { head: 'a'.repeat(40), clean: true };
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '修 bug' }, true);
+  // The mirror has a HEAD file already (bare init), so the restore step is skipped like on VPS2.
+  await scheduler.run(task, signal());
+  assert.equal(task.state, 'awaiting_details');
+  assert.equal(task.detail, 'project_check_failed');
+  assert.match(task.groupPlan.rounds.at(-1).questions[0], /合并冲突/);
+});
+
+test('an old Bridge that does not know the check keeps the old behaviour', async (t) => {
+  const { scheduler } = setup(t, [], (body) => {
+    if (body.operation === 'git_project_check') { const error = new Error('command_not_authorized'); error.remoteConfirmed = true; throw error; }
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: 'x' }, true);
+  assert.deepEqual(await scheduler.projectReadiness(task, signal()), { ready: true, legacy: true });
+});
+
+test('"让组长重新来" gives the lead the earlier failure to plan around', { skip: !gitAvailable }, async (t) => {
+  const { scheduler, prompts } = setup(t, [JSON.stringify({ answer: '换个办法' })], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: false, hasCommit: false };
+    throw new Error('unexpected ' + body.operation);
+  });
+  const first = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '问题' }, true);
+  scheduler.save(first, 'failed', 'git_status_failed');
+  const retry = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '问题（重新来）', replyTo: first.id }, true);
+  assert.equal(retry.previousAttempt.detail, 'git_status_failed');
+  await scheduler.run(retry, signal());
+  assert.match(prompts[0], /previousAttempt/);
+  assert.match(prompts[0], /git_status_failed/);
+});

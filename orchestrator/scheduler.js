@@ -110,11 +110,43 @@ async function readReceipts(filename) {
 // What is wrong with a lead's planning reply, in words the lead can act on; '' when it can be used.
 function planProblem(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return 'it was not one JSON object';
+  if (typeof value.answer === 'string') return value.answer.trim() ? '' : 'answer was empty';
   if (Array.isArray(value.questions)) return value.questions.some((q) => typeof q === 'string' && q.trim()) ? '' : 'questions was empty';
   if (typeof value.summary !== 'string' || !value.summary.trim()) return 'it had neither questions nor a summary';
   if (!Array.isArray(value.steps) || !value.steps.length) return 'it had a summary but no steps';
   if (value.steps.some((step) => typeof step?.prompt !== 'string' || step.prompt.length > 1000)) return 'a step prompt was missing or over 1000 characters';
   return '';
+}
+
+// Group tasks whose project cannot be read become a question round instead of a failure.
+const PROJECT_ERROR = /^(?:git_|project_snapshot_|project_sync_|project_inside_other_repo|invalid_workspace_baseline|mirror_missing_commit|plan_workspace_changed|spawn .*git.* ENOENT)/;
+
+function projectProblemText(code) {
+  const texts = {
+    git_missing: '这台电脑还没装 Git，组长没法读取和修改项目。点「安装 Git」会用系统自带的安装器装好（Windows 用 winget，Mac 弹出命令行工具安装窗口），装好后自动继续；也可以选「不用项目，直接回答」。',
+    project_not_git: '这个项目文件夹还不是 Git 仓库（或者还没有任何提交），组长没法给它拍快照、交付补丁。点「初始化项目」会在这个文件夹里建立 Git 记录并提交当前文件（只在本机，不上传到任何远程仓库，已有的 .gitignore 会保留），然后自动继续；也可以选「不用项目，直接回答」。',
+    project_inside_other_repo: '这个项目文件夹在另一个 Git 仓库里面。请把项目改成那个仓库的根目录，或者把文件夹移出来后再试。',
+    project_snapshot_too_large: '未提交的改动超过 8 MiB，太大了没法一次带给组长。请先提交一部分改动，或者把大文件加进 .gitignore。',
+    project_snapshot_unmerged: '项目里有没解决的 Git 合并冲突。请先解决冲突并提交。',
+    project_snapshot_submodule: '子模块有改动。请先在子模块和主项目里分别提交。',
+    project_snapshot_sensitive_path: '未提交的改动里有凭据类文件。请检查后再试。',
+    project_snapshot_encoding: '未提交的改动里有无法安全传输的文本编码。请先提交这些文件。',
+    project_sync_too_large: '本机有很多还没同步到主控的提交，打包后太大。请先推送到远程仓库。',
+    plan_workspace_changed: '读取项目的过程中项目又变了。等改动保存完再试。',
+  };
+  if (texts[code]) return texts[code];
+  if (/ENOENT/.test(code)) return texts.git_missing;
+  return '读取本机项目时出错（' + clip(String(code), 120) + '）：请确认项目文件夹还在、这台电脑的 AgentDesk 在线。';
+}
+
+// A commit with no files in the mirror: the lead plans on it when the person's project has no snapshot yet.
+async function emptyBase(repo, signal) {
+  const tree = (await git(repo, ['hash-object', '-t', 'tree', '-w', '/dev/null'], signal)).trim();
+  const existing = (await git(repo, ['rev-parse', '--verify', '--quiet', 'refs/agentdesk/empty'], signal).catch(() => '')).trim();
+  if (existing) return existing;
+  const commit = (await git(repo, ['-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@example.invalid', 'commit-tree', tree, '-m', 'AgentDesk empty base'], signal)).trim();
+  await git(repo, ['update-ref', 'refs/agentdesk/empty', commit], signal);
+  return commit;
 }
 
 // Tells a CLI where the person's computer is mounted and how to use it.
@@ -827,6 +859,11 @@ event(task, state, detail) {
       ...(body.benchmarkId !== undefined && { benchmarkId: body.benchmarkId }),
       ...(body.arm !== undefined && { arm: body.arm }) };
     if (groupPlan) task.groupPlan = { rounds: [] };
+    // A follow-up of a task that did not finish ("让组长重新来"): the lead gets what went wrong to plan around it.
+    const parent = body.replyTo && this.tasks.get(body.replyTo);
+    if (groupPlan && parent && ['failed', 'cancelled', 'needs_review', 'awaiting_details'].includes(parent.state)) {
+      task.previousAttempt = this.previousAttempt(parent);
+    }
     this.tasks.set(id, task);
     this.save(task, 'queued', 'submitted');
     this.pump();
@@ -933,6 +970,19 @@ event(task, state, detail) {
     await git(repo, ['cat-file', '-e', task.base + '^{commit}'], signal);
     task.steps = [{ id: capability, role, capability, model: task.model, prompt, pinnedReadOnly: Boolean(task.provider),
       dependsOn: [], write: false, state: 'queued', attempts: 0 }];
+  }
+
+  previousAttempt(parent) {
+    const failed = (parent.steps || []).filter((step) => step.error || step.state === 'failed').slice(-3);
+    const done = (parent.steps || []).filter((step) => step.state === 'completed').slice(-6);
+    return {
+      state: parent.state, detail: clip(String(parent.detail || ''), 300),
+      ...(parent.detail && { meaning: projectProblemText(String(parent.detail).split(':')[0]) }),
+      ...(failed.length && { failedSteps: failed.map((step) => ({ id: step.id, role: step.role, error: clip(String(step.error || ''), 300),
+        output: clip(String(step.output || ''), 1200) })) }),
+      ...(done.length && { finishedSteps: done.map((step) => ({ id: step.id, role: step.role, output: clip(String(step.output || ''), 600) })) }),
+      ...(parent.groupPlan?.rounds?.at(-1)?.summary && { lastPlan: clip(parent.groupPlan.rounds.at(-1).summary, 1200) }),
+    };
   }
 
   status(id, after) {
@@ -2112,7 +2162,13 @@ event(task, state, detail) {
     delete task.notBefore;
     delete task.waitingFor;
     const repo = this.config.workspaces[task.workspace].repository;
-    await this.restoreDeletedRepository(task, repo, signal);
+    // Group planning first asks the person's computer whether the project can be snapshotted at all (Git there,
+    // folder a repository with a commit). If not, the lead still plans and answers, without the snapshot.
+    // Only while there is no snapshot yet: a plan already made on the real project needs no new question.
+    const planning = task.groupPlan && !task.groupPlan.approved && (!task.groupPlan.base || task.groupPlan.noProject);
+    if (planning) task.projectState = await this.projectReadiness(task, signal);
+    else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
+    if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
     const root = path.join(this.config.stateDir, 'worktrees', task.id);
     await mkdir(path.join(this.config.stateDir, 'logs', task.id), { recursive: true, mode: 0o700 });
     if (task.groupPlan && !task.groupPlan.approved) {
@@ -2294,6 +2350,60 @@ event(task, state, detail) {
     this.save(task, 'completed', 'completed');
   }
 
+  // Asks the person's computer whether the project can be snapshotted. An older Bridge does not know the question:
+  // it is treated as ready, as before.
+  async projectReadiness(task, signal, fresh = false) {
+    let state;
+    try {
+      state = await this.files.call(this.bridgeRoute(task.workspace), task.id, 'command.execute',
+        { operation: 'git_project_check', workspace: task.workspace, ...(fresh && { fresh: true }) }, 35000, signal);
+    } catch (error) {
+      if (error.remoteConfirmed && /unsupported|not_authorized/.test(error.message)) return { ready: true, legacy: true };
+      throw error;
+    }
+    if (!state?.git) return { ready: false, status: 'git_missing' };
+    if (state.insideOtherRepo) return { ready: false, status: 'project_inside_other_repo' };
+    if (!state.repo || !state.hasCommit) return { ready: false, status: 'project_not_git', files: state.files, tooLarge: state.tooLarge === true };
+    return { ready: true };
+  }
+
+  // The person answered the 「初始化项目」/「安装 Git」 question: do it on their computer, then plan again.
+  // 'skip' plans again for an answer only.
+  async prepareProject(task, { revision, action }) {
+    const plan = task.groupPlan;
+    const round = plan?.rounds.at(-1);
+    if (!round || round.revision !== revision || task.state !== 'awaiting_details') throw new Error('plan_changed');
+    if (!['init', 'install', 'skip'].includes(action)) throw new Error('invalid_project_action');
+    if (action === 'skip') {
+      task.answerOnly = true;
+      round.reply = '不用项目，直接回答';
+      (task.userMessages ||= []).push(round.reply);
+      this.save(task, 'queued', 'plan_reply_received', true, { revision });
+      this.pump();
+      return this.status(task.id);
+    }
+    this.save(task, 'awaiting_details', action === 'init' ? 'project_initializing' : 'git_installing', true, { revision });
+    const route = this.bridgeRoute(task.workspace);
+    try {
+      const result = await this.files.call(route, task.id, 'command.execute', {
+        operation: action === 'init' ? 'git_init_project' : 'git_install', workspace: task.workspace, confirmed: true,
+      }, action === 'init' ? 120000 : 660000);
+      if (action === 'install' && !result?.installed) {
+        throw new Error(result?.started ? 'git_install_started' : 'git_install_failed');
+      }
+    } catch (error) {
+      round.prepareError = clip(error.message, 200);
+      this.save(task, 'awaiting_details', action === 'init' ? 'project_init_failed' : error.message === 'git_install_started' ? 'git_install_started' : 'git_install_failed', true, { revision });
+      return this.status(task.id);
+    }
+    round.reply = action === 'init' ? '已初始化项目' : '已安装 Git';
+    delete round.prepareError;
+    (task.userMessages ||= []).push(round.reply);
+    this.save(task, 'queued', action === 'init' ? 'project_initialized' : 'git_installed', true, { revision });
+    this.pump();
+    return this.status(task.id);
+  }
+
   async restoreDeletedRepository(task, repo, signal) {
     const key = 'deleted-repository:' + task.workspace;
     const deleted = this.store.get('settings', key);
@@ -2412,7 +2522,27 @@ event(task, state, detail) {
   async planGroup(task, repo, root, signal) {
     this.save(task, 'planning', 'planning_started');
     const plan = task.groupPlan;
-    if (!plan.base) await this.captureProject(task, repo, root, signal);
+    const ready = task.projectState?.ready !== false;
+    // The project became ready (initialized, Git installed) since the last round: plan again on the real snapshot.
+    if (plan.noProject && ready) { delete plan.base; delete plan.noProject; delete plan.executor; }
+    if (!plan.base && !ready) {
+      plan.base = await emptyBase(repo, signal);
+      plan.noProject = true;
+    }
+    if (!plan.base) {
+      try {
+        await this.captureProject(task, repo, root, signal);
+      } catch (error) {
+        if (signal.aborted || !PROJECT_ERROR.test(error.message)) throw error;
+        // The project could not be read (uncommitted conflicts, too large, Git trouble): the person is told what
+        // to do in plain words and answering starts planning again, instead of the task failing.
+        const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
+        plan.rounds.push({ revision, failed: true, problem: error.message, questions: [projectProblemText(error.message) +
+          ' 处理好后直接回复（比如「好了」）就会重新开始；也可以回复「不用项目，直接回答」。'] });
+        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+        return;
+      }
+    }
     const previousWrites = [];
     for (const id of task.priorFileSteps || []) {
       const rows = await readReceipts(path.join(this.config.stateDir, 'logs', task.id, id + '.receipts.jsonl'));
@@ -2421,6 +2551,9 @@ event(task, state, detail) {
     const context = {
       previousWrites, userMessages: [task.prompt, ...(task.userMessages || [])], userRevisions: (task.revisions || []).map((item) => item.text),
       request: task.prompt, preferredExecutor: task.provider, preferredModel: task.model,
+      ...(task.previousAttempt && { previousAttempt: task.previousAttempt }),
+      ...(plan.noProject && { projectStatus: task.projectState?.status || 'project_not_git' }),
+      ...(task.answerOnly && { answerOnly: true }),
       availableExecutors: this.availableRoles(),
       quotaUsedPercent: this.router.quota,
       capabilities: Object.fromEntries(Object.entries(this.router.routes)
@@ -2439,6 +2572,12 @@ event(task, state, detail) {
         ? 'Inspect the fixed project snapshot in the current working tree. Only for a step explicitly needing a file outside this snapshot, set localTools to "files". For a step explicitly needing commands that must run on the requester\'s computer, set localTools to "commands". For an explicitly requested desktop operation, set localTools to "desktop". Name the exact local action in the step prompt. Use fileIntent for file access. For local verification review, triage and acceptance may request configured commands; discovery and research may request external reads. Separate distinct local tool types into individual steps. Omit localTools for repository reading, edits and checks that can run in the working tree.'
         : 'The checkout here is a copy on the server. Use windows_list_locations and the read-only file tools to inspect the authorized locations when needed. Project edits are delivered as a reviewed patch.',
       'Reply with the JSON object alone, with no text before or after it and no code fence.',
+      'When the request is a question, advice, an explanation, a how-to or a plan the person will carry out themselves, and answering needs no change to files, answer it yourself: return only JSON {"answer":"the complete answer in Markdown, in the requester\u2019s language, with concrete steps, commands and examples"}. Deliver a finished result the person can use right away, not a promise to do it later. Use steps only when work must actually be done (changing files, running checks, research by other members).',
+      plan.noProject ? 'projectStatus says the requester\u2019s project folder is not ready for the group yet (' +
+        (task.projectState?.status === 'git_missing' ? 'Git is not installed on their computer' : 'it is not a Git repository with a commit yet') +
+        '), so there is no snapshot here and members cannot change it. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to prepare the project first and you will plan again on the real files.' : '',
+      task.answerOnly ? 'The requester chose to get an answer without using the project: return {"answer":…} or {"questions":[…]}, never steps.' : '',
+      task.previousAttempt ? 'previousAttempt describes the earlier try of this request and why it did not finish. First work out the cause from it, then plan a different way that avoids it (for example a diagnosis or environment-fix step first, other members, or a smaller scope). Mention the cause and the change of approach in the summary.' : '',
       'Report already completed local changes from previousWrites in the user-visible summary, even if the person now wants a different destination. Never silently remove an earlier delivery.',
       'When completedWork is present the person changed direction while the work was under way: that work is done and kept. Plan only what remains under the newest reply, build on the finished work instead of redoing it, and do not depend on its step ids.',
       'Ask the requester every material question you cannot resolve from the repository or the discussion. Ask specific questions and offer options when helpful. Do not re-ask answered questions or ask about details you can determine.',
@@ -2468,7 +2607,7 @@ event(task, state, detail) {
       const model = this.leadModelFor(task, 'plan', lead);
       const retained = plan.executor;
       const step = retained?.role === lead && retained.requestedModel === model ? retained
-        : { id: 'group-planner', role: lead, capability: 'plan', write: false, model, requestedModel: model };
+        : { id: plan.noProject ? 'group-planner-noproject' : 'group-planner', role: lead, capability: 'plan', write: false, model, requestedModel: model };
       if (task.snapshot) plan.executor = step;
       const folder = path.join(root, step.id);
       await this.ensureWorktree(repo, folder, { ...task, base: plan.base }, step, signal);
@@ -2514,6 +2653,28 @@ event(task, state, detail) {
       }
       plan.failures = 0;
       delete step.sessionRecovery;
+    }
+    if (typeof result?.answer === 'string') {
+      delete plan.pending;
+      const answer = clip(result.answer.trim(), 20000);
+      plan.rounds.push({ revision, answer });
+      task.answer = answer;
+      this.save(task, 'completed', 'answered', true, { revision });
+      return;
+    }
+    if (!Array.isArray(result?.questions) && (plan.noProject || task.answerOnly)) {
+      delete plan.pending;
+      if (task.answerOnly) {
+        plan.rounds.push({ revision, failed: true, questions: ['组长认为这件事需要动项目文件，没法只用文字回答。请先准备好项目再回复，或补充说明你只想要什么样的答复。'] });
+        this.save(task, 'awaiting_details', 'plan_needs_project', true, { revision });
+        return;
+      }
+      const missing = task.projectState?.status === 'git_missing';
+      const summary = typeof result?.summary === 'string' ? clip(result.summary, 1800) : '';
+      plan.rounds.push({ revision, summary, action: missing ? 'install_git' : task.projectState?.status === 'project_inside_other_repo' ? 'inside_repo' : 'init_git',
+        root: task.projectState?.root, questions: [projectProblemText(task.projectState?.status || 'project_not_git')] });
+      this.save(task, 'awaiting_details', missing ? 'git_missing' : 'project_not_git', true, { revision });
+      return;
     }
     if (Array.isArray(result?.questions)) {
       delete plan.pending;
@@ -3987,6 +4148,10 @@ event(task, state, detail) {
     if (body.operation === 'plan_reply' || body.operation === 'plan_approve') {
       if (!owner) throw new Error('task_access_denied');
       return this.updatePlan(task, body);
+    }
+    if (body.operation === 'project_prepare') {
+      if (!owner) throw new Error('task_access_denied');
+      return this.prepareProject(task, { revision: body.revision, action: body.action });
     }
     if (body.operation === 'permission_answer') {
       if (!owner) throw new Error('task_access_denied');
