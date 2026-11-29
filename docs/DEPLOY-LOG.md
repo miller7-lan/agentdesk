@@ -2,7 +2,11 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
-## 2026-11-29 22:15（北京时间）· 0.5.17：群聊完整落地（非 Git 项目、缺 Git、组长直接答复）
+## 2026-11-29 22:45（北京时间）· 0.5.18（0.5.17 内容 + Windows 修复）
+
+- v0.5.17 发布运行 Windows 测试失败（未上传）：project-git.js 用路径比较判断「是否仓库根目录」，Windows 上 git 返回长路径/正斜杠而临时目录是 8.3 短名，误判为在别的仓库里。改用 `git rev-parse --show-prefix`（根目录为空）。VPS2 同步 project-git.js。
+
+## 2026-11-29 22:15（北京时间）· 0.5.17（未发布）：群聊完整落地（非 Git 项目、缺 Git、组长直接答复）
 
 - 起因：win3 群聊项目「测试」（win3-2，目录 G:\桌面\agentdesk项目）提问「我该怎么做」直接失败：先 git_status_failed（镜像为空 → restoreDeletedRepository 调 git_baseline），「让组长重新来」又 project_snapshot_failed。群聊在组长开始前硬性要求本机项目是有提交的 Git 仓库且装了 Git。
 - Bridge（客户端，Mac/Windows 共用）：新 orchestrator/project-git.js；`git_project_check`（只读体检）、`git_init_project`（需 confirmed，git init + 默认 .gitignore + AgentDesk 身份初始提交，>5000 文件或 200MB、在别的仓库里拒绝）、`git_install`（winget Git.Git / xcode-select --install）；git 不在 PATH 时查常见安装位置，ENOENT → git_missing。service.js 白名单加 project_prepare（超时 700s）。

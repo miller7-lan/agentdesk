@@ -65,10 +65,6 @@ async function measure(root, limits = { files: INIT_MAX_FILES, bytes: INIT_MAX_B
   return { files, bytes, tooLarge: files > limits.files || bytes > limits.bytes };
 }
 
-const same = (a, b) => {
-  const fold = (value) => path.resolve(value).replace(/[\\/]+$/, '');
-  return process.platform === 'win32' || process.platform === 'darwin' ? fold(a).toLowerCase() === fold(b).toLowerCase() : fold(a) === fold(b);
-};
 
 // What the project folder looks like to Git. Never changes anything.
 async function projectCheck({ git, found }, root, signal) {
@@ -78,9 +74,10 @@ async function projectCheck({ git, found }, root, signal) {
     const size = await measure(root);
     return { git: found.version, repo: false, hasCommit: false, insideOtherRepo: false, files: size.files, bytes: size.bytes, tooLarge: size.tooLarge };
   }
-  const topLevel = top.stdout.trim();
-  const real = await fs.realpath(topLevel).catch(() => topLevel);
-  const insideOtherRepo = !same(real, root);
+  // Is the folder itself the repository root? Asked as Git's own prefix (empty at the root) instead of comparing
+  // paths: on Windows Git answers with long names and "/" while the folder may be an 8.3 short name.
+  const prefix = await git(root, ['rev-parse', '--show-prefix'], signal);
+  const insideOtherRepo = prefix.code !== 0 || prefix.stdout.trim() !== '';
   const head = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD'], signal);
   return { git: found.version, repo: !insideOtherRepo, hasCommit: head.code === 0, insideOtherRepo };
 }
