@@ -6,7 +6,8 @@
 //   宿主 → 动画  { type: 'agentdesk-intro-cmd', cmd: 'result', online } / 'status' {text, warn} / 'rewind' / 'skip' / 'freeze' {t}
 //   动画 → 宿主  { type: 'agentdesk-intro', state: 'ready' | 'handoff' | 'done' | 'fail' | 'retry' | 'offline' | 'skip' }
 // 7.6 秒分叉时还没有结果，就停在大小姐抬手的待机循环里等。成功结局在 9.3 秒穿过光环，
-// 白光中心扩开圆洞露出后面真正的程序界面（handoff），9.95 秒完全交给程序（done）。
+// 白光从画面中心向四周柔和散开，露出后面真正的程序界面（handoff），11.2 秒完全交给程序（done）。
+// 时间轴单位是「动画秒」；实时播放按 SPEED 放慢（0.85 → 成功结局约 13.2 秒）。
 (() => {
   const params = new URLSearchParams(location.search);
   const RENDER = params.has('render');
@@ -17,7 +18,10 @@
   const BRANCH = 7.6;                                      // 成功 / 失败的分叉点
   const WAIT_A = 6.95, WAIT_B = 7.25;                      // 等结果时，在这段之间来回循环
   const ENTER = 9.3, SKIP_TO = 8.9;                        // 成功：穿门时刻；跳过时跳到冲门前
-  const durationOf = (v) => (v === 'fail' ? 10 : 9.95);
+  const OK_END = 11.2;                                     // 成功：白光散尽、完全交给程序
+  const SPEED = 0.85;                                      // 实时播放整体放慢一点（导出视频不受影响）
+  const SRC_FPS = 30;                                      // 素材帧率（60fps 原片转 30fps）
+  const durationOf = (v) => (v === 'fail' ? 10 : OK_END);
   const DURATION = durationOf(VARIANT), FPS = 24, ON_TWOS = 12;
   const CHARS = 'assets/chars/';
   const CLIPS = 'assets/clips/';
@@ -29,6 +33,7 @@
   const lerp = (a, b, x) => a + (b - a) * x;
   const outCubic = (x) => 1 - (1 - x) ** 3;
   const inCubic = (x) => x ** 3;
+  const inOutSine = (x) => 0.5 - 0.5 * Math.cos(Math.PI * x);
   const outBack = (x, s = 1.8) => 1 + (s + 1) * (x - 1) ** 3 + s * (x - 1) ** 2;
   const outElastic = (x) => (x <= 0 ? 0 : x >= 1 ? 1 : 2 ** (-10 * x) * Math.sin((x * 10 - 0.75) * (2 * Math.PI / 3)) + 1);
   const spike = (t, c, w) => Math.max(0, 1 - Math.abs(t - c) / w);
@@ -81,7 +86,7 @@
       cap: 'GROK ｜ Ani', capPos: [1290, 980], sfx: 'HEH~♪', sc: '#ffcf3a', sfxPos: [1250, 790], sfxT: 2.4,
       bubble: '规矩？那是什么，<br>能吃吗～', bubCls: 'br', bubPos: [1380, 450], bubT: 2.7, from: [1000, 0] },
   ];
-  // 真视频的时间映射：时间轴 t → 素材时间 src + (t - t0) * rate（素材已转成 12fps 全关键帧）
+  // 真视频的时间映射：时间轴 t → 素材时间 src + (t - t0) * rate（素材为 30fps）
   const TIMING = {
     gemini: { t0: 0.8, src: 0.4, rate: 1.25 },
     gpt: { t0: 0.8, src: 0.5, rate: 1.3 },
@@ -208,7 +213,8 @@
   }
 
   function render(t) {
-    const tq = Math.floor(t * ON_TWOS) / ON_TWOS; // 一拍二
+    // 镜头、推拉、转动都用连续时间，保证顺滑；只有抖动、故障这类「噪声」仍按一拍二取样（见各处 step）
+    const tq = t;
     let shake = 0, flashA = 0, camT = '';
     for (const v of videos) v.active = false;
     // 结尾元素默认隐藏，由各自的分支在需要时打开
@@ -388,14 +394,17 @@
 
   // 穿过光环进入程序：白光填满画面，中心扩开一个带光边的圆洞，洞里就是后面真正的程序界面
   function renderEnter(t) {
-    const on = t >= ENTER - 0.01 && t < durationOf('success');
+    const on = t >= ENTER - 0.01 && t < OK_END;
     show(handoff, on);
     if (!on) return;
-    const k = outCubic(prog(t, ENTER + 0.04, 9.88));
-    const R = lerp(0, 1250, k);
-    const m = `radial-gradient(circle at 960px 540px,transparent ${R}px,#000 ${R + 2}px)`;
+    // 白光从中心向四周扩散：洞的边缘是一大片渐变的柔光（越散越宽），白光整体也随之变淡，
+    // 程序界面像从光里慢慢显出来，而不是被一个硬边圆圈切开。
+    const k = inOutSine(prog(t, ENTER + 0.05, OK_END - 0.1));
+    const R = lerp(0, 1150, k), F = 180 + 560 * k;
+    const m = `radial-gradient(circle at 960px 540px,transparent ${R}px,rgba(0,0,0,.35) ${R + F * 0.35}px,rgba(0,0,0,.8) ${R + F * 0.7}px,#000 ${R + F}px)`;
     handoff.style.webkitMask = m; handoff.style.mask = m;
-    css(hRing, { width: `${R * 2}px`, height: `${R * 2}px`, transform: 'translate(-50%,-50%)', opacity: R > 4 ? 1 - prog(t, 9.7, 9.9) : 0 });
+    handoff.style.opacity = 1 - prog(t, ENTER + 0.5, OK_END - 0.05) ** 1.6;
+    css(hRing, { width: `${R * 2}px`, height: `${R * 2}px`, transform: 'translate(-50%,-50%)', opacity: R > 4 ? 0.7 * (1 - k) : 0 });
   }
 
   function renderNg(t, tq, addShake) {
@@ -499,11 +508,11 @@
     show(sparkBox, sparkOn);
     if (sparkOn) {
       const burst = t >= ENTER; // 穿门后：星星从中心向外炸开，跟着圆洞一起散开
-      const [cx, cy, R] = burst ? [960, 540, lerp(300, 1300, outCubic(prog(t, ENTER, 9.9)))] : [PORTAL_POS[0], PORTAL_POS[1], 560];
+      const [cx, cy, R] = burst ? [960, 540, lerp(300, 1300, outCubic(prog(t, ENTER, OK_END)))] : [PORTAL_POS[0], PORTAL_POS[1], 560];
       SPARKS.forEach((s, i) => {
         const tw = Math.abs(Math.sin(tq * 4 + s.ph));
         const a = s.ang + tq * 0.4 * (i % 2 ? 1 : -1);
-        const gone = 1 - prog(t, 9.7, 9.92);
+        const gone = 1 - prog(t, OK_END - 0.6, OK_END - 0.1);
         css(s.el, { transform: `translate(${cx + Math.cos(a) * R * s.r - 35}px,${cy + Math.sin(a) * R * s.r * 0.8 - 35}px) scale(${tw * s.sz * prog(t, 7.9, 8.3) * gone * (burst ? 1.4 : 1)})` });
       });
     }
@@ -554,7 +563,7 @@
     const waits = [];
     for (const v of videos) {
       if (!v.active) continue;
-      const target = (Math.floor(clamp(v.t, 0, Math.max(0, v.el.duration - 0.1)) * 12) + 0.5) / 12;
+      const target = (Math.floor(clamp(v.t, 0, Math.max(0, v.el.duration - 0.1)) * SRC_FPS) + 0.5) / SRC_FPS;
       if (Math.abs(v.el.currentTime - target) < 0.001) continue;
       waits.push(new Promise((r) => { v.el.addEventListener('seeked', r, { once: true }); v.el.currentTime = target; }));
     }
@@ -572,9 +581,11 @@
         if (Math.abs(el.currentTime - target) > 1 / 24 && !el.seeking) el.currentTime = target;
         continue;
       }
-      const rate = TIMING[v.clip]?.rate || 1;
-      if (el.playbackRate !== rate) el.playbackRate = rate;
-      if (Math.abs(el.currentTime - target) > 0.25 && !el.seeking) el.currentTime = target;
+      // 视频自己按原生速度播放；和时间轴的小偏差靠微调播放速度慢慢追上，偏差很大（如跳过）才跳帧，避免一卡一卡
+      const drift = target - el.currentTime;
+      if (Math.abs(drift) > 0.6) { if (!el.seeking) el.currentTime = target; }
+      const rate = (TIMING[v.clip]?.rate || 1) * SPEED * (1 + clamp(drift * 0.8, -0.25, 0.25));
+      if (Math.abs(el.playbackRate - rate) > 0.01) el.playbackRate = rate;
       if (el.paused) el.play().catch(() => {});
     }
   }
@@ -590,7 +601,8 @@
 
   window.DURATION = DURATION;
   window.FPS = FPS;
-  window.STILLS = { success: [7.0, 8.5, 9.3, 9.45, 9.6, 9.8], fail: [9.4, 9.95] };
+  window.SPEED = SPEED;   // 导出视频按实际播放速度（render.mjs 读取）
+  window.STILLS = { success: [7.0, 8.5, 9.3, 9.7, 10.2, 10.8], fail: [9.4, 9.95] };
   window.ready = (async () => {
     await buildPanels();
     await buildClaude();
@@ -607,7 +619,8 @@
   if (!RENDER) {
     let t = 0, last = null, waitPhase = 0, ended = false, handed = false, frozen = false;
     const tick = (now) => {
-      const dt = last === null ? 0 : Math.min(0.1, (now - last) / 1000);
+      // 程序在下面同时启动，偶尔会占住主线程：按真实流逝时间推进（最多 0.25 秒），不让时间轴落后于正在播放的视频
+      const dt = last === null ? 0 : Math.min(0.25, (now - last) / 1000) * SPEED;
       last = now;
       if (frozen) return requestAnimationFrame(tick);
       let stepping = false;

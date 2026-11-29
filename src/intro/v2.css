@@ -142,7 +142,7 @@ img{max-width:none}
 /* ---------- 穿过光环进入程序 ---------- */
 #cam>#handoff{background:#fff;pointer-events:none}
 #hRing{position:absolute;left:960px;top:540px;width:0;height:0;border-radius:50%;
-  border:16px solid #ffd9a3;box-shadow:0 0 50px 18px rgba(255,170,90,.85),inset 0 0 40px 10px rgba(95,224,198,.7)}
+  box-shadow:0 0 140px 70px rgba(255,214,160,.55),inset 0 0 120px 40px rgba(255,236,200,.45)}
 #hostStatus{position:absolute;left:50%;bottom:44px;transform:translateX(-50%);display:flex;align-items:center;gap:14px;
   padding:12px 30px;border-radius:40px;background:rgba(10,8,16,.62);color:#fff;font:600 30px/1.2 var(--cn);letter-spacing:1px;
   white-space:nowrap;pointer-events:none;backdrop-filter:blur(6px)}

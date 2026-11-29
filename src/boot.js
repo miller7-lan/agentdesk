@@ -398,7 +398,7 @@
         case 'handoff':   // through the portal: the hole of light now shows the real app underneath
           boot.classList.add('entered');
           root.dataset.bootEnter = '';
-          setTimeout(() => delete root.dataset.bootEnter, 900);
+          setTimeout(() => delete root.dataset.bootEnter, 2400);
           break;
         case 'done':
           finish();
