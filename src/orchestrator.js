@@ -241,6 +241,9 @@ window.__groupReady = (async () => {
   const belongs = (group, task) => task.group ? task.group === group.id : group.id === projectIdOf(group.id);
   function addGroup(id, tasks = []) {
     if (!A.proj(id) || groups.has(id)) return;
+    // History from before the group was cleared stays out, also when an older save still lists it.
+    const cutoff = Number((temporary ? {} : store.get('groupClearedAt', {}))[id]);
+    if (cutoff) tasks = tasks.filter((task) => (Date.parse(task.updatedAt || task.createdAt || '') || task.time || 0) > cutoff);
     groups.set(id, {
       id, project: projectIdOf(id), records: new Map(tasks.map((task) => [task.id, { ...task, group: task.group || id }])), selected: tasks.at(-1)?.id,
       approvals: new Map(), output: null, reference: null,
@@ -398,6 +401,50 @@ window.__groupReady = (async () => {
   // Clearing keeps every group chat but drops its messages, task list and read-only dispatch records
   // from this computer. The orchestrator keeps its tasks, so a cutoff is written for each group to stop
   // the next project refresh from restoring the history. Work that updates later comes back on its own.
+  // Clearing keeps the group but drops its messages, task list and dispatch records from this computer; a cutoff
+  // stops later refreshes (and the next start) from bringing that history back.
+  function clearRecords(id, group, now) {
+    endedGroups.delete(id);
+    group.records.clear();
+    group.expanded?.clear();
+    group.summaryOpen?.clear();
+    group.approvals.clear();
+    group.selected = undefined;
+    group.output = null;
+    group.reference = null;
+    group.planReply = null;
+    group.taskError = '';
+    group.statusError = '';
+    clearedAt.set(id, now);
+    lastSeen.delete(id);
+    window.__agentThreads?.removeGroup?.(id);
+    if (id === liveProject) store.set('groupTasks', []);
+    else delete savedByGroup[id];
+  }
+  function afterClearing(text) {
+    store.set('groupTasksByProject', savedByGroup);
+    store.set('groupLastSeen', Object.fromEntries(lastSeen));
+    store.set('groupClearedAt', Object.fromEntries(clearedAt));
+    if (!temporary) store.set('endedGroups', [...endedGroups]);
+    displayedCounts.clear();
+    filter = 'all';
+    filterSelect.value = '';
+    updateFilters();
+    A.renderSidebar();
+    if (state.group) render();
+    A.toast(text);
+  }
+  // One group (the button in the group's header): other groups, also of the same project, keep their history.
+  function clearGroup(id = state.group, { confirmed = false } = {}) {
+    const group = groups.get(id);
+    if (!group) return false;
+    const threads = (window.__agentThreads?.threadsOf?.(id) || []).length;
+    const message = `清空「${nameOf(id)}」的消息记录？\n\n将从本机删除：\n· ${group.records.size} 条任务消息和任务列表\n· ${threads} 个组长派遣的只读记录\n\n群聊本身和其他群聊都保留；主控上的任务不会被删除，正在执行的任务下次更新时会重新出现。此操作不能撤销。`;
+    if (!confirmed && !window.confirm(message)) return false;
+    clearRecords(id, group, Date.now());
+    afterClearing(`已清空「${nameOf(id)}」的记录`);
+    return true;
+  }
   function clearAllGroups() {
     if (!groups.size) return false;
     const taskTotal = [...groups.values()].reduce((sum, group) => sum + group.records.size, 0);
@@ -405,37 +452,10 @@ window.__groupReady = (async () => {
     const message = `清空全部 ${groups.size} 个群聊的消息记录？\n\n将从本机删除：\n· ${taskTotal} 条任务消息和任务列表\n· ${threadTotal} 个组长派遣的只读记录\n\n群聊本身保留；主控上的任务不会被删除，正在执行的任务下次更新时会重新出现。此操作不能撤销。`;
     if (!window.confirm(message)) return false;
     const now = Date.now();
-    for (const [id, group] of groups) {
-      endedGroups.delete(id);
-      group.records.clear();
-      group.expanded?.clear();
-      group.summaryOpen?.clear();
-      group.approvals.clear();
-      group.selected = undefined;
-      group.output = null;
-      group.reference = null;
-      group.planReply = null;
-      group.taskError = '';
-      group.statusError = '';
-      clearedAt.set(id, now);
-      lastSeen.delete(id);
-      window.__agentThreads?.removeGroup?.(id);
-      if (id === liveProject) store.set('groupTasks', []);
-      else delete savedByGroup[id];
-    }
-    store.set('groupTasksByProject', savedByGroup);
-    store.set('groupLastSeen', Object.fromEntries(lastSeen));
-    store.set('groupClearedAt', Object.fromEntries(clearedAt));
-    if (!temporary) store.set('endedGroups', [...endedGroups]);
+    for (const [id, group] of groups) clearRecords(id, group, now);
     store.set('macTask', null);
     localStorage.removeItem('agentdesk.macTask');
-    displayedCounts.clear();
-    filter = 'all';
-    filterSelect.value = '';
-    updateFilters();
-    A.renderSidebar();
-    if (state.group) render();
-    A.toast(`已清空 ${groups.size} 个群聊的记录`);
+    afterClearing(`已清空 ${groups.size} 个群聊的记录`);
     return true;
   }
 
@@ -600,7 +620,7 @@ window.__groupReady = (async () => {
 
   function persist(group) {
     if (isExample(group.id) || temporary) return;
-    const records = [...group.records.values()].filter((task) => !task.redacted).map(({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group }) =>
+    const records = [...group.records.values()].filter((task) => !task.redacted && !isCleared(group.id, task)).map(({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group }) =>
       ({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group }));
     if (group.id === liveProject) store.set('groupTasks', records);
     else {
@@ -2109,7 +2129,7 @@ window.__groupReady = (async () => {
           if (current !== generation || !Array.isArray(summaries)) return;
           const visible = new Set(summaries.map((summary) => summary.id));
           for (const [id, task] of group.records) {
-            if ((task.redacted && !visible.has(id)) || window.__providerDirect?.ownsTask(task)) group.records.delete(id);
+            if ((task.redacted && !visible.has(id)) || window.__providerDirect?.ownsTask(task) || isCleared(group.id, task)) group.records.delete(id);
           }
           for (const summary of summaries) {
             if (window.__providerDirect?.ownsTask(summary)) { group.records.delete(summary.id); continue; }
@@ -2675,7 +2695,7 @@ window.__groupReady = (async () => {
     $('#panelBody').querySelector('.member-focused')?.scrollIntoView({ block: 'nearest' });
   }
   $('#groupRoster').addEventListener('click', (event) => showMember(event.target.closest('[data-roster]')?.dataset.roster));
-  $('#groupClearAll').addEventListener('click', clearAllGroups);
+  $('#groupClearAll').addEventListener('click', () => clearGroup());
   $('#sbGroupMembers').addEventListener('click', (event) => showMember(event.target.closest('[data-status-member]')?.dataset.statusMember));
   $('#sbResources').addEventListener('click', (event) => {
     if (!event.target.closest('button')) return;
@@ -3252,7 +3272,7 @@ window.__groupReady = (async () => {
     group.panel = panel;
     saveWorkbench(group);
   }
-  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearAll: clearAllGroups, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
+  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearAll: clearAllGroups, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
     projects: () => [...groups.keys()], isExample, groupsOf, nameOf, projectOf: projectIdOf,
     // Full status fetched for members' conversations also feeds the group's summaries.
     merge(project, task) {
