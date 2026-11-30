@@ -543,7 +543,7 @@ window.__groupReady = (async () => {
   const workbench = temporary ? {} : store.get('groupWorkbench', {});
   function saveWorkbench(group) {
     if (!group || temporary || isExample(group.id)) return;
-    workbench[group.id] = { panel: group.panel, leadEffort: group.leadEffort, leadModel: group.leadModel, approval: group.approval };
+    workbench[group.id] = { panel: group.panel, leadEffort: group.leadEffort, leadModel: group.leadModel, approval: group.approval, editMode: group.editMode };
     store.set('groupWorkbench', workbench);
   }
   const leadEffortSelect = () => document.querySelector('#groupLeadEffort');
@@ -558,6 +558,7 @@ window.__groupReady = (async () => {
       previous.leadEffort = leadEffortSelect()?.value;
       previous.leadModel = document.querySelector('#groupLeadModel')?.value || '';
       previous.approval = document.querySelector('#groupApproval')?.value || 'small';
+      previous.editMode = document.querySelector('#groupEditMode')?.value || 'safe';
       previous.panel = state.panel;
       previous.scroll = timeline.scrollTop;
       previous.atBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 70;
@@ -580,6 +581,8 @@ window.__groupReady = (async () => {
     fitLeadEffort();
     const approvalSelect = document.querySelector('#groupApproval');
     if (approvalSelect) approvalSelect.value = next?.approval || workbench[id]?.approval || 'small';
+    const editModeSelect = document.querySelector('#groupEditMode');
+    if (editModeSelect) editModeSelect.value = next?.editMode || workbench[id]?.editMode || 'safe';
     laneFocus = next?.laneFocus || null;
     filter = 'all';
     filterSelect.value = '';
@@ -2433,6 +2436,7 @@ window.__groupReady = (async () => {
         leadEffort: $('#groupLeadEffort')?.value || undefined,
         leadModel: $('#groupLeadModel')?.value || undefined,
         approval: $('#groupApproval')?.value || undefined,
+        editMode: $('#groupEditMode')?.value || undefined,
         autoHandover: $('#groupAutoHandover') ? $('#groupAutoHandover').checked : undefined,
         provider: recipient || undefined,
         // The person's member order from the quota page (only the kinds of work they reordered).
@@ -3037,6 +3041,15 @@ window.__groupReady = (async () => {
     approvalPick.addEventListener('change', () => {
       const group = currentGroup();
       if (group) { group.approval = approvalPick.value; saveWorkbench(group); }
+    });
+  }
+  const editModePick = $('#groupEditMode');
+  if (editModePick) {
+    editModePick.value = (state.group && workbench[state.group]?.editMode) || 'safe';
+    editModePick.addEventListener('change', () => {
+      const group = currentGroup();
+      if (group) { group.editMode = editModePick.value; saveWorkbench(group); }
+      if (editModePick.value === 'direct') A.toast('直接改：组员会像单聊一样直接改你电脑上的文件，没有快照和审核');
     });
   }
   const leadModelPick = $('#groupLeadModel');

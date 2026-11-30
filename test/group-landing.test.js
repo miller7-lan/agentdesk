@@ -121,7 +121,7 @@ test('a question on a project that is not a Git repository is answered by the le
   assert.equal(task.detail, 'answered');
   assert.match(task.answer, /安装 muse/);
   assert.deepEqual(calls.map((body) => body.operation), ['git_project_check']);   // no baseline, no snapshot
-  assert.match(prompts[0], /not ready for the group yet/);
+  assert.match(prompts[0], /on_computer/, 'read on the computer like a single chat');
   assert.match(prompts[0], /"answer"/);
   assert.equal(scheduler.status(task.id).plan.rounds.at(-1).answer, task.answer);
 });
@@ -151,7 +151,7 @@ test('work that needs the project asks to initialize it, then plans again on the
   // Planning again goes for the real snapshot now (the stub stops there: it is a plain error, shown in words).
   await assert.rejects(scheduler.run(task, signal()), /stop_here/);
   assert.ok(calls.some((body) => body.operation === 'git_project_snapshot'));
-  assert.equal(task.groupPlan.noProject, undefined);
+  assert.equal(task.groupPlan.wantsChanges, true, 'the changes are still to be made on the snapshot');
 });
 
 test('no Git: the round offers to install it; "skip" plans again for an answer only', { skip: !gitAvailable }, async (t) => {
@@ -172,19 +172,63 @@ test('no Git: the round offers to install it; "skip" plans again for an answer o
   assert.equal(task.detail, 'answered');
 });
 
-test('a snapshot problem becomes a question in plain words instead of a failure', { skip: !gitAvailable }, async (t) => {
-  const { scheduler } = setup(t, [], (body) => {
+test('reading and reviewing never take a snapshot: the lead reads on the computer and answers', { skip: !gitAvailable }, async (t) => {
+  const { scheduler, prompts, calls } = setup(t, [JSON.stringify({ answer: '架构说明：……' })], (body) => {
     if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
-    if (body.operation === 'git_project_snapshot') { const error = new Error('project_snapshot_unmerged'); error.remoteConfirmed = true; throw error; }
-    if (body.operation === 'git_baseline') return { head: 'a'.repeat(40), clean: true };
     throw new Error('unexpected ' + body.operation);
   });
-  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '修 bug' }, true);
-  // The mirror has a HEAD file already (bare init), so the restore step is skipped like on VPS2.
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '审核一下这个项目的架构' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(task.state, 'completed');
+  assert.deepEqual(calls.map((body) => body.operation), ['git_project_check'], 'no snapshot for reading');
+  assert.match(prompts[0], /on_computer/);
+});
+
+test('changes take the snapshot; a problem then asks carefully, and 「好了」 takes it again before planning', { skip: !gitAvailable }, async (t) => {
+  let fail = true;
+  const { scheduler, calls } = setup(t, [
+    JSON.stringify({ summary: '修改 README', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit README' }] }),
+  ], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
+    if (body.operation === 'git_project_snapshot') {
+      if (fail) { const error = new Error('project_snapshot_unmerged'); error.remoteConfirmed = true; throw error; }
+      throw new Error('stop_here');
+    }
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '改一下 README' }, true);
   await scheduler.run(task, signal());
   assert.equal(task.state, 'awaiting_details');
-  assert.equal(task.detail, 'project_check_failed');
-  assert.match(task.groupPlan.rounds.at(-1).questions[0], /合并冲突/);
+  assert.match(task.groupPlan.rounds.at(-1).questions[0], /改文件.*合并冲突/s);
+  fail = false;
+  scheduler.updatePlan(task, { operation: 'plan_reply', revision: task.groupPlan.rounds.at(-1).revision, reply: '好了' });
+  await assert.rejects(scheduler.run(task, signal()), /stop_here/, 'the snapshot is taken again first');
+  assert.equal(calls.filter((body) => body.operation === 'git_project_snapshot').length, 2);
+});
+
+test('a project that changed while it was read for changes is read again, without asking', { skip: !gitAvailable }, async (t) => {
+  let reads = 0;
+  const { scheduler } = setup(t, [JSON.stringify({ summary: '改', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit' }] })], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
+    if (body.operation === 'git_project_snapshot') { reads += 1; const error = new Error('plan_workspace_changed'); error.remoteConfirmed = true; throw error; }
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '改' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(reads, 3, 'read again twice before asking');
+});
+
+test('direct changes (like a single chat) run without a snapshot', { skip: !gitAvailable }, async (t) => {
+  const { scheduler, calls } = setup(t, [JSON.stringify({ summary: '直接改', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit' }] })], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '改', editMode: 'direct', approval: 'always' }, true);
+  await scheduler.run(task, signal());
+  assert.equal(task.state, 'awaiting_approval');
+  assert.equal(task.editMode, 'direct');
+  assert.ok(task.groupPlan.live);
+  assert.ok(!calls.some((body) => body.operation === 'git_project_snapshot'));
 });
 
 test('an old Bridge that does not know the check keeps the old behaviour', async (t) => {
@@ -208,4 +252,24 @@ test('"让组长重新来" gives the lead the earlier failure to plan around', {
   await scheduler.run(retry, signal());
   assert.match(prompts[0], /previousAttempt/);
   assert.match(prompts[0], /git_status_failed/);
+});
+
+test('the snapshot leaves large new files out (the lead reads them on demand) and keeps the small changes', { skip: !gitAvailable }, async (t) => {
+  const { WindowsOperations } = require('../orchestrator/windows');
+  const root = tempDir(t, 'ad-snapshot-large-');
+  execFileSync('git', ['init', '-q', root]);
+  fs.writeFileSync(path.join(root, 'a.txt'), 'one\n');
+  execFileSync('git', ['-C', root, 'add', '.']);
+  execFileSync('git', ['-C', root, '-c', 'user.name=t', '-c', 'user.email=t@e', 'commit', '-qm', 'init']);
+  fs.writeFileSync(path.join(root, 'a.txt'), 'two\n');
+  fs.writeFileSync(path.join(root, '计划书.pdf'), Buffer.alloc(3 * 1024 * 1024, 1));
+  fs.writeFileSync(path.join(root, 'note.md'), 'small\n');
+  const ops = Object.create(WindowsOperations.prototype);
+  ops.config = { stateDir: root, workspaces: {} };
+  const result = await ops.projectSnapshot(root, new AbortController().signal);
+  assert.deepEqual(result.skipped, ['计划书.pdf']);
+  const patch = result.bytes.toString();
+  assert.match(patch, /\+two/);
+  assert.match(patch, /note\.md/);
+  assert.doesNotMatch(patch, /pdf/);
 });

@@ -69,48 +69,55 @@ test('a lead reply with text around fenced JSON and long questions still becomes
   assert.deepEqual(mcps, [{ name: 'claude', runCommands: false, readAnyFolder: true }]);
 });
 
-test('a reply that cannot be used is sent back once, then becomes a question the person can answer', async (t) => {
+test('a reply that cannot be used is sent back to the lead, and only after three tries becomes a question', async (t) => {
   const { scheduler, task, prompts } = setup(t, ['好的，我来规划。', '还是一段话。',
     JSON.stringify({ summary: '按方案修改', steps: [{ id: 'edit', capability: 'implement', prompt: 'do it', dependsOn: [] }] })]);
   await scheduler.run(task, new AbortController().signal);
-  assert.equal(prompts.length, 2);
+  assert.equal(prompts.length, 3);
   assert.match(prompts[1], /could not be used/);
-  assert.equal(task.state, 'awaiting_details');
-  assert.equal(task.detail, 'plan_failed');
-  assert.match(task.groupPlan.rounds.at(-1).questions[0], /没能整理成问题或方案/);
-
-  // Answering in the same conversation plans again; this time the lead returns a plan.
-  scheduler.updatePlan(task, { operation: 'plan_reply', revision: task.groupPlan.rounds.at(-1).revision, reply: '重试' });
-  await scheduler.run(task, new AbortController().signal);
-  assert.equal(task.state, 'awaiting_approval');
+  assert.equal(task.state, 'awaiting_approval', 'the third try worked: nobody was asked');
   assert.equal(task.groupPlan.rounds.at(-1).summary, '按方案修改');
+
+  const again = setup(t, ['一段话。', '还是一段话。', '又是一段话。', JSON.stringify({ answer: '好了' })]);
+  await again.scheduler.run(again.task, new AbortController().signal);
+  assert.equal(again.task.detail, 'plan_failed');
+  assert.match(again.task.groupPlan.rounds.at(-1).questions[0], /没能整理成问题或方案/);
+  // Answering in the same conversation plans again.
+  again.scheduler.updatePlan(again.task, { operation: 'plan_reply', revision: again.task.groupPlan.rounds.at(-1).revision, reply: '重试' });
+  await again.scheduler.run(again.task, new AbortController().signal);
+  assert.equal(again.task.state, 'completed');
 });
 
-test('a CLI error while planning is explained to the person instead of failing the task', async (t) => {
-  const { scheduler, task } = setup(t, [new Error('cli_exit_1')]);
-  await scheduler.run(task, new AbortController().signal);
-  assert.equal(task.state, 'awaiting_details');
-  assert.match(task.groupPlan.rounds.at(-1).questions[0], /规划出错了：cli_exit_1/);
+test('a CLI error while planning is tried again, and explained to the person only if it repeats', async (t) => {
+  const once = setup(t, [new Error('cli_exit_1'), JSON.stringify({ answer: '答案' })]);
+  await once.scheduler.run(once.task, new AbortController().signal);
+  assert.equal(once.task.state, 'completed');
+  const twice = setup(t, [new Error('cli_exit_1'), new Error('cli_exit_1')]);
+  await twice.scheduler.run(twice.task, new AbortController().signal);
+  assert.equal(twice.task.state, 'awaiting_details');
+  assert.match(twice.task.groupPlan.rounds.at(-1).questions[0], /规划出错了：cli_exit_1/);
 });
 
 test('a new group pins the working project, resumes a stalled writer and checks the version on apply', async (t) => {
   let writerModel;
   const content = (cwd, name) => fs.readFileSync(path.join(cwd, name), 'utf8').replace(/\r\n/g, '\n');
   const { scheduler, task, workspace, git, head, mcps } = setup(t, [
-    ({ cwd, mcp }) => {
-      // The lead reads the project from the snapshot and keeps read tools for files outside it only.
-      assert.equal(mcp.scope, 'files');
+    ({ cwd, prompt }) => {
+      // The lead reads the project on the person's computer, like a single chat: no copy in its folder.
+      assert.equal(fs.existsSync(path.join(cwd, 'README.md')), false);
+      assert.match(prompt, /on_computer/);
+      return { output: JSON.stringify({ summary: '修改项目', steps: [
+        { id: 'edit', capability: 'implement', prompt: 'edit readme' },
+      ] }) };
+    },
+    ({ cwd, model, onSession }) => {
+      // The plan changes files: the writer works on the snapshot taken for it.
       assert.equal(content(cwd, 'README.md'), 'working\n');
       assert.equal(content(cwd, '加入.txt'), 'new\n');
       // New files come along unless .gitignore excludes them; secret-looking files never do.
       assert.equal(content(cwd, 'private.txt'), 'untracked\n');
       assert.equal(fs.existsSync(path.join(cwd, 'build.log')), false);
       assert.equal(fs.existsSync(path.join(cwd, '.env')), false);
-      return { output: JSON.stringify({ summary: '修改项目', steps: [
-        { id: 'edit', capability: 'implement', prompt: 'edit readme' },
-      ] }) };
-    },
-    ({ cwd, model, onSession }) => {
       writerModel = model;
       fs.writeFileSync(path.join(cwd, 'README.md'), 'working\nagent\n');
       onSession('writer-session');
@@ -298,10 +305,8 @@ test('a group builds an isolated Windows project and syncs only the first repair
 
 test('a local commit VPS2 does not have yet is brought over from the Bridge as a bundle, without a manual push', async (t) => {
   const { scheduler, task, workspace, git } = setup(t, [
-    ({ cwd }) => {
-      assert.equal(fs.readFileSync(path.join(cwd, 'only-local.txt'), 'utf8'), 'committed here\n');
-      return { output: JSON.stringify({ questions: ['好的？'] }) };
-    },
+    // A plan that changes files takes the snapshot, which brings the local commit along.
+    () => ({ output: JSON.stringify({ summary: '改', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit' }] }) }),
   ]);
   delete task.groupPlan.base;
   fs.writeFileSync(path.join(workspace, 'only-local.txt'), 'committed here\n');
@@ -314,7 +319,7 @@ test('a local commit VPS2 does not have yet is brought over from the Bridge as a
     bridge.call({ task_id: taskId, kind, body, id: requestId }) });
   await scheduler.run(task, new AbortController().signal);
   assert.equal(task.snapshot.head, local);
-  assert.equal(task.state, 'awaiting_details');
+  assert.equal(task.state, 'awaiting_approval');
   assert.ok(scheduler.store.events(task.id).some((event) => String(event.detail).startsWith('mirror_synced:' + local.slice(0, 12))));
 });
 

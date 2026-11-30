@@ -138,7 +138,7 @@ const stageMethods = {
       return { localTools: 'local-write', anyCommand: Boolean(f.localCopy), localCopy: Boolean(f.localCopy),
         writeAnywhere: Boolean(f.writeAnywhere), backupOutside: Boolean(f.writeAnywhere), credentialSandbox: Boolean(f.credentialSandbox) };
     }
-    const planner = duty === 'plan' || step.id === 'planner' || step.id === 'group-planner';
+    const planner = duty === 'plan' || step.id === 'planner' || String(step.id || '').startsWith('group-planner');
     const envFix = Boolean(f.envFix) && !planner && (ENV_STAGES.has(duty) || step.envCheck === true);   // E3: planning does not write
     if (!f.localStages && !envFix) return none;
     return { localTools: 'local', anyCommand: Boolean(f.localStages) || envFix, envFix, liveProject: true,

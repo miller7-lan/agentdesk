@@ -2,6 +2,16 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 00:30（北京时间）· 0.5.24：群聊读材料像单聊一样按需读；只在改文件时拍快照（安全 / 直接改可选）
+
+- 起因：用户反馈群聊常在奇怪的地方停下、问奇怪的问题（「种子」项目：快照把 570 MB 没提交的文档读一遍，30 秒超时后我的重试撞上残留 index.lock，报 project_snapshot_failed）。用户方向：读材料、审核功能架构对齐单聊架构；只在改动时保守；改代码给用户选「像单聊」或「安全」。
+- scheduler：规划一律 plan.live（空提交 + 按需读本机文件，projectStatus on_computer），非 Git 文件夹也一样；方案含改文件步骤且 editMode≠direct 时才 captureForChanges（plan_workspace_changed 自动重读 2 次），快照后沿用原方案（不合规则才重规划），失败才问（wantsChanges，「好了」/初始化后先拍快照）；纯阅读方案和 editMode=direct 不拍快照执行，组员提示「项目在电脑上、按需读；direct 时直接改」；live 下组员跑命令需组长标 localTools=commands（direct 的改文件步骤除外）。提问规则改为只在答案改变结果时问，禁止问工具/项目问题；规划格式错误重试到 3 次，CLI 错误重试 1 次。group-planner-noproject 统一按组长处理（之前在无快照时被当成组员，拿到组员权限说明）。
+- Bridge windows.js：快照先按大小排除 >2 MiB 的新文件（skipped，组长按需读），超时不再重试；service.js 透传 editMode。
+- 客户端：群聊输入区新增「改动：安全 / 直接改」，按群记住，随任务发送。
+- 验证：npm test 692 项全部通过（7 跳过）；新增/改写 group-landing、group-planning 用例；「种子」快照 30 秒失败 → 0.09 秒判断。
+- VPS2：scheduler.js、windows.js、service.js、group-stages.js、activity.js 已复制并重启（备份 *.bak-20261201-live 等）；Mac Bridge 副本已同步 orchestrator/。
+- 回滚：拷回备份；客户端装回 0.5.23。
+
 ## 2026-11-30 23:59（北京时间）· VPS2：cli-git.py 修正（Claude 的 GIT_* 变量、remote get-url）
 
 - 0.5.23 上线后实测 Git 代跑没生效：Claude 启动时给 git 带 39 个 GIT_CONFIG_*、GIT_TRACE2*（空）、网络相关变量，包装脚本一律留在 VPS2；第一条 `git remote get-url origin` 也因 remote 被当成联网命令留在本地，卡第一屏 5 秒。

@@ -18,6 +18,7 @@ const GROUP_PROJECT_WRITES = new Set(['env_fix_apply', 'env_fix_revert']);
 const CHUNK = 64 * 1024;
 const MAX_FILE = 20 * 1024 * 1024;
 const MAX_PROJECT_SNAPSHOT = 8 * 1024 * 1024;
+const LARGE_NEW_FILE = 2 * 1024 * 1024;
 const sha = (data) => createHash('sha256').update(data).digest('hex');
 const validDigest = (value) => /^[a-f0-9]{64}$/.test(value);
 
@@ -795,15 +796,17 @@ class WindowsOperations {
         seeded = true;
       } catch { /* no index yet */ }
       let staged = false;
+      let exclude = [];
       const stage = async () => {
         if (!seeded && !staged) await command(['read-tree', head]);
         try {
-          await command(['add', '--all', '--', '.']);
+          await command(['add', '--all', '--', '.', ...exclude]);
         } catch (error) {
-          if (!seeded || staged || signal?.aborted) throw error;
+          // A timeout is not retried: the stopped git leaves its index.lock, and a second run would take as long.
+          if (!seeded || staged || signal?.aborted || error.message === 'git_timeout') throw error;
           seeded = false;
           await command(['read-tree', head]);
-          await command(['add', '--all', '--', '.']);
+          await command(['add', '--all', '--', '.', ...exclude]);
         }
         staged = true;
         const skipped = [];
@@ -824,7 +827,24 @@ class WindowsOperations {
         }
         return { changed, skipped };
       };
-      const { changed, skipped } = await stage();
+      // Before anything is read or hashed: what is new or changed, by size only (stat). Far over the limit (large
+      // documents, videos…) it is refused at once, instead of hashing it all into the project's .git first.
+      // New files over 2 MiB (documents, media…) are left out of the snapshot instead of failing it: the lead is told
+      // which, and reads them on demand with the file tools. Only what remains must fit.
+      const untracked = new Set((await command(['ls-files', '-z', '-o', '--exclude-standard'], plain)).split('\0').filter(Boolean));
+      const modified = (await command(['ls-files', '-z', '-m'], plain)).split('\0').filter(Boolean);
+      const large = [];
+      let early = 0;
+      for (const relative of new Set([...untracked, ...modified])) {
+        const size = await fs.lstat(path.resolve(root, relative)).then((info) => (info.isFile() ? info.size : 0), () => 0);
+        if (untracked.has(relative) && size > LARGE_NEW_FILE) { large.push(relative); continue; }
+        early += size;
+        if (early > MAX_PROJECT_SNAPSHOT * 8) throw new Error('project_snapshot_too_large');
+      }
+      if (large.length > 500) throw new Error('project_snapshot_too_large');
+      exclude = large.map((relative) => ':(exclude,literal)' + relative);
+      const { changed, skipped: secret } = await stage();
+      const skipped = [...large, ...secret];
       // Size first: a binary patch of large uncommitted files (videos, rendered frames) can take minutes to build only
       // to be refused as too large. Files that together are far over the limit are refused straight away.
       const records = changed.split('\0');

@@ -260,7 +260,7 @@ async function stepActivity(stateDir, task, stepId) {
   // The lead's planning runs as a step of its own (planner / group-planner) that is not in task.steps.
   const step = (task.steps || []).find((candidate) => candidate.id === stepId) ||
     (stepId === 'local-test' && task.command ? { id: stepId, state: task.state } : null) ||
-    (['planner', 'group-planner'].includes(stepId) && (task.groupPlan || task.planRaw || task.state === 'planning') ? { id: stepId, role: 'claude', state: task.state === 'planning' ? 'running' : 'completed' } : null);
+    ((stepId === 'planner' || String(stepId).startsWith('group-planner')) && (task.groupPlan || task.planRaw || task.state === 'planning') ? { id: stepId, role: 'claude', state: task.state === 'planning' ? 'running' : 'completed' } : null);
   if (!step || !stepName.test(stepId)) throw new Error('invalid_artifact');
   let text = '';
   let truncated = false;

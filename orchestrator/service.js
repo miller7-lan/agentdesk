@@ -605,7 +605,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
   let relaySkipUntil = 0;
   const control = config.controlSocket && unixServer(config.controlSocket, (socket) => {
     const wire = new Lines(socket);
-    wire.once('frame', async ({ operation, taskId, prompt, provider, model, route, revision, reply, mode, project, replyTo, via, tags, reviewOf, stepId, artifact, offset, attachments, after, group, leadEffort, leadModel, approval, autoHandover, stop, role, effort, models, grant, routeOrder, action, reason, source, fixId, backupId, update, taskIds, workspace: requestedWorkspace }) => {
+    wire.once('frame', async ({ operation, taskId, prompt, provider, model, route, revision, reply, mode, project, replyTo, via, tags, reviewOf, stepId, artifact, offset, attachments, after, group, leadEffort, leadModel, approval, editMode, autoHandover, stop, role, effort, models, grant, routeOrder, action, reason, source, fixId, backupId, update, taskIds, workspace: requestedWorkspace }) => {
       try {
         if (operation === 'attachment_state') {
           wire.send({ ok: true, value: config.stateDir });
@@ -671,7 +671,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
             : typeof body.project === 'string' && Object.hasOwn(config.workspaces || {}, body.project) ? body.project : config.controlWorkspace);
           if (operation !== 'project_tasks' || body.project === undefined) body.workspace = workspace;
           if (['submit', 'start_plan', 'broadcast'].includes(operation)) {
-            Object.assign(body, { prompt, provider, model, mode, replyTo, via, tags, reviewOf, attachments, group, leadEffort, leadModel, approval, autoHandover, routeOrder });
+            Object.assign(body, { prompt, provider, model, mode, replyTo, via, tags, reviewOf, attachments, group, leadEffort, leadModel, approval, editMode, autoHandover, routeOrder });
           }
         }
         const timeout = operation === 'apply' ? 300000 : operation === 'project_prepare' ? 700000 : operation === 'project_delete' ? 110000

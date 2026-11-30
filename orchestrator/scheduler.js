@@ -811,6 +811,7 @@ event(task, state, detail) {
         (body.leadEffort !== undefined && !EFFORTS.claude.includes(body.leadEffort)) ||
         // approval: whether the person confirms each plan (always), only bigger ones (small) or none (auto).
         (body.approval !== undefined && !['always', 'small', 'auto'].includes(body.approval)) ||
+        (body.editMode !== undefined && !['safe', 'direct'].includes(body.editMode)) ||
         // autoHandover: a failed step goes straight to the next model (true, the default) or waits for the person.
         (body.autoHandover !== undefined && typeof body.autoHandover !== 'boolean') ||
         // leadModel: which of the lead's models plans, diagnoses and accepts; the person may pick any of them.
@@ -896,6 +897,7 @@ event(task, state, detail) {
       ...(body.leadEffort && { leadEffort: body.leadEffort }),
       ...(body.leadModel && { leadModel: body.leadModel }),
       ...(body.approval && { approval: body.approval }),
+      ...(body.editMode === 'direct' && { editMode: 'direct' }),
       ...(body.autoHandover === false && { autoHandover: false }),
       ...(body.routeOrder && Object.keys(body.routeOrder).length && { routeOrder: body.routeOrder }),
       ...(body.broadcastId && { broadcastId: body.broadcastId }),
@@ -2066,7 +2068,7 @@ event(task, state, detail) {
     const access = Scheduler.DUTY_ACCESS[Scheduler.dutyOf(step)] || Scheduler.DUTY_ACCESS.scout;
     const mount = access.mount && (this.mounts.size || this.config.homeMounts)
       ? await this.mountFor(task).catch(() => null) : null;
-    if (task.snapshot && step.id !== 'group-planner') {
+    if (task.snapshot && !step.id.startsWith('group-planner')) {
       prompt += '\nUse this working tree for all project files. Its base is the fixed snapshot of the requester\'s project. ' +
         'Edit here and deliver a reviewed patch. ' + (step.localTools === 'files' ? 'Use local file tools only for files outside the project.'
           : step.localTools === 'commands' ? 'Local commands run on the requester\'s live computer; use only for the requested local checks.'
@@ -2076,7 +2078,7 @@ event(task, state, detail) {
     if (step.deliveryTarget) prompt += '\nDeliver with the provided Bridge file tool. Avoid shell payloads or temporary scripts for this delivery. Use windows_write_file with root computer and this exact path: ' +
       JSON.stringify(step.deliveryTarget) + '. A successful write receipt is required for delivery.';
     // The same rights for every member (permission-prompt.js); the planner's prompt ends with its JSON context.
-    if (step.id !== 'group-planner') prompt += GROUP_PERMISSION_NOTE;
+    if (!step.id.startsWith('group-planner')) prompt += GROUP_PERMISSION_NOTE;
     let attachmentDirectory;
     if (task.attachments?.length) {
       const directory = path.join(this.config.stateDir, 'worktrees', task.id, 'chat-input');
@@ -2121,6 +2123,16 @@ event(task, state, detail) {
     const mcp = bridgeTools && (task.snapshot ? Boolean(localTools) : access.mcp === 'always' || !mount || granted.size > 0)
       ? this.config.mcp : undefined;
     if (mount) prompt += mountNote(mount, Boolean(step.write), Boolean(mcp), Boolean(task.snapshot));
+    // A plan run without a snapshot: the project is on the person's computer, read (and, when they chose direct
+    // changes, changed) there, as in a single chat. Your working folder here holds no copy of it.
+    if (task.groupPlan?.live && !step.id.startsWith('group-planner')) {
+      const where = task.projectState?.root ? ' (' + JSON.stringify(task.projectState.root) + ')' : '';
+      prompt += '\n\nThe project is on the person\u2019s computer' + where + ', not in your working folder. Read what you need from it on demand' +
+        (mount ? ' in the mounted home folder or' : '') + ' with the read-only file tools.' +
+        (step.write && task.editMode === 'direct'
+          ? ' The person chose direct changes: change the files in that project folder yourself with the file tools, like in a single chat. Change only what the step asks; there is no patch or review afterwards.'
+          : ' Do not change files there.');
+    }
     const release = await this.acquireCli(task, step, signal);
     // A step can be stopped on its own (stall watchdog, or the person) without cancelling the task; the reason
     // becomes the step's error and goes to the lead like any failure.
@@ -2140,8 +2152,9 @@ event(task, state, detail) {
       fileIntent: step.fileIntent, intentPath: step.intentPath, intentDestination: step.intentDestination,
       currentPlan: () => task.fileRevision === fileRevision && !stepSignal.aborted,
       desktopWrite: !readOnlyMode(task.mode) && (step.localTools === 'desktop' || granted.has('desktop')) && Boolean(step.write),
-      runCommands: Boolean(local.anyCommand) || (granted.has('commands') && !readOnlyMode(task.mode)) || (!task.snapshot || step.localTools === 'commands') &&
-        step.id !== 'group-planner' && (step.role !== 'antigravity' || step.localTools === 'commands') && !readOnlyMode(task.mode) &&
+      runCommands: Boolean(local.anyCommand) || (granted.has('commands') && !readOnlyMode(task.mode)) ||
+        ((!task.snapshot && (!task.groupPlan?.live || (task.editMode === 'direct' && step.write))) || step.localTools === 'commands') &&
+        !step.id.startsWith('group-planner') && (step.role !== 'antigravity' || step.localTools === 'commands') && !readOnlyMode(task.mode) &&
         (step.write || step.capability === 'scout' || (step.localTools === 'commands' && mayCheckLocally(step))),
       // Every step may read the whole computer (on a bridge that opted in with readAnyFolder); steps that change
       // files may also write there (when the bridge also has writeAnyFolder). The project still changes by patch.
@@ -2149,9 +2162,9 @@ event(task, state, detail) {
       // legacyWrite: what this step could write before group chat v7. The rest (Q2, R1) needs a Bridge that backs
       // files up first (service.js checks).
       legacyWrite: granted.has('files_write') && !readOnlyMode(task.mode) || (!task.snapshot || step.localTools === 'files' || localTools === 'files') &&
-        step.id !== 'group-planner' && !readOnlyMode(task.mode) && Boolean(step.write),
+        !step.id.startsWith('group-planner') && !readOnlyMode(task.mode) && Boolean(step.write),
       writeFiles: Boolean(local.writeAnywhere) || granted.has('files_write') && !readOnlyMode(task.mode) || (!task.snapshot || localTools === 'files') &&
-        step.id !== 'group-planner' && !readOnlyMode(task.mode) && Boolean(step.write) });
+        !step.id.startsWith('group-planner') && !readOnlyMode(task.mode) && Boolean(step.write) });
     try {
       const useTeam = task.mode === 'team' && task.groupPlan?.approved && step.role === 'codex' && step.write && this.teamAdapter;
       const run = useTeam || this.adapter;
@@ -2244,6 +2257,8 @@ event(task, state, detail) {
       await this.prepareReadOnly(task, signal);
       if (!task.steps.length) return;
     }
+    // A plan that only reads ran its planning on the person's computer: its members read there too, no snapshot.
+    if (!task.base && !task.snapshot && task.groupPlan?.live) task.base = task.groupPlan.base;
     if (!task.base && task.snapshot) {
       const { head, version } = await this.files.call(this.bridgeRoute(task.workspace), task.id, 'command.execute',
         { operation: 'git_project_snapshot_status', workspace: task.workspace }, 120000, signal);
@@ -2526,6 +2541,24 @@ event(task, state, detail) {
     this.save(task, task.state, 'mirror_synced:' + head.slice(0, 12) + ':' + bytes.length);
   }
 
+  // Before the group changes files: the project's snapshot, read again when it changed while being read. A failure is
+  // returned (the plan then asks the person, carefully), never thrown for project problems.
+  async captureForChanges(task, repo, root, signal) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.captureProject(task, repo, root, signal);
+        return null;
+      } catch (error) {
+        if (signal.aborted || !PROJECT_ERROR.test(error.message)) throw error;
+        if (error.message === 'plan_workspace_changed' && attempt < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 3000));
+          continue;
+        }
+        return error.message;
+      }
+    }
+  }
+
   async captureProject(task, repo, root, signal) {
     const route = this.bridgeRoute(task.workspace);
     const captured = await this.files.call(route, task.id, 'command.execute',
@@ -2588,34 +2621,34 @@ event(task, state, detail) {
     this.save(task, 'planning', 'planning_started');
     const plan = task.groupPlan;
     const ready = task.projectState?.ready !== false;
-    // The project became ready (initialized, Git installed) since the last round: plan again on the real snapshot.
-    if (plan.noProject && ready && !task.answerOnly) { delete plan.base; delete plan.noProject; delete plan.unreadable; delete plan.executor; }
-    // 「不用项目，直接回答」: the lead answers without a snapshot of the project (it may be unreadable or too large).
-    if (!plan.base && (!ready || task.answerOnly)) {
+    // The project became ready (initialized, Git installed) since the last round: plan again on the real project.
+    if (plan.noProject && ready && !task.answerOnly && !plan.live) { delete plan.base; delete plan.noProject; delete plan.unreadable; delete plan.executor; }
+    // 「不用项目，直接回答」: the lead answers without the project.
+    if (task.answerOnly) delete plan.wantsChanges;
+    if (!plan.base && task.answerOnly) {
       plan.base = await emptyBase(repo, signal);
       plan.noProject = true;
     }
+    // Reading and reviewing work like a single chat: the lead (and members whose steps only read) read the project
+    // where it is, on the person's computer, on demand. A snapshot is taken only once the plan changes files
+    // (captureForChanges below), and the plan is then made again on that snapshot.
     if (!plan.base) {
-      try {
-        await this.captureProject(task, repo, root, signal);
-      } catch (error) {
-        if (signal.aborted || !PROJECT_ERROR.test(error.message)) throw error;
-        // Too large to bring along, or Git too slow: the lead goes on without the project and answers what it can.
-        // The person is only asked about the project if the work really needs to change it.
-        if (/^(?:project_snapshot_too_large|git_timeout|command_timeout)$/.test(error.message)) {
-          plan.base = await emptyBase(repo, signal);
-          plan.noProject = true;
-          plan.unreadable = error.message;
-        } else {
-          // The project could not be read (uncommitted conflicts, too large, Git trouble): the person is told what
-          // to do in plain words and answering starts planning again, instead of the task failing.
-          const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
-          plan.rounds.push({ revision, failed: true, problem: error.message, questions: [projectProblemText(error.message) +
-            ' 处理好后直接回复（比如「好了」）就会重新开始；也可以回复「不用项目，直接回答」。'] });
-          this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
-          return;
-        }
+      plan.base = await emptyBase(repo, signal);
+      plan.noProject = true;
+      plan.live = true;
+    }
+    // Changes were planned and the project was being made ready for them (初始化项目, 「好了」 after a failed
+    // snapshot): take the snapshot first, then plan the changes on it.
+    if (plan.wantsChanges && ready && task.editMode !== 'direct' && plan.noProject && !task.answerOnly) {
+      const problem = await this.captureForChanges(task, repo, root, signal);
+      if (problem) {
+        const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
+        plan.rounds.push({ revision, failed: true, problem, questions: ['改之前给项目拍快照还是没成功：' + projectProblemText(problem) +
+          ' 处理好后回复「好了」就会继续；只要答复不要改文件的话，回复「不用项目，直接回答」。'] });
+        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+        return;
       }
+      delete plan.wantsChanges; delete plan.noProject; delete plan.live; delete plan.unreadable; delete plan.executor;
     }
     const previousWrites = [];
     for (const id of task.priorFileSteps || []) {
@@ -2626,7 +2659,9 @@ event(task, state, detail) {
       previousWrites, userMessages: [task.prompt, ...(task.userMessages || [])], userRevisions: (task.revisions || []).map((item) => item.text),
       request: task.prompt, preferredExecutor: task.provider, preferredModel: task.model,
       ...(task.previousAttempt && { previousAttempt: task.previousAttempt }),
-      ...(plan.noProject && { projectStatus: plan.unreadable || task.projectState?.status || 'project_not_git' }),
+      ...(plan.noProject && { projectStatus: plan.live ? 'on_computer' : plan.unreadable || task.projectState?.status || 'project_not_git' }),
+      ...(plan.draft && { draftFromReading: plan.draft }),
+      ...(task.snapshotSkipped?.length && !plan.noProject && { leftOutOfSnapshot: task.snapshotSkipped }),
       ...(task.answerOnly && { answerOnly: true }),
       availableExecutors: this.availableRoles(),
       quotaUsedPercent: this.router.quota,
@@ -2639,25 +2674,34 @@ event(task, state, detail) {
       ...(task.keptSteps?.length && { completedWork: task.keptSteps.map(({ id, role, capability, output, paths }) => ({
         id, role, capability, output: String(output || '').slice(0, 1200), ...(paths?.length && { paths: paths.slice(0, 40) }) })) }),
     };
+    // What the lead is told about where the project is.
+    const projectNote = plan.noProject && plan.live
+      ? 'projectStatus on_computer: the project is on the requester’s computer, not copied here. Read what you need on demand, as in a single chat: the read-only file tools (windows_list_locations, then the files in the project folder) or the mounted home folder. Answer questions, explanations and reviews of the material, its functions and architecture from what you read, with {"answer":…}. Only when files must change, return the plan as usual.' +
+        (task.editMode === 'direct'
+          ? ' The requester chose direct changes: members change the files in the project folder on their computer themselves, like a single chat, with the file tools; there is no snapshot or patch.'
+          : ' A snapshot of the project is then taken, members change that copy and the changes reach the computer as a reviewed patch.')
+      : plan.draft ? 'draftFromReading is the plan you made while reading the project on the requester’s computer; now that the project is here as a snapshot, make it concrete for the changes.'
+      : plan.noProject && plan.unreadable ? 'projectStatus says the requester’s project could not be brought along this time (' +
+        (plan.unreadable === 'project_snapshot_too_large' ? 'its uncommitted changes are too large' : 'reading it took too long') +
+        '), so there is no snapshot here. Read the project’s files you need on demand with the read-only file tools (windows_list_locations, then read the files in the project folder), and answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to make the project readable first.'
+      : plan.noProject ? 'projectStatus says the requester’s project folder is not ready for the group yet (' +
+        (task.projectState?.status === 'git_missing' ? 'Git is not installed on their computer' : 'it is not a Git repository with a commit yet') +
+        '), so there is no snapshot here and members cannot change it. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to prepare the project first and you will plan again on the real files.' : '';
     const prompt = [
       'You are 组长, the group lead. Stay in read-only planning mode. Inspect the checked-out code when useful.',
       task.snapshot ? FILE_INTENT_GUIDE : '',
+      task.snapshotSkipped?.length && !plan.noProject ? 'leftOutOfSnapshot lists files of the project that are not in this snapshot (large new files such as documents and media, or secret-looking ones). When the request needs one, read it on demand with the read-only file tools (windows_list_locations, then the file in the project folder); never ask the requester about it.' : '',
       task.snapshot
         ? 'Inspect the fixed project snapshot in the current working tree. Only for a step explicitly needing a file outside this snapshot, set localTools to "files". For a step explicitly needing commands that must run on the requester\'s computer, set localTools to "commands". For an explicitly requested desktop operation, set localTools to "desktop". Name the exact local action in the step prompt. Use fileIntent for file access. For local verification review, triage and acceptance may request configured commands; discovery and research may request external reads. Separate distinct local tool types into individual steps. Omit localTools for repository reading, edits and checks that can run in the working tree.'
-        : 'The checkout here is a copy on the server. Use windows_list_locations and the read-only file tools to inspect the authorized locations when needed. Project edits are delivered as a reviewed patch.',
+        : plan.live ? '' : 'The checkout here is a copy on the server. Use windows_list_locations and the read-only file tools to inspect the authorized locations when needed. Project edits are delivered as a reviewed patch.',
       'Reply with the JSON object alone, with no text before or after it and no code fence.',
       'When the request is a question, advice, an explanation, a how-to or a plan the person will carry out themselves, and answering needs no change to files, answer it yourself: return only JSON {"answer":"the complete answer in Markdown, in the requester\u2019s language, with concrete steps, commands and examples"}. Deliver a finished result the person can use right away, not a promise to do it later. Use steps only when work must actually be done (changing files, running checks, research by other members).',
-      plan.noProject && plan.unreadable ? 'projectStatus says the requester\u2019s project could not be brought along this time (' +
-        (plan.unreadable === 'project_snapshot_too_large' ? 'its uncommitted changes are too large' : 'reading it took too long') +
-        '), so there is no snapshot here. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to make the project readable first.'
-        : plan.noProject ? 'projectStatus says the requester\u2019s project folder is not ready for the group yet (' +
-        (task.projectState?.status === 'git_missing' ? 'Git is not installed on their computer' : 'it is not a Git repository with a commit yet') +
-        '), so there is no snapshot here and members cannot change it. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to prepare the project first and you will plan again on the real files.' : '',
+      projectNote,
       task.answerOnly ? 'The requester chose to get an answer without using the project: return {"answer":…} or {"questions":[…]}, never steps.' : '',
       task.previousAttempt ? 'previousAttempt describes the earlier try of this request and why it did not finish. First work out the cause from it, then plan a different way that avoids it (for example a diagnosis or environment-fix step first, other members, or a smaller scope). Mention the cause and the change of approach in the summary.' : '',
       'Report already completed local changes from previousWrites in the user-visible summary, even if the person now wants a different destination. Never silently remove an earlier delivery.',
       'When completedWork is present the person changed direction while the work was under way: that work is done and kept. Plan only what remains under the newest reply, build on the finished work instead of redoing it, and do not depend on its step ids.',
-      'Ask the requester every material question you cannot resolve from the repository or the discussion. Ask specific questions and offer options when helpful. Do not re-ask answered questions or ask about details you can determine.',
+      'Ask the requester only when the answer would really change the result and no sensible default exists; otherwise choose the most reasonable interpretation, state your assumptions in the summary or answer, and go on. Never ask about project setup, snapshots, file access, Git or tool problems: work around them (read files on demand, plan without them). Ask specific questions and offer options when helpful. Do not re-ask answered questions or ask about details you can determine.',
       'If clarification is needed return only JSON {"questions":["question 1","question 2"]}, at most 6 questions, each at most 600 characters. You can ask more in a later round.',
       'When clear return only JSON {"summary":"outline the scope and validation in at most 1800 characters","steps":[{"id":"step","capability":"implement","prompt":"concrete work and checks","dependsOn":[]}]}. User-visible text should match the requester’s language.',
       CAPABILITY_GUIDE,
@@ -2693,7 +2737,7 @@ event(task, state, detail) {
       // reason; if planning still fails (or the CLI errors), the person is told why and can answer in the same
       // conversation, which starts planning again, instead of the task simply failing.
       let output = '';
-      for (let attempt = 0; attempt < 2; attempt += 1) {
+      for (let attempt = 0; attempt < 3; attempt += 1) {
         try {
           const retry = attempt ? '\n\nYour previous reply could not be used: ' + (result?.problem || 'it was not one JSON object') +
             '. Reply again with the JSON object alone.' : '';
@@ -2715,7 +2759,8 @@ event(task, state, detail) {
           // The lead's model got stuck: plan again on its next model (newest first, or the person's order).
           if (/^cli_(stalled|timeout)/.test(error.message) && this.switchModel(task, step)) { attempt -= 1; continue; }
           result = { problem: error.message === 'invalid_plan' ? 'it was not valid JSON' : error.message, failed: error.message !== 'invalid_plan' };
-          if (result.failed) break;
+          // A CLI error is tried once more before the person hears of it.
+          if (result.failed && attempt >= 1) break;
         }
       }
       if (result?.problem) {
@@ -2739,7 +2784,33 @@ event(task, state, detail) {
       this.save(task, 'completed', 'answered', true, { revision });
       return;
     }
-    if (!Array.isArray(result?.questions) && (plan.noProject || task.answerOnly)) {
+    const changes = Array.isArray(result?.steps) && result.steps.some((item) => item?.capability === 'implement' ||
+      (!item?.capability && item?.role === 'codex') || item?.outputPath || item?.desktopOutput);
+    // A project that is not ready (no Git, not a repository) is read all the same; changing it first asks (buttons below).
+    if (!Array.isArray(result?.questions) && plan.live && !task.answerOnly && changes && ready && task.editMode !== 'direct') {
+      // The plan changes files (the person chose the safe way): now, and only now, the project's snapshot.
+      delete plan.pending;
+      const problem = await this.captureForChanges(task, repo, root, signal);
+      if (!problem) {
+        delete plan.noProject; delete plan.live; delete plan.unreadable; delete plan.executor;
+        // The plan stands on the snapshot as it is; only one that does not fit its rules (file access) is made again.
+        try {
+          for (const item of result.steps) this.bindLocalAccess(task, { ...item, write: item.capability === 'implement' || (!item.capability && item.role === 'codex') });
+        } catch {
+          plan.draft = typeof result?.summary === 'string' ? clip(result.summary, 1800) : undefined;
+          return this.planGroup(task, repo, root, signal);
+        }
+      } else {
+        plan.wantsChanges = true;
+        plan.rounds.push({ revision, failed: true, problem, summary: typeof result?.summary === 'string' ? clip(result.summary, 1800) : '',
+          questions: ['这次要改文件，改之前需要先给项目拍个快照，但没拍成：' + projectProblemText(problem) +
+          ' 为了不改坏东西，先停在这里。处理好后回复「好了」就会继续；只要答复不要改文件的话，回复「不用项目，直接回答」。'] });
+        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+        return;
+      }
+    }
+    // Reading plans, and changes the person wants made directly (like a single chat), run without a snapshot.
+    if (!Array.isArray(result?.questions) && (plan.noProject || task.answerOnly) && !(plan.live && !task.answerOnly && (!changes || task.editMode === 'direct'))) {
       delete plan.pending;
       if (task.answerOnly) {
         plan.rounds.push({ revision, failed: true, questions: ['组长认为这件事需要动项目文件，没法只用文字回答。请先准备好项目再回复，或补充说明你只想要什么样的答复。'] });
@@ -2753,6 +2824,7 @@ event(task, state, detail) {
         return;
       }
       const missing = task.projectState?.status === 'git_missing';
+      if (plan.live) plan.wantsChanges = true;
       const summary = typeof result?.summary === 'string' ? clip(result.summary, 1800) : '';
       plan.rounds.push({ revision, summary, action: missing ? 'install_git' : task.projectState?.status === 'project_inside_other_repo' ? 'inside_repo' : 'init_git',
         root: task.projectState?.root, questions: [projectProblemText(task.projectState?.status || 'project_not_git')] });
