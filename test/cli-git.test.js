@@ -64,3 +64,31 @@ g.SOCKET = '/nonexistent/socket'
 print(json.dumps(g.remote({'cwd': '/Users/me/project', 'args': ['status']})))`);
   assert.equal(missing, null, 'no bridge: run here');
 });
+
+test('cli-git: the caller\'s GIT_* settings go along as git options; unknown or path ones keep git here', { skip: !usable && 'needs python3' }, () => {
+  const sent = python(`
+os.getcwd = lambda: '/fakepc/Users/me/project'
+os.environ.update({'GIT_CONFIG_COUNT': '2', 'GIT_CONFIG_KEY_0': 'core.hooksPath', 'GIT_CONFIG_VALUE_0': '/dev/null',
+  'GIT_CONFIG_KEY_1': 'gc.auto', 'GIT_CONFIG_VALUE_1': '0', 'GIT_CONFIG_PARAMETERS': "'help.autocorrect=0' 'fetch.bundleURI='",
+  'GIT_NO_REPLACE_OBJECTS': '1', 'GIT_TERMINAL_PROMPT': '0', 'GIT_SSH_COMMAND': 'false', 'GIT_LFS_SKIP_SMUDGE': '1'})
+os.environ.update({'GIT_TRACE2': '', 'GIT_TRACE2_PERF': '0'})
+print(json.dumps([g.plan(['status']), g.plan(['fetch']), g.plan(['checkout', 'main']), g.plan(['remote', 'get-url', 'origin']) is not None,
+  g.plan(['remote', 'update']) is None]))`);
+  assert.deepEqual(sent[0].args.slice(0, -1).sort(), ['-c', '-c', '-c', '-c', '--no-replace-objects', 'core.hooksPath=/dev/null',
+    'fetch.bundleURI=', 'gc.auto=0', 'help.autocorrect=0'].sort());
+  assert.equal(sent[0].args.at(-1), 'status');
+  assert.equal(sent[1], null, 'network commands keep the network settings here');
+  assert.equal(sent[2], null, 'so do checkouts (LFS)');
+  assert.equal(sent[3], true, 'remote get-url only reads the configuration');
+  assert.equal(sent[4], true, 'remote update reaches the remote');
+  const unknown = python(`
+os.getcwd = lambda: '/fakepc/Users/me/project'
+os.environ['GIT_SOMETHING_NEW'] = 'x'
+print(json.dumps(g.plan(['status'])))`);
+  assert.equal(unknown, null);
+  const tracing = python(`
+os.getcwd = lambda: '/fakepc/Users/me/project'
+os.environ['GIT_TRACE2_EVENT'] = '/tmp/trace.json'
+print(json.dumps(g.plan(['status'])))`);
+  assert.equal(tracing, null, 'tracing into a sandbox file stays here');
+});

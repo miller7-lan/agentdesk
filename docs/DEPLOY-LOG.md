@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-30 23:59（北京时间）· VPS2：cli-git.py 修正（Claude 的 GIT_* 变量、remote get-url）
+
+- 0.5.23 上线后实测 Git 代跑没生效：Claude 启动时给 git 带 39 个 GIT_CONFIG_*、GIT_TRACE2*（空）、网络相关变量，包装脚本一律留在 VPS2；第一条 `git remote get-url origin` 也因 remote 被当成联网命令留在本地，卡第一屏 5 秒。
+- 修正：GIT_CONFIG_COUNT/KEY/VALUE、GIT_CONFIG_PARAMETERS 转成 -c 一起发给 Mac；GIT_NO_REPLACE_OBJECTS → --no-replace-objects；GIT_TRACE* 关闭时忽略、指向文件时留本地；网络/LFS 变量只让联网或检出类命令留本地；remote 只有 update/prune/show/set-head 留本地。
+- 已复制 cli-git.py 到 /opt/agentdesk-orchestrator（新开的 CLI 生效，无需重启）。Mac 实测打开 Claude 单聊到第一屏：12.3 秒 → 7.3 / 5.7 / 4.8 秒。
+- 回滚：拷回 cli-git.py.bak 无（新文件）——删除 caps.json 或把 agentdesk-cli.js 拷回 *.bak-20261130-0523 即停用代跑。
+
 ## 2026-11-30 23:30（北京时间）· 0.5.23：Mac CLI 单聊 Git 在 Mac 上执行；群聊去掉引用、项目读不了时直接回答
 
 - 起因：用户反馈 CLI 单聊比单纯 SSH 慢。实测 Mac 打开 Claude 单聊到第一屏 12.3 秒（单纯 SSH 约 2 秒）；VPS2 上本地目录 0.75 秒、Mac 项目（pc 模式，SFTP 挂载）9.2 秒。strace：挂载上每次查文件 0.4–0.9 秒，Claude 启动前两条 git 各 3–4 秒，git status 经挂载 64 秒（Mac 本地 0.02 秒）。

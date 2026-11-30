@@ -9,6 +9,7 @@
 import base64
 import json
 import os
+import shlex
 import socket
 import sys
 
@@ -25,6 +26,14 @@ READ_ONLY = {'status', 'log', 'diff', 'show', 'ls-files', 'ls-tree', 'cat-file',
              'ls-remote', 'count-objects', 'name-rev', 'reflog', 'whatchanged', 'check-ignore', 'check-attr', 'var',
              'config', 'branch', 'tag', 'remote', 'stash', 'worktree', 'symbolic-ref', 'merge-base'}
 ON_MAC = ('/Users/', '/Volumes/', '/pc/')
+# Set by the AgentDesk computer side anyway, or harmless there.
+IGNORED_ENV = {'GIT_TERMINAL_PROMPT', 'GIT_PAGER', 'GIT_EDITOR', 'GIT_OPTIONAL_LOCKS', 'GIT_LITERAL_PATHSPECS'}
+# Only matter when git talks to a remote or fills in files (LFS): such commands then stay here, with them.
+NETWORK_ENV = {'GIT_ALLOW_PROTOCOL', 'GIT_PROXY_COMMAND', 'GIT_SSH_COMMAND', 'GIT_SSH', 'GIT_LFS_SKIP_SMUDGE',
+               'GIT_NO_LAZY_FETCH', 'GIT_ASKPASS', 'GIT_HTTP_USER_AGENT'}
+NETWORK_COMMANDS = {'fetch', 'pull', 'push', 'clone', 'ls-remote', 'submodule', 'remote', 'checkout', 'switch', 'reset',
+                    'restore', 'merge', 'rebase', 'cherry-pick', 'revert', 'stash', 'lfs', 'archive', 'bundle', 'gc',
+                    'maintenance', 'prune', 'repack', 'sparse-checkout', 'worktree'}
 # Options before the subcommand that take a separate value.
 VALUE_OPTS = {'-C', '-c', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env', '--super-prefix'}
 
@@ -40,13 +49,56 @@ def mac_path(value):
     return real[3:]
 
 
+def environment_options():
+    """The caller's GIT_* settings as git options for the Mac (configuration as -c), plus whether some of them only
+    matter for network/checkout commands; None when one cannot be carried over (paths of this sandbox, unknown)."""
+    options = []
+    network = False
+    env = os.environ
+    for name in env:
+        if not name.startswith('GIT_') or name in IGNORED_ENV:
+            continue
+        if name in NETWORK_ENV:
+            network = True
+        elif name.startswith('GIT_TRACE'):
+            # Tracing switched off (empty, 0, false) changes nothing; tracing into a file of the sandbox stays here.
+            if env[name].strip().lower() not in ('', '0', 'false', 'no', 'off'):
+                return None
+        elif name == 'GIT_NO_REPLACE_OBJECTS':
+            options.append('--no-replace-objects')
+        elif name == 'GIT_CONFIG_PARAMETERS':
+            try:
+                for item in shlex.split(env[name]):
+                    options += ['-c', item]
+            except ValueError:
+                return None
+        elif name == 'GIT_CONFIG_COUNT' or name.startswith(('GIT_CONFIG_KEY_', 'GIT_CONFIG_VALUE_')):
+            continue
+        else:
+            return None
+    if 'GIT_CONFIG_COUNT' in env:
+        try:
+            count = int(env['GIT_CONFIG_COUNT'])
+        except ValueError:
+            return None
+        for index in range(count):
+            key = env.get('GIT_CONFIG_KEY_%d' % index)
+            if key is None:
+                return None
+            options += ['-c', key + '=' + env.get('GIT_CONFIG_VALUE_%d' % index, '')]
+    if env.get('GIT_LITERAL_PATHSPECS'):
+        options.append('--literal-pathspecs')
+    return options, network
+
+
 def plan(args):
     """The Mac folder to run in and the arguments to send, or None to stay here."""
     if os.environ.get('AGENTDESK_PC_GIT') != 'darwin':
         return None
-    if any(name.startswith('GIT_') and name not in ('GIT_TERMINAL_PROMPT', 'GIT_PAGER', 'GIT_EDITOR', 'GIT_OPTIONAL_LOCKS')
-           for name in os.environ):
+    carried = environment_options()
+    if carried is None:
         return None
+    options, network = carried
     try:
         if os.isatty(1) or os.isatty(0):
             return None
@@ -66,6 +118,10 @@ def plan(args):
     command = args[index] if index < len(args) else ''
     if not command or command in LOCAL_ONLY or command.startswith('credential'):
         return None
+    # `remote` only reaches the remote for these; get-url, -v, add, set-url… just read or write the configuration.
+    if network and (command in NETWORK_COMMANDS - {'remote'} or
+                    (command == 'remote' and any(item in ('update', 'prune', 'show', 'set-head') for item in args[index + 1:]))):
+        return None
     rest = args[index + 1:]
     if '-' in rest or any(item.startswith('--stdin') for item in rest):
         return None
@@ -79,7 +135,7 @@ def plan(args):
     if not folder:
         return None
     sent = []
-    for item in args:
+    for item in options + args:
         # An absolute path must be one the Mac has too (its own folders); sandbox paths (/tmp, /work…) stay here.
         value = item.split('=', 1)[1] if item.startswith('--') and '=' in item else item
         if value.startswith('/'):
