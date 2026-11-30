@@ -301,18 +301,31 @@ function upload(original, env = process.env, state = STATE) {
     catch (error) { if (error.code !== 'EEXIST' || n > 999) throw error; }
   }
   const out = fs.createWriteStream(target, { flags: 'w', mode: 0o600 });
+  // Giving up removes the file only once the stream is closed (an open or write still in flight would otherwise
+  // recreate it or throw).
+  let aborted = false;
+  const abort = (reason, code) => {
+    if (aborted) return;
+    aborted = true;
+    process.stdin.pause();
+    out.on('error', () => {});
+    out.once('close', () => { fs.rmSync(target, { force: true }); process.stderr.write(reason + '\n'); process.exit(code); });
+    out.destroy();
+  };
+  out.on('error', () => abort('upload_failed', 5));
   let size = 0;
   process.stdin.on('data', (chunk) => {
+    if (aborted) return;
     size += chunk.length;
-    if (size > 25 * 1024 * 1024) { out.destroy(); fs.rmSync(target, { force: true }); process.stderr.write('upload_too_large\n'); process.exit(3); }
+    if (size > 25 * 1024 * 1024) { abort('upload_too_large', 3); return; }
     out.write(chunk);
   });
   // An empty or short file (the sender's stdin lost on the way, seen with Windows' ssh.exe) is removed, not kept.
   const expected = words.length === 5 ? Number(words[4]) : null;
-  const incomplete = () => { out.destroy(); fs.rmSync(target, { force: true }); process.stderr.write('upload_incomplete\n'); process.exit(4); };
-  process.stdin.on('error', incomplete);
+  process.stdin.on('error', () => abort('upload_incomplete', 4));
   process.stdin.on('end', () => {
-    if (size === 0 || (expected !== null && size !== expected)) { incomplete(); return; }
+    if (aborted) return;
+    if (size === 0 || (expected !== null && size !== expected)) { abort('upload_incomplete', 4); return; }
     out.end(() => process.stdout.write(`/uploads/${path.basename(target)}\n`));
   });
 }
