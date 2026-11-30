@@ -223,7 +223,12 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       child.stdout.on('data', (chunk) => { out += chunk; });
       child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-1000); });
       child.on('error', reject);
-      child.on('close', (code) => (code === 0 && out.trim().startsWith('/work/') ? resolve(out.trim()) : reject(new Error(err.trim().split('\n').pop() || 'upload_failed'))));
+      child.on('close', (code) => {
+        const receipt = out.trim();
+        // Current servers mount attachments at /uploads; older ones use the project's /work folder.
+        if (code === 0 && /^\/(?:uploads|work)\//.test(receipt) && !/[\x00-\x1f\x7f]/.test(receipt)) resolve(receipt);
+        else reject(new Error(err.trim().split('\n').pop() || 'upload_failed'));
+      });
       child.stdin.end(Buffer.from(bytes));
     });
   }
