@@ -171,7 +171,9 @@
   /* ---------- 提示 ---------- */
   let toastT;
   function toast(msg) {
-    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    let t = $('#toast');
+    if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.append(t); }
+    t.textContent = msg; t.classList.add('show');
     // A modal dialog sits in the top layer above everything else; show the message inside it so it is not hidden.
     const modal = [...document.querySelectorAll('dialog[open]')].filter((d) => d.matches(':modal')).at(-1);
     const host = modal || document.body;

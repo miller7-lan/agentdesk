@@ -474,7 +474,10 @@
     dialog.addEventListener('click', (event) => {
       if (!transferring && (event.target === dialog || event.target.closest('[data-handoff-close]'))) dialog.close();
     });
-    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    dialog.addEventListener('close', () => {
+      for (const floating of dialog.querySelectorAll('#toast, .upload-panel')) document.body.append(floating);
+      dialog.remove();
+    }, {once:true});
     dialog.showModal();
     const quota = await window.__quotaView?.latest?.();
     if (!dialog.open) return;
@@ -564,6 +567,7 @@
       current = { ...current, ...event };
       if (event.state === 'exited' && was === 'ready') term?.write('\r\n\x1b[2m[CLI 已退出]\x1b[0m\r\n');
       render();
+      if (event.state === 'ready') watchReceipt(conversation());
       if (event.state !== 'ready' && was === 'ready' && document.hidden) {
         window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
       }
