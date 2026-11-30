@@ -715,6 +715,20 @@ dialog.stage-picker, dialog.stage-editor { width: min(640px, 92vw); max-width: n
 
 #terminalProtect.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
 
-#nativeHandoffDialog { max-width: min(28rem,90vw); padding: 1.5rem; border-radius: 12px; background: var(--panel, #20242c); color: var(--text, #eef1f5); }
-#nativeHandoffDialog::backdrop { background: rgba(0,0,0,.55); }
-#nativeHandoffDialog label { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+#nativeCliReceipt.acked { border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); }
+
+#nativeHandoffDialog { width: min(420px, calc(100vw - 40px)); max-width: none; padding: 20px 22px; border: 1px solid var(--border); border-radius: 14px; background: var(--raised, #20242c); color: var(--text, #eef1f5); box-shadow: var(--shadow, 0 20px 60px rgba(0,0,0,.35)); }
+#nativeHandoffDialog::backdrop { background: rgba(16, 17, 29, .48); backdrop-filter: blur(4px); }
+#nativeHandoffDialog .handoff-form { margin: 0; display: grid; gap: 12px; }
+#nativeHandoffDialog .handoff-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#nativeHandoffDialog .handoff-head h2 { margin: 0; font-size: 16px; font-weight: 650; }
+#nativeHandoffDialog .handoff-desc { margin: -4px 0 2px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+#nativeHandoffDialog .handoff-fields { display: grid; gap: 10px; }
+#nativeHandoffDialog .handoff-fields label { display: grid; grid-template-columns: 84px minmax(0, 1fr); align-items: center; gap: 12px; font-size: 13px; color: var(--text); }
+#nativeHandoffDialog .handoff-fields select { width: 100%; min-width: 0; height: 34px; padding: 5px 10px; font: inherit; font-size: 13px; color: var(--text); background: var(--panel, #fff); border: 1px solid var(--border); border-radius: 8px; outline: none; }
+#nativeHandoffDialog .handoff-fields select:focus { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+#nativeHandoffDialog .handoff-fields select:disabled { opacity: .6; }
+#nativeHandoffDialog .handoff-status { margin: 0; min-height: 18px; font-size: 12px; line-height: 1.45; color: var(--muted); }
+#nativeHandoffDialog .handoff-status:empty { display: none; }
+#nativeHandoffDialog .handoff-status.warn { color: var(--warn, #d97706); }
+#nativeHandoffDialog .handoff-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

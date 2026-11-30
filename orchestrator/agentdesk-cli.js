@@ -93,8 +93,42 @@ function sessionArgs(provider, record) {
   return [];
 }
 
+// Inside the `computer` sandbox /Users -> /pc/Users, /Volumes -> /pc/Volumes (Mac) and /c -> /pc/C: (Windows), so a
+// CLI recording realpath(getcwd()) writes `/pc/...` while `launch.cwd` is `/Users/...` or `/c/...`.
+function normalizeSandboxCwd(value) {
+  if (typeof value !== 'string') return '';
+  const win = /^\/pc\/([A-Za-z]):(\/.*|$)/.exec(value);
+  if (win) return '/' + win[1].toLowerCase() + (win[2] || '');
+  if (/^\/pc\/(Users|Volumes)(\/|$)/.test(value)) return value.slice(3);
+  return value;
+}
+
+function readFirstLine(file, maxBytes = 2 * 1024 * 1024) {
+  const fd = fs.openSync(file, 'r');
+  try {
+    const chunks = [];
+    let total = 0;
+    const buf = Buffer.allocUnsafe(65536);
+    while (total < maxBytes) {
+      const read = fs.readSync(fd, buf, 0, Math.min(buf.length, maxBytes - total), total);
+      if (read <= 0) break;
+      const nl = buf.subarray(0, read).indexOf(10);
+      if (nl >= 0) {
+        chunks.push(Buffer.from(buf.subarray(0, nl)));
+        break;
+      }
+      chunks.push(Buffer.from(buf.subarray(0, read)));
+      total += read;
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function findNewSession(provider, { home, cwd, since }) {
   if (provider === 'codex') {
+    const targetCwd = normalizeSandboxCwd(cwd);
     const root = path.join(home, '.codex', 'sessions');   // the device's own home
     const desc = (items) => items.filter((item) => /^\d+$/.test(item)).sort().reverse();
     for (const year of desc(list(root)).slice(0, 2)) for (const month of desc(list(path.join(root, year))).slice(0, 2)) {
@@ -104,12 +138,8 @@ function findNewSession(provider, { home, cwd, since }) {
           const full = path.join(folder, file);
           try {
             if (fs.statSync(full).mtimeMs < since) continue;
-            const fd = fs.openSync(full, 'r');
-            const buffer = Buffer.alloc(65536);
-            const text = buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, 0)).toString('utf8');
-            fs.closeSync(fd);
-            const meta = JSON.parse(text.slice(0, text.indexOf('\n') >>> 0));
-            if (meta?.payload?.cwd === cwd && typeof meta.payload.id === 'string') return meta.payload.id;
+            const meta = JSON.parse(readFirstLine(full));
+            if (normalizeSandboxCwd(meta?.payload?.cwd) === targetCwd && typeof meta.payload.id === 'string') return meta.payload.id;
           } catch {}
         }
       }
@@ -456,11 +486,23 @@ async function main() {
     if (rest.length || !DEVICE.test(device || '') || !PROVIDERS.includes(provider) || ![chatId,projectId].every(v=>v && CHAT.test(v))) throw Error('handoff_invalid');
     const root=path.join(STATE,'cli-chats',device);
     const req={provider,chatId,projectId,device};
-    const row=continuity.target(root,req);
+    let row=continuity.target(root,req);
     if (!row) throw Error('handoff_missing');
+    if (op === 'handoff-status' && row.state === 'launched') {
+      const chatRecordFile = path.join(root,'chats',`${provider}-${chatId}.json`);
+      const chatRecord = readJson(chatRecordFile, null);
+      let session = chatRecord?.session || null;
+      if (!session && chatRecord?.cwd) {
+        session = findNewSession(provider, { home: path.join(root,'home',provider), cwd: chatRecord.cwd, since: row.created - 5000 });
+        if (session) { try { writeJson(chatRecordFile, { ...chatRecord, session, at: new Date().toISOString() }); } catch {} }
+      }
+      if (session && continuity.hasReceipt(continuity.transcript(root,provider,session), row.id)) {
+        row = continuity.target(root,req,'ack');
+      }
+    }
     if (op === 'handoff-resend' && row.state === 'launched') {
       await endPrevious(req);
-      continuity.target(root,req,'resend');
+      row = continuity.target(root,req,'resend');
     }
     process.stdout.write(JSON.stringify({state:row.state,tokens:row.tokens,seconds:row.acked ? (row.acked-row.created)/1000 : null})+'\n');
     return;
@@ -522,6 +564,7 @@ async function main() {
     remember.unref?.();
     const launch = plan(request, { record, fresh,
       notice: (text) => process.stdout.write(`\x1b[2mAgentDesk：${text}\x1b[0m\r\n`) });
+    if (record.cwd !== launch.cwd) { record.cwd = launch.cwd; save(); }
     // After plan: it drops a remembered conversation the CLI does not have.
     const resuming = !fresh && ((request.provider === 'claude' || request.provider === 'grok') ? record.started : Boolean(record.session));
     child = jail.launch(launch.command, launch.args, { jail: launch.jail, env: launch.env,
@@ -532,16 +575,15 @@ async function main() {
       if (launch.handoff.state !== 'acked') {
         let attempts = 0;
         const timer = setInterval(() => {
-          const session = record.session || findNewSession(request.provider,{home:launch.home,cwd:launch.cwd,since:started});
+          const session = record.session || findNewSession(request.provider,{home:launch.home,cwd:launch.cwd,since:started - 1000});
+          if (!record.session && session) { record.session = session; save(); }
           const raw = continuity.transcript(root,request.provider,session);
-          if (continuity.extract(raw).users.some(v => v.startsWith('[AgentDesk 交接 h-' + launch.handoff.id + ' '))) {
+          if (continuity.hasReceipt(raw, launch.handoff.id)) {
             continuity.target(root,request,'ack'); clearInterval(timer);
-            process.stdout.write('\r\n[AgentDesk：已确认收到交接说明]\r\n');
-          } else if (++attempts >= 6) {
+          } else if (++attempts >= 45) {
             clearInterval(timer);
-            process.stdout.write('\r\n[AgentDesk：交接未确认，可让 AI 读取 /handoff/HANDOFF.md]\r\n');
           }
-        },5000);
+        },4000);
         timer.unref();
         child.once('exit',()=>clearInterval(timer));
       }
@@ -577,4 +619,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { computerPath, parseRequest, plan, sessionArgs, findNewSession, sessionExists, checkRecord, socketFor };
+module.exports = { computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor };

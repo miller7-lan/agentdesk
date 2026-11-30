@@ -80,7 +80,8 @@
   let wanted = 'write';
   let term = null;
   let fit = null;
-  let busy = false;
+  const opening = new Set();      // chatIds currently opening over SSH
+  let receiptTimer = null;
   const autoStarted = new Set();  // CLI chats started on opening during this run (a stopped one is not restarted)
 
   // ---------- the CLI chats themselves (kept here; they have no thread on VPS2 the sidebar could list) ----------
@@ -132,6 +133,7 @@
   async function remove(s) {
     if (!window.confirm(`删除「${s.title}」？CLI 会结束，这个对话的记录也不再保留。`)) return;
     await call('forget', { provider: agentOf(s), projectId: A.proj(s.project)?.id, chatId: s.id }).catch(() => {});
+    try { localStorage.removeItem('cli-handoff:' + s.id); localStorage.removeItem('cli-handoff-ack:' + s.id); } catch {}
     forgotten.add(s.id);
     A.D.sessions.splice(A.D.sessions.indexOf(s), 1);
     save();
@@ -229,6 +231,42 @@
     try { fit.fit(); } catch {}
   }
 
+  const readAck = (chatId) => {
+    try { const v = JSON.parse(localStorage.getItem('cli-handoff-ack:' + chatId) || 'null'); return v && typeof v === 'object' ? v : null; }
+    catch { return null; }
+  };
+  const saveAck = (chatId, receipt) => {
+    const ack = { tokens: receipt.tokens, seconds: receipt.seconds };
+    try { localStorage.setItem('cli-handoff-ack:' + chatId, JSON.stringify(ack)); } catch {}
+    return ack;
+  };
+  const ackToastText = (ack) => '已确认收到 · 约 ' + (ack.tokens ?? 0) + ' tokens' + (Number.isFinite(ack.seconds) ? ' · ' + Math.round(ack.seconds) + ' 秒' : '');
+
+  function watchReceipt(conv) {
+    clearTimeout(receiptTimer);
+    receiptTimer = null;
+    if (!conv || !localStorage.getItem('cli-handoff:' + conv.chatId) || readAck(conv.chatId)) return;
+    const delays = [3500, 5000, 6000, 8000, 10000, 12000, 15000, 20000];
+    let step = 0;
+    const targetId = conv.chatId;
+    const fields = { provider: conv.provider, chatId: targetId, projectId: conv.projectId };
+    const tick = async () => {
+      if (conversation()?.chatId !== targetId || readAck(targetId)) return;
+      try {
+        const receipt = await call('handoff-status', fields);
+        if (receipt?.state === 'acked') {
+          const ack = saveAck(targetId, receipt);
+          if (conversation()?.chatId === targetId) { render(); A.toast(ackToastText(ack)); }
+          return;
+        }
+      } catch {}
+      if (step < delays.length && conversation()?.chatId === targetId) {
+        receiptTimer = setTimeout(tick, delays[step++]);
+      }
+    };
+    receiptTimer = setTimeout(tick, delays[step++]);
+  }
+
   // ---------- rendering ----------
   function render() {
     const conv = conversation();
@@ -248,7 +286,13 @@
     const mode = current?.state === 'ready' || current?.state === 'connecting' ? current.mode : wanted;
     $('#nativeCliRestart').hidden = !['disconnected', 'exited', 'failed', 'not_enabled'].includes(state);
     $('#nativeCliStop').hidden = !['ready', 'connecting', 'reconnecting'].includes(state);
-    $('#nativeCliReceipt').hidden = !localStorage.getItem('cli-handoff:'+conv.chatId);
+    const hasHandoff = Boolean(localStorage.getItem('cli-handoff:' + conv.chatId));
+    const ack = hasHandoff ? readAck(conv.chatId) : null;
+    const receiptBtn = $('#nativeCliReceipt');
+    receiptBtn.hidden = !hasHandoff;
+    receiptBtn.textContent = ack ? '已确认收到' : '查看交接状态';
+    receiptBtn.classList.toggle('acked', Boolean(ack));
+    receiptBtn.title = ack ? ackToastText(ack) : '检查目标 CLI 是否收到交接说明，未收到可重新发送';
     $('#nativeCliHandoff').classList.toggle('primary', (window.__quotaView?.snapshot?.()?.quotas?.find(q=>q.provider === conv.provider)?.used || 0) >= 90);
     $('#nativeCliUpload').disabled = state !== 'ready';
     const cover = $('#nativeCliCover');
@@ -259,7 +303,7 @@
       exited: [`${name} 已退出`, '对话记录保留在 VPS2 上，重新打开会继续。', '重新打开'],
       not_enabled: ['这台电脑还没开通原生 CLI', '需要管理员在 VPS2 上为这台电脑开通一把 CLI 钥匙（只能打开 CLI，不是 root）。点下面的按钮复制这台电脑的公钥发给管理员；开通后点「重新连接」。', '复制这台电脑的公钥'],
     }[state];
-    cover.hidden = !card || busy;
+    cover.hidden = !card || opening.has(conv.chatId);
     if (card) {
       $('#nativeCliCardAvatar').innerHTML = window.AgentDeskAvatars?.html(conv.provider, { size: 56, still: true }) || '';
       $('#nativeCliCardTitle').textContent = card[0];
@@ -272,9 +316,11 @@
   // ---------- actions ----------
   async function attach() {
     const conv = conversation();
-    if (!conv) { current = null; render(); return; }
+    if (!conv) { clearTimeout(receiptTimer); current = null; render(); return; }
+    const targetId = conv.chatId;
     try {
       const status = await call('status', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: conv.chatId });
+      if (conversation()?.chatId !== targetId) return;
       if (status.state === 'no_project') { current = { state: 'failed', error: '原生 CLI 需要一个本机项目：请先为这个单聊选择项目文件夹（项目「···」→ 本机文件夹）。' }; render(); return; }
       const same = current?.key === status.key;
       current = { ...status, provider: conv.provider, projectId: conv.projectId, chatId: conv.chatId };
@@ -284,13 +330,16 @@
         if (status.replay?.length) term.write(status.replay instanceof Uint8Array ? status.replay : new Uint8Array(status.replay));
       }
       render();
-      if (status.state === 'ready') nudge();
+      if (status.state === 'ready') { nudge(); watchReceipt(conv); }
       // Opening a CLI chat starts its CLI (continuing its conversation), once per run: one the person ended stays ended.
-      else if (['closed', 'disconnected'].includes(status.state) && !autoStarted.has(conv.chatId)) {
-        autoStarted.add(conv.chatId);
+      else if (['closed', 'disconnected'].includes(status.state) && !autoStarted.has(targetId) && !opening.has(targetId)) {
         start();
       }
-    } catch (error) { current = { state: 'failed', error: error.message }; render(); }
+    } catch (error) {
+      if (conversation()?.chatId !== targetId) return;
+      current = { state: 'failed', error: error.message };
+      render();
+    }
   }
 
   // Makes the CLI redraw for this window's size (after switching back, or after a replay).
@@ -304,23 +353,27 @@
 
   async function start() {
     const conv = conversation();
-    if (!conv || busy) return;
-    busy = true;
+    if (!conv || opening.has(conv.chatId)) return;
+    const targetId = conv.chatId;
+    opening.add(targetId);
+    autoStarted.add(targetId);
     ensureTerm();
     term.reset();
     refit();
-    current = { ...(current || {}), state: 'connecting', mode: wanted, error: null };
+    current = { ...(current || {}), chatId: targetId, provider: conv.provider, projectId: conv.projectId, state: 'connecting', mode: wanted, error: null };
     render();
     try {
-      autoStarted.add(conv.chatId);
-      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: conv.chatId, mode: wanted, cols: term.cols, rows: term.rows });
+      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: targetId, mode: wanted, cols: term.cols, rows: term.rows });
+      if (conversation()?.chatId !== targetId) return;
       current = { ...current, ...value };
       if (value.replay?.length) term.write(value.replay instanceof Uint8Array ? value.replay : new Uint8Array(value.replay));
     } catch (error) {
+      if (conversation()?.chatId !== targetId) return;
       current = { ...current, state: 'failed', error: error.message };
-    } finally { busy = false; }
+    } finally { opening.delete(targetId); }
+    if (conversation()?.chatId !== targetId) return;
     render();
-    if (current.state === 'ready') { term.focus(); nudge(); }
+    if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); }
   }
 
   async function stop() {
@@ -376,13 +429,21 @@
   });
   $('#nativeCliReceipt').addEventListener('click', async () => {
     const conv = conversation();
-    if (!conv || busy) return;
+    if (!conv || opening.has(conv.chatId)) return;
+    const cached = readAck(conv.chatId);
+    if (cached) { A.toast(ackToastText(cached)); return; }
     const fields = {provider:conv.provider,chatId:conv.chatId,projectId:conv.projectId};
     try {
       const receipt = await call('handoff-status',fields);
-      if (receipt.state === 'acked') { A.toast('已确认收到 · 约 '+receipt.tokens+' tokens · '+Math.round(receipt.seconds)+' 秒'); return; }
+      if (receipt.state === 'acked') {
+        const ack = saveAck(conv.chatId, receipt);
+        render();
+        A.toast(ackToastText(ack));
+        return;
+      }
       if (receipt.state !== 'launched') { A.toast('交接已准备好，等待目标 CLI 启动'); return; }
       if (!window.confirm('尚未从目标会话确认收到。重新打开这个 CLI，再发送一次交接说明？')) return;
+      try { localStorage.removeItem('cli-handoff-ack:' + conv.chatId); } catch {}
       await call('handoff-resend',fields);
       if (current?.key) await call('close',{key:current.key});
       await start();
@@ -394,27 +455,43 @@
     if (!conv || transferring || document.querySelector('#nativeHandoffDialog')) return;
     const dialog = document.createElement('dialog');
     dialog.id = 'nativeHandoffDialog';
-    dialog.innerHTML = `<form method="dialog"><h2>转交单聊</h2><p>结束当前 CLI，把交接说明和同一项目交给另一个 AI。</p>
-      <p><label>接手的 AI <select name="to"></select></label></p>
-      <p><label>模型 <select name="model"></select></label></p>
-      <p><label>思考程度 <select name="effort"></select></label></p>
-      <p role="status"></p><button class="btn" value="cancel">取消</button> <button class="btn primary" value="ok">确认转交</button></form>`;
+    dialog.innerHTML = `<form method="dialog" class="handoff-form">
+      <header class="handoff-head"><h2>转交单聊</h2><button type="button" class="qv-close" data-handoff-close aria-label="关闭">×</button></header>
+      <p class="handoff-desc">结束当前 CLI，把交接说明和同一项目交给另一个 AI。</p>
+      <div class="handoff-fields">
+        <label><span>接手的 AI</span><select name="to"></select></label>
+        <label><span>模型</span><select name="model"></select></label>
+        <label><span>思考程度</span><select name="effort"></select></label>
+      </div>
+      <p class="handoff-status" role="status"></p>
+      <footer class="handoff-actions"><button type="button" class="btn" data-handoff-close>取消</button><button type="submit" class="btn primary" value="ok">确认转交</button></footer></form>`;
     document.body.append(dialog);
     const form = dialog.querySelector('form');
     const { to, model, effort } = form.elements;
     const submit = form.querySelector('[value="ok"]');
+    const status = form.querySelector('[role="status"]');
     submit.disabled = true;
+    dialog.addEventListener('click', (event) => {
+      if (!transferring && (event.target === dialog || event.target.closest('[data-handoff-close]'))) dialog.close();
+    });
     dialog.addEventListener('close', () => dialog.remove(), {once:true});
     dialog.showModal();
     const quota = await window.__quotaView?.latest?.();
     if (!dialog.open) return;
     const used = p => quota?.quotas?.find(q => q.provider === p)?.used;
+    const remainLabel = u => Number.isFinite(u) ? ' · 剩余 ' + Math.max(0, Math.round((100 - u) * 10) / 10) + '%' : ' · 额度未知';
     const roles = Object.keys(CLI_NAMES).filter(p => p !== conv.provider).sort((a,b) => (used(a) ?? 101) - (used(b) ?? 101));
-    for (const p of roles) to.add(new Option(CLI_NAMES[p] + (Number.isFinite(used(p)) ? ' · 剩余 ' + (100-used(p)) + '%' : ' · 额度未知'),p));
+    for (const p of roles) to.add(new Option(CLI_NAMES[p] + remainLabel(used(p)),p));
+    function syncWarning() {
+      const exhausted = Number.isFinite(used(to.value)) && used(to.value) >= 100;
+      status.textContent = exhausted ? '提示：所选 AI 当前额度显示剩余 0%，启动后可能立即受限。' : '';
+      status.classList.toggle('warn', exhausted);
+    }
     function options() {
       model.replaceChildren(new Option('CLI 默认模型','-'));
       for (const [id,profile] of Object.entries(quota?.models?.[to.value]?.models || {})) model.add(new Option(profile.label || id,id));
       efforts();
+      syncWarning();
     }
     function efforts() {
       effort.replaceChildren(new Option('默认','-'));
@@ -424,18 +501,23 @@
     to.onchange = options; model.onchange = efforts; options(); submit.disabled = false;
     const target = 'C' + crypto.randomUUID();
     form.onsubmit = async event => {
-      if (event.submitter !== submit) return;
       event.preventDefault();
+      if (event.submitter && event.submitter !== submit) return;
       if (transferring) return;
+      if (Number.isFinite(used(to.value)) && used(to.value) >= 100) {
+        if (!window.confirm(`${CLI_NAMES[to.value]} 当前剩余额度为 0%，转交后可能无法回复。确定仍要转交吗？`)) return;
+      }
       transferring = true; submit.disabled = true;
       const agent = to.value;
+      const chosenModel = model.value;
+      const chosenEffort = effort.value;
       for (const el of form.elements) el.disabled = true;
       dialog.oncancel = e => e.preventDefault();
-      const status = form.querySelector('[role="status"]');
+      status.classList.remove('warn');
       status.textContent = '正在保存原会话并准备交接说明…';
       try {
         const reply = await call('handoff',{ provider:conv.provider,chatId:conv.chatId,projectId:conv.projectId,to:agent,target,
-          model:model.value,effort:effort.value });
+          model:chosenModel,effort:chosenEffort });
         localStorage.setItem('cli-handoff:'+reply.chatId,reply.id);
         dialog.close(); create(conv.session.project,agent,reply.chatId);
       } catch(error) {

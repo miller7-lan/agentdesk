@@ -115,6 +115,9 @@ function prepare(root, req, record, gitSummary = '') {
     return {id:hid,dest};
   } finally { db.close(); }
 }
+function hasReceipt(raw, handoffId) {
+  return Boolean(raw && handoffId && extract(raw).users.some(v => v.startsWith('[AgentDesk 交接 h-' + handoffId + ' ')));
+}
 function target(root, req, action) {
   const db = database(root);
   try {
@@ -123,7 +126,8 @@ function target(root, req, action) {
     if (action === 'launch') db.prepare("UPDATE transfers SET state='launched' WHERE id=? AND state='preparing'").run(row.id);
     if (action === 'resend' && row.state === 'launched') db.prepare("UPDATE transfers SET state='preparing' WHERE id=?").run(row.id);
     if (action === 'ack') db.prepare("UPDATE transfers SET state='acked', acked=? WHERE id=? AND state='launched'").run(Date.now(),row.id);
-    return {...row,dir:path.join(root,'continuity',row.chain,'r'+row.rev)};
+    const fresh = action ? db.prepare('SELECT * FROM transfers WHERE id=?').get(row.id) : row;
+    return {...fresh,dir:path.join(root,'continuity',fresh.chain,'r'+fresh.rev)};
   } finally { db.close(); }
 }
-module.exports={clean,extract,fields,prepare,target,transcript,pcRun};
+module.exports={clean,extract,fields,hasReceipt,prepare,target,transcript,pcRun};
