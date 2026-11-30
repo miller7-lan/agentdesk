@@ -18,3 +18,4 @@ authorized_keys*
 agentdesk-enrollment.json
 agentdesk-server.json
 !vendor/win32-openssh/sftp-server.exe
+__pycache__/

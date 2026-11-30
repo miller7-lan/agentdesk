@@ -8,6 +8,7 @@ const script = path.join(__dirname, '..', 'orchestrator', 'cli-git.py');
 const python = (code) => {
   const run = spawnSync('python3', ['-I', '-c', `
 import importlib.util, json, os, sys, socket, threading, tempfile, base64
+sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location('cligit', ${JSON.stringify(script)})
 g = importlib.util.module_from_spec(spec); spec.loader.exec_module(g)
 g.mac_path = lambda value: os.path.realpath(value).replace('/fakepc', '', 1) if os.path.realpath(value).startswith('/fakepc/') else None
