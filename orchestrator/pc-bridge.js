@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { TerminalSessions } = require('./terminal-sessions');
 
@@ -200,7 +200,41 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     emitTerminal({ type: 'askTakeover', scope, terminalId, message: message.message });
   }
 
+  // `git` from a CLI whose project is this Mac (cli-git.py): run here, quietly — not in the shared terminal — and send
+  // back its output and exit code. Only on a Mac (the sandbox shows the Mac's own paths); refused elsewhere, and the
+  // sandbox then runs git itself.
+  const gitRuns = new Map();      // request id -> child
+  const GIT_OUT = 4 * 1024 * 1024;
+  const gitBinary = () => ['/usr/bin/git', '/opt/homebrew/bin/git', '/usr/local/bin/git'].find((file) => fs.existsSync(file)) || 'git';
+  function git(message) {
+    if (platform !== 'darwin' || typeof message.cwd !== 'string' || !path.isAbsolute(message.cwd) || !Array.isArray(message.args) ||
+        !message.args.every((item) => typeof item === 'string')) {
+      answer(message.id, { type: 'done', code: 2, text: '' });
+      return;
+    }
+    let folder;
+    try { folder = fs.statSync(message.cwd).isDirectory() && message.cwd; } catch {}
+    if (!folder) { answer(message.id, { type: 'done', code: 2, text: '' }); return; }
+    answer(message.id, { type: 'ack' });
+    const binary = gitBinary();
+    const sandbox = protection?.get() ? protection.profile() : null;
+    const [file, args] = sandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox, binary, ...message.args]] : [binary, message.args];
+    const child = execFile(file, args, { cwd: folder, encoding: 'buffer', maxBuffer: GIT_OUT, timeout: 120_000, windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_PAGER: 'cat', PAGER: 'cat', GIT_EDITOR: ':', LANG: process.env.LANG || 'en_US.UTF-8' } },
+    (error, stdout, stderr) => {
+      gitRuns.delete(message.id);
+      const tooLarge = error?.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER';
+      const code = tooLarge ? 1 : error ? (Number.isInteger(error.code) ? error.code : error.killed ? 124 : 1) : 0;
+      answer(message.id, { type: 'result', code, tooLarge, stdout: tooLarge ? '' : Buffer.from(stdout || '').toString('base64'),
+        stderr: Buffer.from(stderr || '').subarray(-512 * 1024).toString('base64') });
+    });
+    child.stdin?.end();
+    gitRuns.set(message.id, child);
+  }
+
   function cancel(id) {
+    const child = gitRuns.get(id);
+    if (child) { gitRuns.delete(id); try { child.kill(); } catch {} }
     for (const job of running.values()) {
       if (job.id === id) { try { terminals.signal(job.scope, job.terminalId, 'SIGINT'); } catch {} finish(job, 130, ''); }
     }
@@ -237,6 +271,7 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
       if (message.op === 'cancel') { cancel(message.id); return; }
       if (!/^(claude|codex|grok|antigravity):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(message.chat || '')) return;
       if (transferring.has(message.chat)) { answer(message.id, { type: 'done', code: 75, text: '单聊正在转交' }); return; }
+      if (message.op === 'git') { git(message); return; }
       if (!terminals.available) { answer(message.id, { type: 'done', code: 69, text: '用户电脑缺少终端组件，无法运行。\n' }); return; }
       if (message.op === 'run' && typeof message.command === 'string' && message.command.trim()) {
         pendingRuns.set(message.id,message.chat);
@@ -255,6 +290,8 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     let child;
     try { child = spawnBridge(); } catch { schedule(); return; }
     bridge = child;
+    // What this AgentDesk can do for the sandbox: VPS2 only hands git over to a computer that says it runs it.
+    try { child.stdin.write(JSON.stringify({ type: 'caps', git: platform === 'darwin' }) + '\n'); } catch {}
     let buffer = '';
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk) => {

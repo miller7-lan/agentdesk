@@ -89,3 +89,41 @@ test('保护 switch: new terminals use the protected profile only when it is on;
   assert.throws(() => windows.call('codex', 'cli:C2', 'protect', { on: true }), /terminal_protection_unavailable/);
   bridge.closeAll(); windows.closeAll();
 });
+
+test('pc git: a Mac runs git quietly (no terminal) and returns output and exit code; elsewhere it refuses', async (t) => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  if (spawnSync('git', ['--version']).status !== 0) { t.skip('needs git'); return; }
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-git-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  spawnSync('git', ['init', '-q', repo]);
+  const harness = (platform) => {
+    const replies = [];
+    const fake = new EventEmitter();
+    Object.assign(fake, { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill() {} });
+    let buffer = '';
+    fake.stdin.on('data', (chunk) => { buffer += chunk; let end; while ((end = buffer.indexOf('\n')) >= 0) { replies.push(JSON.parse(buffer.slice(0, end))); buffer = buffer.slice(end + 1); } });
+    const bridge = createPcBridge({ spawnBridge: () => fake, platform, shell: 'bash', pty: pythonPty });
+    t.after(() => bridge.closeAll());
+    bridge.start();
+    const send = (message) => fake.stdout.write(JSON.stringify(message) + '\n');
+    const reply = async (id, type) => { for (let i = 0; i < 100; i++) { const found = replies.find((r) => r.id === id && r.type === type); if (found) return found; await new Promise((r) => setTimeout(r, 50)); } return null; };
+    return { send, reply, bridge };
+  };
+  const mac = harness('darwin');
+  mac.send({ id: 1, op: 'git', chat: 'claude:C1', cwd: repo, args: ['rev-parse', '--is-inside-work-tree'] });
+  assert.ok(await mac.reply(1, 'ack'));
+  const result = await mac.reply(1, 'result');
+  assert.equal(result.code, 0);
+  assert.equal(Buffer.from(result.stdout, 'base64').toString(), 'true\n');
+  mac.send({ id: 2, op: 'git', chat: 'claude:C1', cwd: repo, args: ['no-such-command'] });
+  const failed = await mac.reply(2, 'result');
+  assert.notEqual(failed.code, 0);
+  assert.match(Buffer.from(failed.stderr, 'base64').toString(), /not a git command/);
+  assert.equal(mac.bridge._test.terminals.list('cli:claude:C1').length, 0, 'nothing went through the shared terminal');
+  mac.send({ id: 3, op: 'git', chat: 'claude:C1', cwd: path.join(repo, 'missing'), args: ['status'] });
+  assert.equal((await mac.reply(3, 'done')).code, 2, 'a folder the computer does not have is refused');
+  const windows = harness('win32');
+  windows.send({ id: 4, op: 'git', chat: 'claude:C1', cwd: repo, args: ['status'] });
+  assert.equal((await windows.reply(4, 'done')).code, 2, 'only a Mac runs git for the sandbox');
+});

@@ -378,7 +378,8 @@
     if (conversation()?.chatId !== targetId) return;
     render();
     if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); flushUploads(); }
-    else if (waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
+    // open can return while the connection is still being made; the files then go up on the 'ready' event.
+    else if (!['connecting', 'reconnecting'].includes(current.state) && waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
   }
 
   async function stop() {

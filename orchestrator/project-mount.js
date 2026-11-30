@@ -46,7 +46,10 @@ async function mountProject({
   // Native seats read and write every file through to the computer (no caching). A native CLI (native-tui-host.js)
   // walks the whole project when it starts; with every lookup a round trip it took minutes over a slow line, so it
   // caches names and attributes for a few seconds and file contents until their modification time changes.
-  const caching = cache ? ['dir_cache=yes', 'dcache_timeout=10', 'auto_cache', 'attr_timeout=5', 'entry_timeout=5', 'negative_timeout=5']
+  // Every lookup is a round trip to the computer (0.4–0.9 s over a slow line), and a CLI starting up asks for the
+  // same folders and missing files (CLAUDE.md, .claude, .git/…) again and again: names and misses are kept 30 s,
+  // attributes 10 s (so edits made on the computer still show up quickly).
+  const caching = cache ? ['dir_cache=yes', 'dcache_timeout=30', 'auto_cache', 'attr_timeout=10', 'entry_timeout=30', 'negative_timeout=30']
     : ['direct_io', 'dir_cache=no'];
   const mountOptions = ['passive', 'idmap=user', 'sshfs_sync', ...caching, 'nodev', 'nosuid',
     ...(account ? ['allow_other', 'default_permissions', 'uid=' + account.uid, 'gid=' + account.gid, 'umask=0077'] : []),

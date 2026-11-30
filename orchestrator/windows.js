@@ -785,9 +785,27 @@ class WindowsOperations {
       if (await command(['ls-files', '--unmerged'], plain)) throw new Error('project_snapshot_unmerged');
       const diff = ['-c', 'core.quotePath=true', 'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv',
         '--no-renames', '--ignore-submodules=none'];
+      // The temporary index starts as a copy of the project's own, so Git reuses its file stat cache: from an empty
+      // index (read-tree) `add --all` hashes every file again, which took over 30 s on a large project. The second
+      // stage() below builds on the first one's index. A copy Git cannot use (split index…) falls back to read-tree.
+      let seeded = false;
+      try {
+        const own = (await command(['rev-parse', '--git-path', 'index'], plain)).trim();
+        await fs.copyFile(path.resolve(root, own), env.GIT_INDEX_FILE);
+        seeded = true;
+      } catch { /* no index yet */ }
+      let staged = false;
       const stage = async () => {
-        await command(['read-tree', head]);
-        await command(['add', '--all', '--', '.']);
+        if (!seeded && !staged) await command(['read-tree', head]);
+        try {
+          await command(['add', '--all', '--', '.']);
+        } catch (error) {
+          if (!seeded || staged || signal?.aborted) throw error;
+          seeded = false;
+          await command(['read-tree', head]);
+          await command(['add', '--all', '--', '.']);
+        }
+        staged = true;
         const skipped = [];
         let changed = await command([...diff, '--raw', '-z', head]);
         let records = changed.split('\0');
@@ -807,6 +825,15 @@ class WindowsOperations {
         return { changed, skipped };
       };
       const { changed, skipped } = await stage();
+      // Size first: a binary patch of large uncommitted files (videos, rendered frames) can take minutes to build only
+      // to be refused as too large. Files that together are far over the limit are refused straight away.
+      const records = changed.split('\0');
+      let total = 0;
+      for (let index = 0; index + 1 < records.length; index += 2) {
+        if (records[index].endsWith(' D')) continue;
+        total += await fs.stat(path.resolve(root, records[index + 1])).then((info) => info.size, () => 0);
+        if (total > MAX_PROJECT_SNAPSHOT * 8) throw new Error('project_snapshot_too_large');
+      }
       const patch = await command([...diff, '--binary', head]);
       if (patch.includes('\ufffd')) throw new Error('project_snapshot_encoding');
       const bytes = Buffer.from(patch);

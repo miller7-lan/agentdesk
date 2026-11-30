@@ -867,7 +867,7 @@ window.__groupReady = (async () => {
       </div>` : '');
       const messages = [];
       if (show('lead')) messages.push(messageRow('lead', round.questions ? '待确认的细节' : '方案', `<div class="group-plan">
-        ${round.questions ? `${round.summary ? `<p>组长的打算：${esc(round.summary)}</p>` : ''}<ol>${round.questions.map((question) => `<li>${esc(question)}</li>`).join('')}</ol>`
+        ${round.questions ? `${round.summary ? `<p>组长的打算：${esc(round.summary)}</p>` : ''}${round.questions.length === 1 ? `<p>${esc(round.questions[0])}</p>` : `<ol>${round.questions.map((question) => `<li>${esc(question)}</li>`).join('')}</ol>`}`
           : `<p>${esc(round.summary)}</p>${steps ? `<ol>${steps}</ol>` : ''}`}
         ${steps ? `<button type="button" class="task-text-link" data-task-id="${esc(task.id)}" data-task-view="graph">查看方案调度图 ${svg('chev')}</button>` : ''}
         ${review}
@@ -1163,8 +1163,8 @@ window.__groupReady = (async () => {
           (!filterSelect.value || filterSelect.value === 'you')) {
         if (task.broadcastId) broadcasts.add(task.broadcastId);
         const time = task.time ? new Date(task.time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) : '';
-        const quote = task.replyTo ? `<button class="group-quote" type="button" data-reference-jump="${esc(task.replyTo)}">查看引用 #${esc(task.replyTo.slice(0, 8))}</button>` : '';
-        messages.push(messageRow('you', [memberName(sender), time].filter(Boolean).join(' · '), `${quote}<p class="group-user-text">${esc(task.prompt)}</p>`));
+        // A follow-up is not shown as a quote: the person just talks to the lead.
+        messages.push(messageRow('you', [memberName(sender), time].filter(Boolean).join(' · '), `<p class="group-user-text">${esc(task.prompt)}</p>`));
       }
       // A question the lead answered itself is just the answer, without a task card.
       const answeredOnly = task.detail === 'answered' && !(task.steps || []).length;
@@ -1371,8 +1371,8 @@ window.__groupReady = (async () => {
           if (index >= 0) messages.splice(messages.length - (late.length - index), 0, summaryRow); else messages.push(summaryRow);
         } else messages.push(summaryRow);
       }
-      const reply = ended ? '' : `<button class="task-text-link group-reference" type="button" data-reference="${esc(task.id)}">引用</button>`;
-      return messages.length ? `<div class="dispatch-thread" data-message-id="${esc(task.id)}">${messages.join('')}${reply}</div>` : '';
+      // No 「引用」 under messages: a message simply goes to the lead (the follow-up context is sent along).
+      return messages.length ? `<div class="dispatch-thread" data-message-id="${esc(task.id)}">${messages.join('')}</div>` : '';
     }).join('') + approvalCards(group);
 
     setHtml(timeline, html || `<div class="group-empty">
@@ -2279,9 +2279,7 @@ window.__groupReady = (async () => {
     model.hidden = model.disabled = true;
     renderModelOptions();
     input.maxLength = reply ? 2000 : 12000;
-    const focus = !reply && !group?.reference && focusTask(group);
-    input.placeholder = reply ? '回复组长…' : focus && focus !== latestTask(group) ? `接着 #${focus.id.slice(0, 8)} 说…（在任务列表选其他任务可改接）`
-      : '向组长描述任务…（@成员 可指定这一条给谁做）';
+    input.placeholder = reply ? '回复组长…' : '向组长描述任务…（@成员 可指定这一条给谁做）';
     $('#groupPlanReply').hidden = !reply;
     const reference = group?.reference;
     $('#groupReference').hidden = !reference || Boolean(reply);

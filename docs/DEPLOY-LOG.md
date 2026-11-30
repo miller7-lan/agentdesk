@@ -2,6 +2,16 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-30 23:30（北京时间）· 0.5.23：Mac CLI 单聊 Git 在 Mac 上执行；群聊去掉引用、项目读不了时直接回答
+
+- 起因：用户反馈 CLI 单聊比单纯 SSH 慢。实测 Mac 打开 Claude 单聊到第一屏 12.3 秒（单纯 SSH 约 2 秒）；VPS2 上本地目录 0.75 秒、Mac 项目（pc 模式，SFTP 挂载）9.2 秒。strace：挂载上每次查文件 0.4–0.9 秒，Claude 启动前两条 git 各 3–4 秒，git status 经挂载 64 秒（Mac 本地 0.02 秒）。
+- VPS2 project-mount.js（已上线 22:50，备份 *.bak-20261130-speed）：pc 挂载缓存 名字/不存在 30 秒、属性 10 秒。复测 VPS2 端第一屏 9.7（冷）/4.0/6.2/4.9 秒。用户要求不做启动前批量预查。
+- Git 代跑：沙盒内 /usr/bin/git 换成 cli-git.py（真 git 在 /run/agentdesk/git-real），Mac 项目里的普通 git 命令经 pcbridge 以 op git 发到客户端 pc-bridge.js，在 Mac 上 execFile 安静执行（不进共用终端；「保护」开启时同样 sandbox-exec），回传 base64 输出和退出码。需要 tty/stdin、交互、GIT_* 变量、沙盒路径的命令仍在 VPS2 跑；4 秒无确认或断线退回本地 git。只对报告了 caps.git 的客户端启用（旧客户端不变）；Windows 暂不启用（盘符路径要转换）。
+- 群聊：去掉「引用」按钮和引用显示；project_snapshot_too_large / git_timeout 时用空提交规划直接回答（plan.unreadable），需改文件才问；单个问题不编号；打字「不用项目，直接回答」设置 answerOnly 并跳过快照。Bridge 快照：临时索引复制项目自己的 index（add 11.5→3.6 秒），先按大小拒绝超大改动（30 秒超时 → 2.8 秒报告）。
+- 验证：npm test 全部通过（新增 test/cli-git.test.js、pc-bridge git 用例）。
+- VPS2：agentdesk-cli.js、cli-git.py、scheduler.js、windows.js 复制到 /opt/agentdesk-orchestrator（备份 *.bak-20261130-0523），scheduler 需重启 orchestrator。Mac Bridge 副本同步 orchestrator/。
+- 回滚：拷回备份；客户端装回 0.5.22。
+
 ## 2026-11-30 21:40（北京时间）· 0.5.22：修复 Mac 0.5.21 验收问题汇总（群聊 G01–G10、原生单聊 S01–S09、U01）
 
 - 起因：Mac 桌面「AgentDesk 0.5.21 问题汇总」列出 20 项（正式版/隔离复现/源码确认）。

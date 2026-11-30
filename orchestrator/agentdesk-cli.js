@@ -269,12 +269,18 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   const uploads = path.join(deviceRoot, 'uploads', projectId);
   fs.mkdirSync(uploads, { recursive: true, mode: 0o700 });
   extra.push([uploads, '/uploads']);
+  // A Mac project: `git` runs on the Mac itself (cli-git.py), where it is fast; the real git stays for what must run here.
+  // Only when this computer's AgentDesk said it runs git (an older one would leave every git call waiting).
+  const caps = readJson(path.join(pcFolder, 'caps.json'), {});
+  const macGit = Boolean(computer && platform === 'darwin' && caps.git === true && fs.existsSync('/usr/bin/git'));
+  const pcGit = macGit ? [['/usr/bin/git', '/run/agentdesk/git-real'], [path.join(__dirname, 'cli-git.py'), '/usr/bin/git']] : [];
   const jailed = jail.jailArgs({ runtime, home, workspace: computer ? null : folder, computer, cwd, writable, logins, extra,
-    readOnly: [...mounts, [pcFolder, '/run/agentdesk/pc'], [path.join(__dirname, 'cli-pc.py'), '/usr/local/bin/pc']] });
+    readOnly: [...mounts, [pcFolder, '/run/agentdesk/pc'], [path.join(__dirname, 'cli-pc.py'), '/usr/local/bin/pc'], ...pcGit] });
   // Nothing of this process's environment goes in but the terminal's type and language.
   const childEnv = { HOME: INSIDE_HOME, USER: 'agentdesk', LOGNAME: 'agentdesk', SHELL: '/bin/bash', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
     COLORTERM: env.COLORTERM || 'truecolor', TERM: /^[\w.-]{1,40}$/.test(env.TERM || '') ? env.TERM : 'xterm-256color',
     AGENTDESK_NATIVE_CLI: '1', AGENTDESK_CHAT: `${provider}:${request.chatId}`, TMPDIR: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin:/opt/agentdesk-node24/bin' };
+  if (macGit) childEnv.AGENTDESK_PC_GIT = 'darwin';
   if (provider === 'codex') childEnv.CODEX_HOME = path.posix.join(INSIDE_HOME, '.codex');
   return { command: BINS[provider], args, jail: jailed, env: childEnv, runtime, home, cwd, handoff };
 }
@@ -388,6 +394,8 @@ function pcBridge(env = process.env) {
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   const socket = path.join(folder, 'bridge.sock');
   const pidFile = path.join(folder, 'bridge.pid');
+  const capsFile = path.join(folder, 'caps.json');
+  try { fs.unlinkSync(capsFile); } catch {}
   const previous = Number(readJson(pidFile, {}).pid);
   if (previous && previous !== process.pid) { try { process.kill(previous, 'SIGTERM'); } catch {} }
   try { fs.unlinkSync(socket); } catch {}
@@ -407,13 +415,17 @@ function pcBridge(env = process.env) {
       if (end < 0) return;
       let request;
       try { request = JSON.parse(input.slice(0, end)); } catch { conn.destroy(); return; }
-      if (!['run', 'ask', 'screen'].includes(request?.op) || !/^(claude|codex|grok|antigravity):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(request.chat || '')) {
+      const gitRequest = request?.op === 'git' && typeof request.cwd === 'string' && request.cwd.startsWith('/') && request.cwd.length <= 4096 &&
+        Array.isArray(request.args) && request.args.length <= 2000 && request.args.every((item) => typeof item === 'string' && item.length <= 65536);
+      if ((!['run', 'ask', 'screen'].includes(request?.op) && !gitRequest) || !/^(claude|codex|grok|antigravity):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(request.chat || '')) {
         conn.end(JSON.stringify({ type: 'done', code: 2, text: 'pc: 请求无效\n' }) + '\n');
         return;
       }
       id = next++;
       if (request.op === 'run') conn.pcRun = { chat:request.chat,command:request.command,at:Date.now() };
       waiting.set(id, conn);
+      // git (cli-git.py): run quietly on the computer, the answer is its output and exit code (not the terminal).
+      if (gitRequest) { send({ id, op: 'git', chat: request.chat, cwd: request.cwd, args: request.args }); return; }
       send({ id, op: request.op, chat: request.chat, command: typeof request.command === 'string' ? request.command.slice(0, 65536) : undefined,
         message: typeof request.message === 'string' ? request.message.slice(0, 4000) : undefined, newTerminal: request.newTerminal === true,
         timeout: Math.max(1, Math.min(6 * 3600, Number(request.timeout) || 600)) });
@@ -430,16 +442,25 @@ function pcBridge(env = process.env) {
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
     buffer += chunk;
-    if (buffer.length > 8 * 1024 * 1024) buffer = buffer.slice(-1024 * 1024);
+    if (buffer.length > 16 * 1024 * 1024) buffer = buffer.slice(-1024 * 1024);
     let end;
     while ((end = buffer.indexOf('\n')) >= 0) {
       const line = buffer.slice(0, end);
       buffer = buffer.slice(end + 1);
       let message;
       try { message = JSON.parse(line); } catch { continue; }
+      // The computer says what it can do (git: cli-git.py may hand git over); kept while this bridge runs.
+      if (message?.type === 'caps') { try { writeJson(capsFile, { git: message.git === true, pid: process.pid }); } catch {} continue; }
       const conn = waiting.get(message?.id);
-      if (!conn || !['out', 'note', 'done'].includes(message.type)) continue;
+      if (!conn || !['out', 'note', 'done', 'ack', 'result'].includes(message.type)) continue;
       const answer = { type: message.type };
+      if (message.type === 'result') {
+        Object.assign(answer, { code: Number.isInteger(message.code) ? message.code : 1, tooLarge: message.tooLarge === true,
+          stdout: String(message.stdout ?? '').slice(0, 7 * 1024 * 1024), stderr: String(message.stderr ?? '').slice(0, 1024 * 1024) });
+        conn.write(JSON.stringify(answer) + '\n');
+        waiting.delete(message.id); conn.end();
+        continue;
+      }
       if (message.type === 'out') answer.data = String(message.data ?? '').slice(0, 1024 * 1024);
       if (message.type === 'note') answer.text = String(message.text ?? '').slice(0, 2000);
       if (message.type === 'done') { answer.code = Number.isInteger(message.code) ? message.code : 1; answer.text = String(message.text ?? '').slice(0, 1024 * 1024); }
@@ -454,6 +475,10 @@ function pcBridge(env = process.env) {
     for (const conn of waiting.values()) { try { conn.end(JSON.stringify({ type: 'done', code: 75, text: 'pc: 与用户电脑的连接中断。\n' }) + '\n'); } catch {} }
     if (readJson(pidFile, {}).pid === process.pid) {
       for (const file of [socket, pidFile]) { try { fs.unlinkSync(file); } catch {} }
+    }
+    // Only this bridge's own record: a newer bridge for the same computer may already have written its own.
+    if (readJson(capsFile, {}).pid === process.pid) {
+      try { fs.unlinkSync(capsFile); } catch {}
     }
     process.exit(0);
   };

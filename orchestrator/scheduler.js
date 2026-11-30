@@ -134,7 +134,7 @@ function projectProblemText(code) {
     project_snapshot_encoding: '未提交的改动里有无法安全传输的文本编码。请先提交这些文件。',
     project_sync_too_large: '本机有很多还没同步到主控的提交，打包后太大。请先推送到远程仓库。',
     plan_workspace_changed: '读取项目的过程中项目又变了。等改动保存完再试。',
-    git_timeout: '读取项目时，这台电脑上的 Git 超过 30 秒没有完成（项目很大、磁盘很忙，或 Mac 正弹出“安装命令行工具”窗口等你确认）。处理好后回复「好了」会重试；只是提问的话可以回复「不用项目，直接回答」。',
+    git_timeout: '读取项目时，这台电脑上的 Git 超过 30 秒没有完成（项目很大、磁盘很忙，或 Mac 正弹出“安装命令行工具”窗口等你确认）。',
   };
   texts.command_timeout = texts.git_timeout;
   if (texts[code]) return texts[code];
@@ -1097,6 +1097,8 @@ event(task, state, detail) {
       }
       (task.userMessages ||= []).push(reply);
       round.reply = reply;
+      // Typed instead of pressing the button, after the project could not be read.
+      if (round.failed && /不用项目|直接回答/.test(reply)) task.answerOnly = true;
       this.save(task, 'queued', 'plan_reply_received', true, { revision });
     } else {
       if (plan.approved === revision) return this.status(task.id);
@@ -2587,8 +2589,9 @@ event(task, state, detail) {
     const plan = task.groupPlan;
     const ready = task.projectState?.ready !== false;
     // The project became ready (initialized, Git installed) since the last round: plan again on the real snapshot.
-    if (plan.noProject && ready) { delete plan.base; delete plan.noProject; delete plan.executor; }
-    if (!plan.base && !ready) {
+    if (plan.noProject && ready && !task.answerOnly) { delete plan.base; delete plan.noProject; delete plan.unreadable; delete plan.executor; }
+    // 「不用项目，直接回答」: the lead answers without a snapshot of the project (it may be unreadable or too large).
+    if (!plan.base && (!ready || task.answerOnly)) {
       plan.base = await emptyBase(repo, signal);
       plan.noProject = true;
     }
@@ -2597,13 +2600,21 @@ event(task, state, detail) {
         await this.captureProject(task, repo, root, signal);
       } catch (error) {
         if (signal.aborted || !PROJECT_ERROR.test(error.message)) throw error;
-        // The project could not be read (uncommitted conflicts, too large, Git trouble): the person is told what
-        // to do in plain words and answering starts planning again, instead of the task failing.
-        const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
-        plan.rounds.push({ revision, failed: true, problem: error.message, questions: [projectProblemText(error.message) +
-          ' 处理好后直接回复（比如「好了」）就会重新开始；也可以回复「不用项目，直接回答」。'] });
-        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
-        return;
+        // Too large to bring along, or Git too slow: the lead goes on without the project and answers what it can.
+        // The person is only asked about the project if the work really needs to change it.
+        if (/^(?:project_snapshot_too_large|git_timeout|command_timeout)$/.test(error.message)) {
+          plan.base = await emptyBase(repo, signal);
+          plan.noProject = true;
+          plan.unreadable = error.message;
+        } else {
+          // The project could not be read (uncommitted conflicts, too large, Git trouble): the person is told what
+          // to do in plain words and answering starts planning again, instead of the task failing.
+          const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
+          plan.rounds.push({ revision, failed: true, problem: error.message, questions: [projectProblemText(error.message) +
+            ' 处理好后直接回复（比如「好了」）就会重新开始；也可以回复「不用项目，直接回答」。'] });
+          this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+          return;
+        }
       }
     }
     const previousWrites = [];
@@ -2615,7 +2626,7 @@ event(task, state, detail) {
       previousWrites, userMessages: [task.prompt, ...(task.userMessages || [])], userRevisions: (task.revisions || []).map((item) => item.text),
       request: task.prompt, preferredExecutor: task.provider, preferredModel: task.model,
       ...(task.previousAttempt && { previousAttempt: task.previousAttempt }),
-      ...(plan.noProject && { projectStatus: task.projectState?.status || 'project_not_git' }),
+      ...(plan.noProject && { projectStatus: plan.unreadable || task.projectState?.status || 'project_not_git' }),
       ...(task.answerOnly && { answerOnly: true }),
       availableExecutors: this.availableRoles(),
       quotaUsedPercent: this.router.quota,
@@ -2636,7 +2647,10 @@ event(task, state, detail) {
         : 'The checkout here is a copy on the server. Use windows_list_locations and the read-only file tools to inspect the authorized locations when needed. Project edits are delivered as a reviewed patch.',
       'Reply with the JSON object alone, with no text before or after it and no code fence.',
       'When the request is a question, advice, an explanation, a how-to or a plan the person will carry out themselves, and answering needs no change to files, answer it yourself: return only JSON {"answer":"the complete answer in Markdown, in the requester\u2019s language, with concrete steps, commands and examples"}. Deliver a finished result the person can use right away, not a promise to do it later. Use steps only when work must actually be done (changing files, running checks, research by other members).',
-      plan.noProject ? 'projectStatus says the requester\u2019s project folder is not ready for the group yet (' +
+      plan.noProject && plan.unreadable ? 'projectStatus says the requester\u2019s project could not be brought along this time (' +
+        (plan.unreadable === 'project_snapshot_too_large' ? 'its uncommitted changes are too large' : 'reading it took too long') +
+        '), so there is no snapshot here. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to make the project readable first.'
+        : plan.noProject ? 'projectStatus says the requester\u2019s project folder is not ready for the group yet (' +
         (task.projectState?.status === 'git_missing' ? 'Git is not installed on their computer' : 'it is not a Git repository with a commit yet') +
         '), so there is no snapshot here and members cannot change it. Answer with {"answer":…} whenever you can. Only if the work really needs to change the project return the plan as usual: the person will be asked to prepare the project first and you will plan again on the real files.' : '',
       task.answerOnly ? 'The requester chose to get an answer without using the project: return {"answer":…} or {"questions":[…]}, never steps.' : '',
@@ -2730,6 +2744,12 @@ event(task, state, detail) {
       if (task.answerOnly) {
         plan.rounds.push({ revision, failed: true, questions: ['组长认为这件事需要动项目文件，没法只用文字回答。请先准备好项目再回复，或补充说明你只想要什么样的答复。'] });
         this.save(task, 'awaiting_details', 'plan_needs_project', true, { revision });
+        return;
+      }
+      if (plan.unreadable) {
+        plan.rounds.push({ revision, failed: true, problem: plan.unreadable, summary: typeof result?.summary === 'string' ? clip(result.summary, 1800) : '',
+          questions: [projectProblemText(plan.unreadable) + ' 处理好后直接回复（比如「好了」）就会重新开始；也可以回复「不用项目，直接回答」。'] });
+        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
         return;
       }
       const missing = task.projectState?.status === 'git_missing';
