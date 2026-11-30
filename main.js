@@ -1293,8 +1293,10 @@ ipcMain.handle('files:dropChat', async (event, projectId, paths) => {
   return stagePaths(projectId, paths);
 });
 ipcMain.handle('files:pasteChat', async (event, projectId, name, b64) => {
-  if (!chatProject(event, projectId) || typeof name !== 'string' || typeof b64 !== 'string' ||
-      b64.length > Math.ceil(attachmentLimit / 3) * 4) return { files: [], errors: ['粘贴的文件超过 25 MB。'] };
+  // Each condition its own message: an unregistered project used to be reported as a file over 25 MB.
+  if (!chatProject(event, projectId)) return { files: [], errors: ['无法为此项目添加附件：项目还没在这台电脑上登记，请先为它选择本机文件夹或连接主控。'] };
+  if (typeof name !== 'string' || typeof b64 !== 'string') return { files: [], errors: ['粘贴的内容无法作为文件添加。'] };
+  if (b64.length > Math.ceil(attachmentLimit / 3) * 4) return { files: [], errors: ['粘贴的文件超过 25 MB。'] };
   try { return { files: [stageChat(projectId, name, Buffer.from(b64, 'base64'))], errors: [] }; }
   catch (error) { return { files: [], errors: [error.message] }; }
 });
@@ -2037,7 +2039,7 @@ function startMacDesktop() {
 
 const orchestrationOperations = new Set([
   'routes', 'select_route', 'submit', 'start_plan', 'plan_reply', 'plan_approve', 'status', 'cancel', 'stop_step', 'steer_step', 'revise_plan', 'approve_addition', 'handover_choose', 'permission_answer',
-  'apply', 'reconcile', 'quota_status', 'resource_status', 'broadcast', 'compact_project', 'project_tasks',
+  'project_prepare', 'set_step_models', 'continue_review', 'apply', 'reconcile', 'quota_status', 'resource_status', 'broadcast', 'compact_project', 'project_tasks',
   'task_diff', 'task_log', 'task_artifacts', 'task_activity', 'stop_command', 'onboarding_check', 'diagnostics', 'maintenance',
   'status_snapshot', 'cli_upgrade', 'cli_upgrade_status', 'patch_download', 'env_fix_revert', 'outside_restore',
   'client_update', 'client_update_read', 'open_tasks', 'project_delete',
@@ -2072,7 +2074,7 @@ async function orchestratorControl(frame) {
     }
     const attachments = frame.attachments;
     if (attachments !== undefined) {
-      if (!['submit', 'start_plan'].includes(frame.operation) || !project || !validAttachments(attachments) ||
+      if (!['submit', 'start_plan', 'broadcast', 'plan_reply', 'revise_plan'].includes(frame.operation) || !project || !validAttachments(attachments) ||
           attachments.some(item => {
             const record = chatAttachments.get(item.id);
             return !record || record.projectId !== project.id || record.item.sha256 !== item.sha256 ||
@@ -2087,7 +2089,8 @@ async function orchestratorControl(frame) {
     }
     // project_delete only ever comes from the main process (the IPC refuses it); a group project names its own workspace.
     const target = frame.operation === 'project_delete' && typeof operation.workspace === 'string' ? operation.workspace : workspace;
-    const value = await request(socket, { ...operation, workspace: target }, frame.operation === 'apply' ? 310000 : frame.operation === 'project_delete' ? 120000 : 16000);
+    const value = await request(socket, { ...operation, workspace: target }, frame.operation === 'apply' ? 310000 : frame.operation === 'project_prepare' ? 710000
+      : frame.operation === 'project_delete' ? 120000 : 16000);
     for (const item of attachments || []) chatAttachments.delete(item.id);
     audit('ok', value);
     return { ok: true, value };
@@ -2317,6 +2320,8 @@ function registerUpdateProbes() {
     return count ? gateBusy('Claude / Grok / Antigravity 单聊正在执行、等待审批或等待回复') : gateIdle();
   });
   updateGate.register('原生单聊', countProbe(() => nativeTurns.size, '本机原生单聊正在执行'));
+  // CLI single chats (their own SSH sessions, not nativeTurns): a restart would cut a CLI that is working or waiting.
+  updateGate.register('CLI 单聊', countProbe(() => nativeCli ? nativeCli.activeCount() : 0, 'CLI 单聊仍连着 VPS2（正在执行或等待输入）'))
   updateGate.register('本机后台进程', async () => {
     const native = nativeDesktop();
     return native ? native.idleProbe() : gateIdle();

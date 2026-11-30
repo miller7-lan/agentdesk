@@ -2,6 +2,17 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-30 21:40（北京时间）· 0.5.22：修复 Mac 0.5.21 验收问题汇总（群聊 G01–G10、原生单聊 S01–S09、U01）
+
+- 起因：Mac 桌面「AgentDesk 0.5.21 问题汇总」列出 20 项（正式版/隔离复现/源码确认）。
+- 群聊（src/orchestrator.js）：任务完成后群不再结束（G01）；回复组长/进行中追问带附件并清空输入区（G02）；进度提问本地回答不改计划（G03）；未引用时接选中的任务（G05）；广播、审查可带附件（G09）。
+- 主进程 main.js：控制白名单加 project_prepare / set_step_models / continue_review，project_prepare 超时 710s（G07）；附件允许随 broadcast / plan_reply / revise_plan；粘贴错误分开提示（S08）；更新门禁加「CLI 单聊」探针（U01）。
+- 主控 scheduler.js：plan_reply / revise_plan / 验收后「继续」接收附件（addAttachments，attachmentFolders 记录附件所在请求目录）（G02/G04）；群聊历史除近 8 项外再带更早 32 项的请求和用户原话、成员意见（G06）；读取项目 command_timeout/git_timeout 改为提问轮次（G10，0.5.21 那次 30 秒失败推断为 Mac 上 Git 超时）。service.js 白名单加 continue_review、转发附件；windows.js 附件读取上限与提交一致 25 MiB（G08），git 超时报 git_timeout。
+- 原生单聊（src/native-cli.js、src/live.js、native-cli-ssh.js）：拖放不再被外层捕获（S02）；上传目标在开始时固定（S01）；连接中粘贴排队（S03）；结束未确认时提示（S04）；模型按钮/重发交接只作用于原会话（S05/S06）；路径回填失败提示（S07）；标题改「在 VPS2 运行」（S09）。
+- 验证：npm test 684 项，全部通过（7 跳过；更新两条断言：审查可带附件、flushUploads）。真机待验。
+- VPS2：scheduler.js、service.js、windows.js 需复制到 /opt/agentdesk-orchestrator 并重启（备份 *.bak-20261130-0522）——本次会话被权限拦截，待用户确认后执行。Mac Bridge 副本 userData/bridge/app 也需同步 orchestrator/。
+- 回滚：VPS2 拷回 *.bak-20261130-0522 并重启；客户端装回 0.5.21。
+
 ## 2026-11-30 14:50（北京时间）· 0.5.21：Windows CLI 单聊附件上传修复（含 0.5.19 转交、0.5.20 附件回执）
 
 - 起因：Lenovo 单聊上传 PDF 失败。VPS2 cli-chats/lenovo/uploads/ 里文件都是 0 字节；Mac 同时段上传正常。客户端 `child.stdin.end(bytes)` 一次写完即关管道，Windows ssh.exe 在连接建立前遇到这种管道一个字节都没发。另外 VPS2 回执是 `/uploads/…` 而 0.5.18 客户端只认 `/work/…`（0.5.20 已修）。

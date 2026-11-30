@@ -54,5 +54,5 @@ test('native-cli handoff dialog keeps Enter bound to confirm and uses per-chat o
   assert.match(src,/const opening = new Set\(\);/);
   assert.doesNotMatch(src,/\blet busy = false;/);
   assert.match(src,/dialog\.querySelectorAll\('#toast, \.upload-panel'\)/);
-  assert.match(src,/if \(event\.state === 'ready'\) watchReceipt\(conversation\(\)\);/);
+  assert.match(src,/if \(event\.state === 'ready'\) \{ watchReceipt\(conversation\(\)\); flushUploads\(\); \}/);
 });

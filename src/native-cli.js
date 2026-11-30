@@ -225,6 +225,8 @@
     if (current?.state !== 'ready') return;
     call('input', { key: current.key, data }).catch(() => {});
   }
+  // Typing into one particular CLI (the one an action started in), whichever conversation is open by then.
+  const sendTo = (key, data) => call('input', { key, data });
 
   function refit() {
     if (!shown || !fit) return;
@@ -278,7 +280,9 @@
     $('#nativeCliAvatar').innerHTML = avatar;
     $('#nativeCliName').textContent = name;
     const project = A.proj(conv.session.project);
-    $('#nativeCliWhere').textContent = project?.name ? (project.configured ? `你的电脑 · ${project.name}` : `VPS2 · /work/${project.name}`) : 'VPS2';
+    // The CLI always runs on VPS2 (the project is at /work/<name> there); commands on this computer go through pc.
+    $('#nativeCliWhere').textContent = project?.name ? `在 VPS2 运行 · /work/${project.name}` : '在 VPS2 运行';
+    $('#nativeCliWhere').title = project?.configured ? `项目「${project.name}」登记在这台电脑上；CLI 本身在 VPS2 运行，用 pc 命令在你的电脑上执行。` : 'CLI 在 VPS2 运行。';
     const state = current?.state || 'closed';
     const [dot, label] = STATES[state] || STATES.closed;
     $('#nativeCliState').className = 'native-cli-state ' + dot;
@@ -373,32 +377,66 @@
     } finally { opening.delete(targetId); }
     if (conversation()?.chatId !== targetId) return;
     render();
-    if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); }
+    if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); flushUploads(); }
+    else if (waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
   }
 
   async function stop() {
     if (!current?.key) return;
     if (!window.confirm('结束这个 CLI？对话记录会保留，下次打开时继续。')) return;
-    await call('close', { key: current.key }).catch(() => {});
+    const key = current.key;
+    let answer;
+    try { answer = await call('close', { key }); }
+    catch (error) { A.toast('没能结束 CLI：' + explain(error) + '。它可能仍在运行，请稍后再点「结束」。'); return; }
+    // The connection is closed; VPS2 did not confirm the stop, so say when the CLI there ends by itself.
+    if (answer?.stopped === false) A.toast('已断开连接，但 VPS2 没有确认 CLI 已结束；它会在约 30 秒内随断线自行结束。');
+    if (current?.key !== key) return;
     current = { ...current, state: 'closed' };
     render();
   }
 
 
+  // Files wait here while their CLI is still connecting, and go up once it is ready (chatId -> File[]).
+  const waitingUploads = new Map();
+  // Everything about the target is fixed when the files are given: switching to another chat while they are read
+  // or uploaded must not send them to that chat's project or type their paths into its prompt.
   async function upload(files) {
-    if (current?.state !== 'ready' || !files?.length) return;
+    if (!files?.length || !current) return;
+    const conv = conversation();
+    if (!conv || current.chatId !== conv.chatId) return;
+    if (['connecting', 'reconnecting'].includes(current.state)) {
+      waitingUploads.set(conv.chatId, [...(waitingUploads.get(conv.chatId) || []), ...files]);
+      A.toast(`CLI 还在连接，连上后自动上传 ${files.length} 个文件`);
+      return;
+    }
+    if (current.state !== 'ready') { A.toast('CLI 没有连接，文件没有上传；连上后再拖入或粘贴'); return; }
+    const target = { key: current.key, projectId: current.projectId, name: A.proj(conv.session.project)?.name || 'project', chatId: conv.chatId };
     const paths = [];
     for (const file of files) {
       if (file.size > 25 * 1024 * 1024) { A.toast(`${file.name} 超过 25 MB，没有上传`); continue; }
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());
         const name = file.name && file.name !== 'image.png' ? file.name : `paste-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
-        paths.push(await call('upload', { projectId: current.projectId, name: A.proj(conversation()?.session.project)?.name || 'project', fileName: name, bytes }));
+        paths.push(await call('upload', { projectId: target.projectId, name: target.name, fileName: name, bytes }));
       } catch (error) { A.toast('上传失败：' + explain(error)); }
     }
+    if (!paths.length) return;
     // Typed into the prompt like a dragged file in a terminal: the CLI picks the paths up (images are attached).
-    if (paths.length) send(paths.map((item) => (/\s/.test(item) ? `"${item}"` : item)).join(' ') + ' ');
-    term?.focus();
+    const text = paths.map((item) => (/\s/.test(item) ? `"${item}"` : item)).join(' ') + ' ';
+    try {
+      await sendTo(target.key, text);
+      if (conversation()?.chatId !== target.chatId) A.toast(`已上传 ${paths.length} 个文件，路径填进了原来那个 CLI 会话`);
+    } catch (error) {
+      A.toast(`已上传到 VPS2，但没能把路径填进 CLI（${explain(error)}）：${paths.join(' ')}`);
+    }
+    if (conversation()?.chatId === target.chatId) term?.focus();
+  }
+  function flushUploads() {
+    const conv = conversation();
+    const files = conv && current?.state === 'ready' && current.chatId === conv.chatId && waitingUploads.get(conv.chatId);
+    if (!files) return;
+    waitingUploads.delete(conv.chatId);
+    upload(files);
   }
 
   // ---------- events ----------
@@ -421,9 +459,16 @@
     else if (tool === 'terminal') window.AgentDeskTerminal?.show(true);
     else if (tool === 'model') {
       if (current?.state !== 'ready') { A.toast('CLI 还没连上'); return; }
-      send('\x15');                                   // Ctrl+U: the line being typed goes first
-      setTimeout(() => send('/model'), 60);
-      setTimeout(() => send('\r'), 260);
+      // All three go to the CLI the button was pressed in, even if another chat is opened meanwhile.
+      const key = current.key;
+      const typed = (async () => {
+        await sendTo(key, '\x15');                     // Ctrl+U: the line being typed goes first
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        await sendTo(key, '/model');
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        await sendTo(key, '\r');
+      })();
+      typed.catch((error) => A.toast('没能打开 /model：' + explain(error)));
       term?.focus();
     }
   });
@@ -444,9 +489,15 @@
       if (receipt.state !== 'launched') { A.toast('交接已准备好，等待目标 CLI 启动'); return; }
       if (!window.confirm('尚未从目标会话确认收到。重新打开这个 CLI，再发送一次交接说明？')) return;
       try { localStorage.removeItem('cli-handoff-ack:' + conv.chatId); } catch {}
+      const key = current?.chatId === conv.chatId ? current.key : null;
       await call('handoff-resend',fields);
-      if (current?.key) await call('close',{key:current.key});
-      await start();
+      // Reopen only the conversation the resend was for: if another chat is open by now, leave its CLI alone.
+      if (conversation()?.chatId !== conv.chatId || (current?.key && current.key !== key)) {
+        A.toast('交接说明已重新准备；回到那个会话后点「重新连接」即可发送');
+        return;
+      }
+      if (key) await call('close',{key});
+      if (conversation()?.chatId === conv.chatId) await start();
     } catch (error) { A.toast(explain(error)); }
   });
   let transferring = false;
@@ -547,14 +598,17 @@
   body.addEventListener('dragenter', (event) => { if (event.dataTransfer?.types?.includes('Files')) { dragDepth++; $('#nativeCliDrop').hidden = false; event.preventDefault(); } });
   body.addEventListener('dragover', (event) => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); event.stopPropagation(); } });
   body.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; $('#nativeCliDrop').hidden = true; } });
+  const hideDrop = () => { dragDepth = 0; $('#nativeCliDrop').hidden = true; };
   body.addEventListener('drop', (event) => {
-    if (!event.dataTransfer?.files?.length) return;
+    hideDrop();
+    const files = [...(event.dataTransfer?.files || [])];
+    if (!files.length) return;
     event.preventDefault();
     event.stopPropagation();
-    dragDepth = 0;
-    $('#nativeCliDrop').hidden = true;
-    upload([...event.dataTransfer.files]);
+    upload(files);
   });
+  // A drag that ends anywhere else (outside the window, Esc) must not leave the cover up.
+  for (const type of ['drop', 'dragend']) window.addEventListener(type, hideDrop, true);
 
   api.onEvent((event) => {
     if (!current || event.key !== current.key) return;
@@ -567,7 +621,7 @@
       current = { ...current, ...event };
       if (event.state === 'exited' && was === 'ready') term?.write('\r\n\x1b[2m[CLI 已退出]\x1b[0m\r\n');
       render();
-      if (event.state === 'ready') watchReceipt(conversation());
+      if (event.state === 'ready') { watchReceipt(conversation()); flushUploads(); }
       if (event.state !== 'ready' && was === 'ready' && document.hidden) {
         window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
       }

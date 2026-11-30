@@ -633,7 +633,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
           wire.send({ ok: true, value });
           return;
         }
-        if (!['submit', 'start_plan', 'plan_reply', 'plan_approve', 'status', 'cancel', 'stop_step', 'steer_step', 'revise_plan', 'set_step_models', 'approve_addition', 'handover_choose', 'permission_answer', 'project_prepare', 'apply', 'reconcile', 'select_route', 'quota_status', 'resource_status', 'broadcast', 'compact_project', 'project_tasks', 'task_diff', 'task_log', 'task_artifacts', 'task_activity', 'stop_command', 'onboarding_check', 'diagnostics', 'maintenance', 'status_snapshot', 'cli_upgrade', 'cli_upgrade_status', 'patch_download', 'env_fix_revert', 'outside_restore', 'client_update', 'client_update_read', 'open_tasks', 'project_delete'].includes(operation)) {
+        if (!['submit', 'start_plan', 'plan_reply', 'plan_approve', 'status', 'cancel', 'stop_step', 'steer_step', 'revise_plan', 'set_step_models', 'continue_review', 'approve_addition', 'handover_choose', 'permission_answer', 'project_prepare', 'apply', 'reconcile', 'select_route', 'quota_status', 'resource_status', 'broadcast', 'compact_project', 'project_tasks', 'task_diff', 'task_log', 'task_artifacts', 'task_activity', 'stop_command', 'onboarding_check', 'diagnostics', 'maintenance', 'status_snapshot', 'cli_upgrade', 'cli_upgrade_status', 'patch_download', 'env_fix_revert', 'outside_restore', 'client_update', 'client_update_read', 'open_tasks', 'project_delete'].includes(operation)) {
           throw new Error('unsupported_operation');
         }
         const active = value.route?.split(':')[0];
@@ -647,6 +647,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
           ...(operation === 'task_artifacts' && offset !== undefined && { offset }),
           ...(operation === 'handover_choose' && { stop, role, model, effort }),
           ...(operation === 'set_step_models' && { models }),
+          ...(['plan_reply', 'revise_plan'].includes(operation) && attachments !== undefined && { attachments }),
           ...(operation === 'cli_upgrade' && { provider, target: 'latest' }),
           ...(operation === 'env_fix_revert' && { fixId }), ...(operation === 'outside_restore' && { backupId }),
           ...(['client_update', 'client_update_read'].includes(operation) && { update: clientUpdateFields(update) }) };

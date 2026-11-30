@@ -6,7 +6,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { homedir, tmpdir } = require('node:os');
 const { MAX_PATCH } = require('./task-output');
 const { messageId } = require('./transport');
-const { attachmentRoot, idPattern } = require('./attachments');
+const { attachmentRoot, attachmentLimit, idPattern } = require('./attachments');
 const { readBatch, writeBatch, editFile } = require('./file-batch');
 const { searchFiles } = require('./file-search');
 const { installSnapshot, buildCopy, regularFile } = require('./test-snapshot');
@@ -279,7 +279,8 @@ class WindowsOperations {
       const root = await fs.realpath(attachmentRoot(this.config.stateDir, taskId));
       const filename = await within(root, body.attachmentId);
       const info = await fs.stat(filename);
-      if (!info.isFile() || info.size > MAX_FILE) throw Error('invalid_attachment');
+      // Chat attachments go up to the same limit the desktop accepts them with (25 MiB), not the 20 MiB file limit.
+      if (!info.isFile() || info.size > attachmentLimit) throw Error('invalid_attachment');
       return this.readChunk(filename, info.size, body.offset);
     }
     const workspaceName = body.workspace;
@@ -747,6 +748,7 @@ class WindowsOperations {
       return await execute(root, found.binary, ['-c', 'core.hooksPath=' + (process.platform === 'win32' ? 'NUL' : '/dev/null'), ...args], 30000, signal, env, limit);
     } catch (error) {
       if (error.code === 'ENOENT') { this.gitFound = null; throw new Error('git_missing'); }
+      if (error.message === 'command_timeout') throw new Error('git_timeout');
       throw error;
     }
   }
@@ -1088,7 +1090,7 @@ class RemoteFiles {
     return id;
   }
 
-  async download(route, taskId, body, signal) {
+  async download(route, taskId, body, signal, limit = MAX_FILE) {
     const chunks = [];
     let size;
     let version = body.version;
@@ -1097,7 +1099,7 @@ class RemoteFiles {
       const bytes = decode(chunk.data);
       size ??= chunk.size;
       version ??= chunk.version;
-      if (!Number.isSafeInteger(size) || size > MAX_FILE || size < 0 || chunk.size !== size ||
+      if (!Number.isSafeInteger(size) || size > limit || size < 0 || chunk.size !== size ||
           chunk.offset !== offset || chunk.sha256 !== sha(bytes) || (!bytes.length && offset < size) ||
           offset + bytes.length > size || (chunk.version && chunk.version !== version)) throw new Error('invalid_download');
       chunks.push(bytes);

@@ -228,22 +228,10 @@ window.__groupReady = (async () => {
   // A task belongs to the group it was sent from (task.group); tasks without one belong to the first group.
   const projectIdOf = (id) => String(id ?? '').split('~')[0];
   const endedGroups = new Set(temporary ? [] : store.get('endedGroups', []));
+  // A group chat stays open after its work is done: the person asks about it or continues in the same place
+  // (the new task replies to the latest one). Only a group cleared while it had ended earlier stays closed.
   function groupEnded(group) {
-    if (!group) return false;
-    if (!group.records.size) return endedGroups.has(group.id);
-    const tasks = [...group.records.values()];
-    if (tasks.some(task => !terminalTask.has(task.state))) return false;
-    // A successful retry settles the failed/cancelled task it continued, including earlier attempts.
-    const settled = new Set();
-    for (const task of tasks) {
-      if (task.state !== 'completed') continue;
-      let id = task.id;
-      while (id && !settled.has(id)) {
-        settled.add(id);
-        id = group.records.get(id)?.replyTo;
-      }
-    }
-    return tasks.every(task => settled.has(task.id));
+    return Boolean(group && !group.records.size && endedGroups.has(group.id));
   }
   $('#groupStartNext').addEventListener('click', () => {
     const group = currentGroup();
@@ -418,8 +406,7 @@ window.__groupReady = (async () => {
     if (!window.confirm(message)) return false;
     const now = Date.now();
     for (const [id, group] of groups) {
-      if (groupEnded(group)) endedGroups.add(id);
-      else endedGroups.delete(id);
+      endedGroups.delete(id);
       group.records.clear();
       group.expanded?.clear();
       group.summaryOpen?.clear();
@@ -464,6 +451,15 @@ window.__groupReady = (async () => {
     const files = currentGroup()?.attachments || [];
     attachList.innerHTML = files.map((file) => `<button type="button" class="attach-pill" data-group-attachment="${esc(file.id)}" title="移除附件">${esc(file.name)}${file.folder ? `（文件夹 · ${file.folder.files} 个文件）` : ''} ×</button>`).join('');
     attachList.hidden = !files.length;
+  }
+  const outgoingFiles = (group) => (group.attachments || []).map(({ id, name, size, sha256 }) => ({ id, name, size, sha256 }));
+  // Sent: the desktop has handed the files over and forgotten them.
+  function filesSent(group, files) {
+    if (!files?.length) return;
+    const sentIds = new Set(files.map((file) => file.id));
+    group.attachments = (group.attachments || []).filter((file) => !sentIds.has(file.id));
+    if (window.AgentDeskAttachNotice) A.toast(window.AgentDeskAttachNotice.sent(sentIds.size, 'group'));
+    if (group === currentGroup()) renderGroupAttachments();
   }
   function addGroupFiles(group, { files = [], errors = [] }) {
     if (groupEnded(group)) { for (const file of files) fileApi.forgetChat(file.id); return; }
@@ -637,6 +633,12 @@ window.__groupReady = (async () => {
   // The group's most recent task (its conversation with the lead continues from there).
   const latestTask = (group) => [...(group?.records.values() || [])].filter((task) => belongs(group, task))
     .sort((a, b) => (Date.parse(b.createdAt || '') || b.time || 0) - (Date.parse(a.createdAt || '') || a.time || 0))[0];
+  // Without a quote, a message continues the task the person is looking at (selected in the task panel), and
+  // only otherwise the newest one: answering on A while B is newer must not land on B.
+  const focusTask = (group) => {
+    const viewed = group?.selected && group.records.get(group.selected);
+    return viewed && !viewed.redacted && belongs(group, viewed) ? viewed : latestTask(group);
+  };
   const statusName = (status) => statuses[status] || '待同步';
   const pill = (status) => `<span class="group-pill" data-status="${statuses[status] ? status : 'unknown'}">${statusName(status)}</span>`;
   function textOf(detail) {
@@ -2170,17 +2172,21 @@ window.__groupReady = (async () => {
     if (group.selected !== id) group.statusError = '';
     if (group.selected !== id) group.output = null;
     group.selected = id;
+    setRecipient(group);
     A.showPanel(panel);
     if (isLiveGroup() && connected) refresh();
   }
 
   async function sendPlanAction(group, taskId, revision, operation, reply) {
     const current = generation;
+    // A reply to the lead carries the files waiting in the composer, like a new task would.
+    const files = operation === 'plan_reply' && !isExample(group.id) ? outgoingFiles(group) : [];
     const sent = await run(async () => {
       if (current !== generation) return;
       if (!isExample(group.id)) {
-        const answer = await control(operation, { taskId, revision, reply });
+        const answer = await control(operation, { taskId, revision, reply, ...(files.length && { attachments: files }) });
         if (current === generation) updateTask(group, taskId, answer, true);
+        filesSent(group, files);
         return;
       }
       const task = group.records.get(taskId);
@@ -2273,7 +2279,9 @@ window.__groupReady = (async () => {
     model.hidden = model.disabled = true;
     renderModelOptions();
     input.maxLength = reply ? 2000 : 12000;
-    input.placeholder = reply ? '回复组长…' : '向组长描述任务…（@成员 可指定这一条给谁做）';
+    const focus = !reply && !group?.reference && focusTask(group);
+    input.placeholder = reply ? '回复组长…' : focus && focus !== latestTask(group) ? `接着 #${focus.id.slice(0, 8)} 说…（在任务列表选其他任务可改接）`
+      : '向组长描述任务…（@成员 可指定这一条给谁做）';
     $('#groupPlanReply').hidden = !reply;
     const reference = group?.reference;
     $('#groupReference').hidden = !reference || Boolean(reply);
@@ -2367,6 +2375,19 @@ window.__groupReady = (async () => {
     form.requestSubmit();
   });
 
+  const progressQuestion = (text) => /^[?？]/.test(text) ||
+    (text.length <= 40 && /(做到哪|到哪一?步|进度|进展|做完了?没|好了没|怎么样了|在做什么|在干什么)/.test(text) && !/(改|换|别|不要|停|加|删|重新)/.test(text));
+  function progressText(task) {
+    const steps = (task.steps || []).filter((step) => !step.redacted);
+    const done = steps.filter((step) => step.state === 'completed').length;
+    const running = steps.filter((step) => step.state === 'running').map((step) => memberName(step.role));
+    const queued = steps.filter((step) => step.state === 'queued').length;
+    const parts = [statusName(task.state)];
+    if (steps.length) parts.push(`已完成 ${done}/${steps.length} 步`);
+    if (running.length) parts.push('正在进行：' + [...new Set(running)].join('、'));
+    if (queued) parts.push(`还有 ${queued} 步排队`);
+    return '进度 · ' + parts.join('，') + '。只是查看进度，计划没有改动。';
+  }
   function groupDraft(draft, group) {
     const command = /^[/](duo|team|compact|review|broadcast|chat|edit)(?:\s+|$)/i.exec(draft);
     const all = /^@all(?:\s+|$)/i.exec(draft);
@@ -2395,13 +2416,12 @@ window.__groupReady = (async () => {
     if (recipient && !canUse(recipient)) throw new Error(`当前主控尚未启用 ${members[recipient].name}。`);
     if (!prompt && kind !== 'compact') throw new Error('请输入任务内容。');
     const mode = modes[kind] || 'normal';
-    const files = (group.attachments || []).map(({ id, name, size, sha256 }) => ({ id, name, size, sha256 }));
-    if (files.length && (['broadcast', 'compact'].includes(kind) || mode === 'review_only')) {
-      throw new Error('广播、项目简报和审查任务不能带附件，请先移除附件。');
-    }
+    const files = outgoingFiles(group);
+    // A project brief only summarises the tasks; files wait in the composer for the next message.
+    if (files.length && kind === 'compact') throw new Error('项目简报只汇总已有任务，不读取附件；附件会留给下一条消息。');
     const operation = kind === 'compact' ? 'compact_project' : kind === 'broadcast' ? 'broadcast'
       : ['review_only', 'chat', 'edit'].includes(mode) ? 'submit' : 'start_plan';
-    const parent = group.reference ? group.records.get(group.reference) : latestTask(group);
+    const parent = group.reference ? group.records.get(group.reference) : focusTask(group);
     if (!kind && parent && !parent.redacted && ['failed', 'cancelled'].includes(parent.state) && parent.prompt && !prompt.includes(parent.prompt)) {
       const lastStep = parent.steps?.filter(step => step.output).at(-1);
       const context = '\n\n上次任务（' + statusName(parent.state) + '）：' + parent.prompt +
@@ -2466,7 +2486,7 @@ window.__groupReady = (async () => {
     }
     // In a group the person talks to the lead: while the lead is waiting for answers or for a decision on its
     // plan, a plain message is that answer (no new task). Commands and @mentions still start their own work.
-    const waiting = !/^[/@]/.test(draft) && !group.reference ? latestTask(group) : null;
+    const waiting = !/^[/@]/.test(draft) && !group.reference ? focusTask(group) : null;
     if (waiting && waitingForPlan(waiting) && !waiting.redacted) {
       const round = waiting.plan?.rounds?.at(-1);
       if (round && (isExample(group.id) || connected)) {
@@ -2475,6 +2495,14 @@ window.__groupReady = (async () => {
         }
         return;
       }
+    }
+    // A short question about progress ("做到哪一步了？", or anything starting with ？) is answered here from the
+    // task's own state: it never reaches the lead, so the plan cannot change because of it.
+    if (waiting && !waiting.redacted && waiting.state && !terminal.has(waiting.state) && progressQuestion(draft)) {
+      selectTask(waiting.id);
+      A.toast(progressText(waiting));
+      if (group === currentGroup() && input.value.trim() === draft) input.value = '';
+      return;
     }
     // ...and while the lead's task is still under way, the message changes that task's plan (same task, same
     // workbench): the lead keeps what is done and plans the rest again. Only a finished task starts a new one.
@@ -2488,9 +2516,11 @@ window.__groupReady = (async () => {
       }
       if (connected) {
         const current = generation;
+        const files = outgoingFiles(group);
         const sent = await run(async () => {
-          const answer = await control('revise_plan', { taskId: waiting.id, reply: draft });
+          const answer = await control('revise_plan', { taskId: waiting.id, reply: draft, ...(files.length && { attachments: files }) });
           if (current === generation) updateTask(group, waiting.id, answer, true);
+          filesSent(group, files);
         }, group);
         if (sent) {
           if (group === currentGroup() && input.value.trim() === draft) input.value = '';
@@ -2544,13 +2574,7 @@ window.__groupReady = (async () => {
     if (!sent || current !== generation) return;
     group.pending = null;
     group.reference = null;
-    if (request.attachments) {
-      // Sent: the desktop has handed the files over and forgotten them.
-      const sentIds = new Set(request.attachments.map((file) => file.id));
-      group.attachments = (group.attachments || []).filter((file) => !sentIds.has(file.id));
-      if (window.AgentDeskAttachNotice) A.toast(window.AgentDeskAttachNotice.sent(sentIds.size, 'group'));
-      if (group === currentGroup()) renderGroupAttachments();
-    }
+    filesSent(group, request.attachments);
     if (group === currentGroup()) {
       if (input.value.trim() === draft) input.value = '';
       setRecipient(group);

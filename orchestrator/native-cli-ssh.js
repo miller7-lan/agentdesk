@@ -368,12 +368,17 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           sessions.delete(key);
           releaseMount(key);
           const [provider, , chatId] = key.split(':');
-          await stopRemote(provider, chatId).catch(() => {});
+          // The connection is gone either way (the CLI ends with it on VPS2); whether VPS2 confirmed it is reported.
+          const stopped = await stopRemote(provider, chatId).then(() => true, () => false);
           emit(key, { type: 'state', ...view(key) });
-          return true;
+          return { stopped };
         }
         default: throw new Error('invalid_cli_operation');
       }
+    },
+    // CLI chats with a live connection (for the update gate: an update restart would cut them off).
+    activeCount() {
+      return [...sessions.values()].filter((entry) => entry.term && !entry.closing).length;
     },
     // Quitting AgentDesk disconnects: the CLIs on VPS2 end and continue their conversations next time.
     closeAll() {

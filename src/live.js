@@ -1646,8 +1646,11 @@
   // 拖动期间 dragover 每几十毫秒触发一次，停了就收起遮罩
   let overlayKind = '', dragTimer = 0;
   const hideOverlay = () => { clearTimeout(dragTimer); overlayKind = ''; overlay.hidden = true; };
+  // A native CLI chat takes drops itself (native-cli.js uploads them to VPS2 and types the paths).
+  const cliOpen = () => !state.group && sess(state.active)?.surface === 'cli';
   const showOverlay = (k) => {
     clearTimeout(dragTimer); dragTimer = setTimeout(hideOverlay, 300);
+    if (cliOpen()) { hideOverlay(); return; }
     const session = sess(state.active);
     const groupOpen = !!state.group && k === 'files';
     const live = groupOpen || !!session?.live;
@@ -1672,6 +1675,7 @@
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !overlay.hidden) hideOverlay(); }, true);
   center.addEventListener('drop', async (e) => {
     const k = dragKind(e); if (!k) return;
+    if (cliOpen()) { hideOverlay(); return; }
     e.preventDefault(); e.stopPropagation(); hideOverlay();
     if (state.group && k === 'files') { window.__group?.addFiles?.(e.dataTransfer.files); return; }
     const session = sess(state.active);

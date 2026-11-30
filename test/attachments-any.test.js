@@ -110,7 +110,9 @@ test('a group task can carry attachments; the lead and members get them with a t
   });
   t.after(() => scheduler.store.close());
 
-  assert.throws(() => scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'x', mode: 'review_only', attachments: [item] }), /invalid_attachment/);
+  // A review takes material too (0.5.22); a malformed list is still refused.
+  assert.ok(scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'x', mode: 'review_only', attachments: [item] }).attachments);
+  assert.throws(() => scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'x', attachments: [{ ...item, sha256: 'bad' }] }), /invalid_attachment/);
   const task = scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'follow the attached spec', attachments: [item] });
   assert.ok(validAttachments(task.attachments));
   task.base = head;

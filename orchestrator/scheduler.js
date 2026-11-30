@@ -10,7 +10,7 @@ const { git, worktree, patchFor, sandboxGit } = require('./git');
 const { modelId, plannerProfiles, newestFirst, preferredModel } = require('./model-profiles');
 const { mountTable } = require('./home-mount');
 const { refreshModelCatalog } = require('./model-catalog');
-const { validAttachments, attachmentNote } = require('./attachments');
+const { validAttachments, attachmentNote, maxAttachments, attachmentLimit } = require('./attachments');
 const { writeTextCopy } = require('./extract');
 const { quotaStatus } = require('./quotas');
 const { teamAdapter } = require('./team');
@@ -119,7 +119,8 @@ function planProblem(value) {
 }
 
 // Group tasks whose project cannot be read become a question round instead of a failure.
-const PROJECT_ERROR = /^(?:git_|project_snapshot_|project_sync_|project_inside_other_repo|invalid_workspace_baseline|mirror_missing_commit|plan_workspace_changed|spawn .*git.* ENOENT)/;
+// command_timeout here is a Git call on the person's computer that ran past its 30 s (a Bridge without git_timeout).
+const PROJECT_ERROR = /^(?:git_|command_timeout$|project_snapshot_|project_sync_|project_inside_other_repo|invalid_workspace_baseline|mirror_missing_commit|plan_workspace_changed|spawn .*git.* ENOENT)/;
 
 function projectProblemText(code) {
   const texts = {
@@ -133,7 +134,9 @@ function projectProblemText(code) {
     project_snapshot_encoding: '未提交的改动里有无法安全传输的文本编码。请先提交这些文件。',
     project_sync_too_large: '本机有很多还没同步到主控的提交，打包后太大。请先推送到远程仓库。',
     plan_workspace_changed: '读取项目的过程中项目又变了。等改动保存完再试。',
+    git_timeout: '读取项目时，这台电脑上的 Git 超过 30 秒没有完成（项目很大、磁盘很忙，或 Mac 正弹出“安装命令行工具”窗口等你确认）。处理好后回复「好了」会重试；只是提问的话可以回复「不用项目，直接回答」。',
   };
+  texts.command_timeout = texts.git_timeout;
   if (texts[code]) return texts[code];
   if (/ENOENT/.test(code)) return texts.git_missing;
   return '读取本机项目时出错（' + clip(String(code), 120) + '）：请确认项目文件夹还在、这台电脑的 AgentDesk 在线。';
@@ -369,20 +372,39 @@ class Scheduler {
     return this.router.availableRoles();
   }
 
+  // The group's earlier tasks this one continues (by replyTo). The nearest 8 come with their plan, member
+  // remarks and result; older ones still bring their request and everything the person said, so constraints given
+  // early in a long rework chain reach the next round. Each part is clipped to keep the prompt bounded.
   groupConversation(task) {
     const turns = [];
     const seen = new Set([task.id]);
+    const said = (item, each, total) => {
+      const texts = [...(item.groupPlan?.rounds || []).map((round) => round.reply), ...(item.userMessages || [])]
+        .filter(Boolean).map((text) => clip(text, each));
+      const kept = [];
+      for (let index = texts.length - 1, used = 0; index >= 0 && used + texts[index].length <= total; index--) {
+        kept.unshift(texts[index]);
+        used += texts[index].length;
+      }
+      return kept;
+    };
     let previous = this.tasks.get(task.replyTo);
-    while (task.group && previous && turns.length < 8 && !seen.has(previous.id) &&
+    while (task.group && previous && turns.length < 40 && !seen.has(previous.id) &&
         previous.group === task.group && previous.project === task.project &&
         previous.workspace === task.workspace && previous.owner === task.owner) {
       seen.add(previous.id);
-      const last = previous.steps?.filter((item) => item.output).at(-1);
-      turns.unshift({ request: clip(previous.prompt, 800), state: previous.detail || previous.state,
-        replies: [...(previous.groupPlan?.rounds || []).map((item) => item.reply),
-          ...(previous.userMessages || [])].filter(Boolean).slice(-3).map((text) => clip(text, 300)),
-        plan: clip(previous.groupPlan?.rounds?.at(-1)?.summary || '', 500),
-        result: clip(last?.output || '', 900), acceptance: clip(previous.acceptance?.summary || '', 500) });
+      if (turns.length < 8) {
+        const outputs = (previous.steps || []).filter((item) => item.output);
+        const last = outputs.at(-1);
+        turns.unshift({ request: clip(previous.prompt, 800), state: previous.detail || previous.state,
+          replies: said(previous, 300, 1500),
+          plan: clip(previous.groupPlan?.rounds?.at(-1)?.summary || '', 500),
+          ...(outputs.length > 1 && { members: outputs.slice(-4, -1).map((item) => ({ role: item.role, note: clip(item.output, 250) })) }),
+          result: clip(last?.output || '', 900), acceptance: clip(previous.acceptance?.summary || '', 500) });
+      } else {
+        turns.unshift({ earlier: true, request: clip(previous.prompt, 300), state: previous.detail || previous.state,
+          replies: said(previous, 200, 600) });
+      }
       previous = this.tasks.get(previous.replyTo);
     }
     return turns;
@@ -778,9 +800,9 @@ event(task, state, detail) {
     if (this.deletingWorkspaces?.has(body.workspace) || body.group && this.deletingProjects?.has(body.group.split('~')[0])) throw Error('project_delete_in_progress');
     if (body.group && this.store.get('settings', 'deleted-project:' + this.ownerOf(body.workspace) + ':' + body.group.split('~')[0])) throw Error('project_deleted');
     const mode = body.mode ?? 'normal';
-    // Attachments go with a single chat or with a group task (its lead and every member see them); a review of
-    // a patch has nothing to attach to.
-    if (body.attachments !== undefined && (!validAttachments(body.attachments) || mode === 'review_only')) throw Error('invalid_attachment');
+    // Attachments go with a single chat, a group task (its lead and every member see them), a review (material
+    // for the reviewer) and each answer of a broadcast.
+    if (body.attachments !== undefined && !validAttachments(body.attachments)) throw Error('invalid_attachment');
     if (!taskModes.has(mode) || (readOnlyMode(mode) && body.command != null) ||
         (body.replyTo !== undefined && (typeof body.replyTo !== 'string' || !taskIdPattern.test(body.replyTo))) ||
         // group: which of the project's group chats the task belongs to (a project may have several).
@@ -865,6 +887,8 @@ event(task, state, detail) {
     const normalizedTags = [...new Set(tags.map((tag) => tag.trim()))];
     const task = { id, workspace: body.workspace, prompt: body.prompt, command, provider: body.provider, model: body.model, steps: [],
       ...(body.attachments && { attachments: body.attachments }),
+      // A broadcast's answers read the files the desktop stored under the broadcast's own id.
+      ...(body.attachments && body.broadcastId && { attachmentFolders: Object.fromEntries(body.attachments.map((item) => [item.id, body.broadcastId])) }),
       owner, tags: normalizedTags, mode, createdAt: new Date(this.now()).toISOString(),
       ...(body.replyTo && { replyTo: body.replyTo }),
       ...(body.via && { via: body.via }),
@@ -1065,7 +1089,7 @@ event(task, state, detail) {
     const round = plan?.rounds.at(-1);
     if (!round || !Number.isSafeInteger(revision)) throw new Error('plan_changed');
     if (operation === 'plan_reply') {
-      if (typeof reply !== 'string' || !reply.trim() || reply.length > 2000) throw new Error('invalid_plan_reply');
+      if (typeof reply !== 'string' || !reply.trim() || reply.length > 2700) throw new Error('invalid_plan_reply');
       const previous = plan.rounds.find((item) => item.revision === revision);
       if (previous?.reply === reply) return this.status(task.id);
       if (round.revision !== revision || !['awaiting_details', 'awaiting_approval'].includes(task.state)) {
@@ -1087,8 +1111,25 @@ event(task, state, detail) {
   // In a group the person talks to the lead of the task in hand. A message while that task is still going changes
   // its plan instead of starting another task: the lead stops the work not yet finished, keeps what is done and
   // plans the rest again with the person's words; the person confirms the new plan as usual.
+  // Files sent with a reply to the lead or a later message join the task's attachments (every later step and the
+  // lead's next planning see them); the message says which files came with it.
+  // `folder` is the request whose id the desktop stored the files under, when that is not the task itself.
+  addAttachments(task, reply, list, folder) {
+    if (list === undefined || typeof reply !== 'string' || !reply.trim() || reply.length > 2000) return reply;
+    if (!validAttachments(list)) throw Error('invalid_attachment');
+    const known = new Map((task.attachments || []).map((item) => [item.id, item]));
+    for (const item of list) {
+      if (known.has(item.id) && JSON.stringify(known.get(item.id)) !== JSON.stringify(item)) throw Error('invalid_attachment');
+      known.set(item.id, item);
+    }
+    if (known.size > maxAttachments * 3) throw Error('too_many_attachments');
+    task.attachments = [...known.values()];
+    if (folder && folder !== task.id) for (const item of list) (task.attachmentFolders ||= {})[item.id] = folder;
+    return reply + '\n（随这条消息附上：' + clip(list.map((item) => item.name).join('、'), 600) + '）';
+  }
+
   revisePlan(task, text) {
-    if (typeof text !== 'string' || !text.trim() || text.length > 2000) throw new Error('invalid_plan_reply');
+    if (typeof text !== 'string' || !text.trim() || text.length > 2700) throw new Error('invalid_plan_reply');
     if (!task.groupPlan) throw new Error('not_group_task');
     if (terminal.has(task.state)) throw new Error('task_finished');
     const plan = task.groupPlan;
@@ -2045,8 +2086,8 @@ event(task, state, detail) {
         const filename = path.join(directory, name);
         const existing = await readFile(filename).catch(error => { if (error.code !== 'ENOENT') throw error; });
         if (!existing || existing.length !== item.size || createHash('sha256').update(existing).digest('hex') !== item.sha256) {
-          const bytes = await this.files.download(this.bridgeRoute(task.workspace), task.id,
-            { operation: 'chat_attachment', attachmentId: item.id, sha256: item.sha256 }, signal);
+          const bytes = await this.files.download(this.bridgeRoute(task.workspace), task.attachmentFolders?.[item.id] || task.id,
+            { operation: 'chat_attachment', attachmentId: item.id, sha256: item.sha256 }, signal, attachmentLimit);
           if (bytes.length !== item.size) throw Error('invalid_attachment');
           await writeFile(filename, bytes, { mode: 0o400 });
         }
@@ -4001,11 +4042,13 @@ event(task, state, detail) {
     return this.status(task.id);
   }
 
-  continueReview(task, reply, requestId) {
+  continueReview(task, reply, requestId, attachments) {
     if (task?.state !== 'needs_review' || !['acceptance_limit', 'acceptance_unparseable'].includes(task.detail) ||
         task.pendingRequest || task.applied || this.running.has(task.id)) throw new Error('review_not_resumable');
     const last = task.steps.filter((step) => step.capability === 'accept' && step.state === 'completed').at(-1);
     if (!last) throw new Error('missing_acceptance');
+    // Files sent with 「继续」 stay with this task (the desktop stored them under the request's id).
+    if (attachments?.length) reply = this.addAttachments(task, clip(String(reply || '继续'), 2000), attachments, requestId);
     task.reviewContinuation = { reply: clip(String(reply || ''), 12000), at: new Date(this.now()).toISOString() };
     if (requestId) (task.continuationRequests ||= []).push(requestId);
     if (task.reviewContinuation.reply) (task.userMessages ||= []).push(task.reviewContinuation.reply);
@@ -4046,10 +4089,10 @@ event(task, state, detail) {
       if (startPlan && !existing && body.group && parent?.group === body.group &&
           parent.workspace === body.workspace && parent.project === body.project &&
           parent.owner === this.ownerOf(body.workspace) && (!body.mode || body.mode === 'normal') &&
-          !body.attachments?.length && !body.provider) {
+          !body.provider) {
         if (parent.continuationRequests?.includes(id)) return this.status(parent.id);
         if (parent.state === 'needs_review' && ['acceptance_limit', 'acceptance_unparseable'].includes(parent.detail)) {
-          return this.continueReview(parent, body.prompt, id);
+          return this.continueReview(parent, body.prompt, id, body.attachments);
         }
       }
       const groupPlan = startPlan || Boolean(named && (!existing || existing.groupPlan));
@@ -4206,6 +4249,7 @@ event(task, state, detail) {
     if (body.operation === 'status') return owner || route === 'admin' ? this.status(id, body.after) : publicTask(task);
     if (body.operation === 'plan_reply' || body.operation === 'plan_approve') {
       if (!owner) throw new Error('task_access_denied');
+      if (body.operation === 'plan_reply') return this.updatePlan(task, { ...body, reply: this.addAttachments(task, body.reply, body.attachments) });
       return this.updatePlan(task, body);
     }
     if (body.operation === 'project_prepare') {
@@ -4228,7 +4272,8 @@ event(task, state, detail) {
     }
     if (body.operation === 'revise_plan') {
       if (!owner) throw new Error('task_access_denied');
-      return this.revisePlan(task, body.reply);
+      if (body.attachments?.length && (!task.groupPlan || terminal.has(task.state))) throw new Error(task.groupPlan ? 'task_finished' : 'not_group_task');
+      return this.revisePlan(task, this.addAttachments(task, body.reply, body.attachments));
     }
     if (body.operation === 'set_step_models') {
       if (!owner) throw new Error('task_access_denied');
