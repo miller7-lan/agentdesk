@@ -23,6 +23,11 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const PROVIDERS = new Set(['claude', 'codex', 'grok', 'antigravity']);
 // A dropped connection is tried again after these pauses; the CLI on VPS2 ends with it and the next connection
 // continues its conversation (agentdesk-cli.js).
+const UPLOAD_ERRORS = {
+  upload_incomplete: '附件没有完整传到 VPS2，请重试。',
+  upload_too_large: '附件超过 25 MB。',
+  upload_request_invalid: '附件上传请求无效（请先更新 VPS2 / AgentDesk）。',
+};
 const RETRY = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 
 // resolveRoot(projectId) → this computer's folder of the project, or null: when there is one, the CLI works directly in
@@ -213,23 +218,46 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     }
   }
 
+  // The file goes to ssh's stdin from a temporary file, not a pipe: Windows' ssh.exe given a pipe that is already
+  // written and closed before the connection is up sent VPS2 nothing (0-byte attachments, 2026-11-30). The size goes
+  // along so VPS2 refuses a short or empty file instead of keeping it.
   function upload({ projectId, name, fileName, bytes }) {
     if (!ID.test(projectId || '')) return Promise.reject(new Error('cli_request_invalid'));
-    const call = invocation(['upload', projectId, hex(name), hex(fileName)], false);
+    const data = Buffer.from(bytes);
+    const call = invocation(['upload', projectId, hex(name), hex(fileName), String(data.length)], false);
     return new Promise((resolve, reject) => {
-      const child = spawn(SSH, call.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...call.env } });
+      let folder;
+      let fd;
+      try {
+        folder = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-upload-'));
+        const file = path.join(folder, 'data');
+        fs.writeFileSync(file, data, { mode: 0o600 });
+        fd = fs.openSync(file, 'r');
+      } catch (error) {
+        if (folder) fs.rmSync(folder, { recursive: true, force: true });
+        reject(error);
+        return;
+      }
+      const cleanup = () => {
+        if (fd !== undefined) { try { fs.closeSync(fd); } catch {} fd = undefined; }
+        try { fs.rmSync(folder, { recursive: true, force: true }); } catch {}
+      };
+      let child;
+      try { child = spawn(SSH, call.args, { windowsHide: true, stdio: [fd, 'pipe', 'pipe'], env: { ...process.env, ...call.env } }); }
+      catch (error) { cleanup(); reject(error); return; }
       let out = '';
       let err = '';
       child.stdout.on('data', (chunk) => { out += chunk; });
       child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-1000); });
-      child.on('error', reject);
+      child.on('error', (error) => { cleanup(); reject(error); });
       child.on('close', (code) => {
+        cleanup();
         const receipt = out.trim();
         // Current servers mount attachments at /uploads; older ones use the project's /work folder.
-        if (code === 0 && /^\/(?:uploads|work)\//.test(receipt) && !/[\x00-\x1f\x7f]/.test(receipt)) resolve(receipt);
-        else reject(new Error(err.trim().split('\n').pop() || 'upload_failed'));
+        if (code === 0 && /^\/(?:uploads|work)\//.test(receipt) && !/[\x00-\x1f\x7f]/.test(receipt)) { resolve(receipt); return; }
+        const reason = err.trim().split('\n').pop() || 'upload_failed';
+        reject(new Error(UPLOAD_ERRORS[reason] || reason));
       });
-      child.stdin.end(Buffer.from(bytes));
     });
   }
 

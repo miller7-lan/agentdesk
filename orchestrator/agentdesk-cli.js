@@ -279,18 +279,19 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   return { command: BINS[provider], args, jail: jailed, env: childEnv, runtime, home, cwd, handoff };
 }
 
-// `upload <projectId> <nameHex>`: the file on stdin goes to .uploads/ in this device's project folder (no terminal),
+// `upload <chat> <projectHex> <nameHex> [size]`: the file on stdin goes to .uploads/ in this device's project folder (no terminal),
 // and the path the CLI sees is printed. 25 MB at most.
-function upload(original, env = process.env) {
+function upload(original, env = process.env, state = STATE) {
   const device = env.AGENTDESK_DEVICE;
   const words = String(original || '').trim().split(/ +/);
-  if (!DEVICE.test(device || '') || words.length !== 4 || words[0] !== 'upload' || !CHAT.test(words[1]) ||
-      !/^(?:[a-f0-9]{2}){1,240}$/.test(words[2]) || !/^(?:[a-f0-9]{2}){1,240}$/.test(words[3])) {
+  if (!DEVICE.test(device || '') || ![4, 5].includes(words.length) || words[0] !== 'upload' || !CHAT.test(words[1]) ||
+      !/^(?:[a-f0-9]{2}){1,240}$/.test(words[2]) || !/^(?:[a-f0-9]{2}){1,240}$/.test(words[3]) ||
+      (words.length === 5 && !/^[1-9][0-9]{0,8}$/.test(words[4]))) {
     process.stderr.write('upload_request_invalid\n'); process.exit(2);
   }
   const project = projectFolderName(Buffer.from(words[2], 'hex').toString('utf8'));
   const base = path.basename(Buffer.from(words[3], 'hex').toString('utf8')).normalize('NFC').replace(/[^\p{L}\p{N}._ -]/gu, '_').trim().slice(-80) || 'file';
-  const folder = path.join(STATE, 'cli-chats', device, 'uploads', words[1]);
+  const folder = path.join(state, 'cli-chats', device, 'uploads', words[1]);
   fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
   // The name is claimed atomically (O_EXCL): two uploads of the same name at once get different names.
   let target;
@@ -306,7 +307,14 @@ function upload(original, env = process.env) {
     if (size > 25 * 1024 * 1024) { out.destroy(); fs.rmSync(target, { force: true }); process.stderr.write('upload_too_large\n'); process.exit(3); }
     out.write(chunk);
   });
-  process.stdin.on('end', () => out.end(() => process.stdout.write(`/uploads/${path.basename(target)}\n`)));
+  // An empty or short file (the sender's stdin lost on the way, seen with Windows' ssh.exe) is removed, not kept.
+  const expected = words.length === 5 ? Number(words[4]) : null;
+  const incomplete = () => { out.destroy(); fs.rmSync(target, { force: true }); process.stderr.write('upload_incomplete\n'); process.exit(4); };
+  process.stdin.on('error', incomplete);
+  process.stdin.on('end', () => {
+    if (size === 0 || (expected !== null && size !== expected)) { incomplete(); return; }
+    out.end(() => process.stdout.write(`/uploads/${path.basename(target)}\n`));
+  });
 }
 
 // Each chat's CLI runs only while its connection does (the person's choice, 2026-11-28): a dropped connection ends
@@ -619,4 +627,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor };
+module.exports = { computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
