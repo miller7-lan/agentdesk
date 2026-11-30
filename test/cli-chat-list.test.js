@@ -8,7 +8,7 @@ test('the CLI chat list is saved as a union: a chat leaves it only when deleted'
   const cli = read('src/native-cli.js');
   assert.match(cli, /const list = \[\.\.\.shownChats, \.\.\.saved\(\)\.filter\(\(chat\) => !ids\.has\(chat\.id\)\)\]/);
   assert.match(cli, /forgotten\.add\(s\.id\);/);
-  assert.match(cli, /function create\(project, agent\) \{\s*restore\(\);/);
+  assert.match(cli, /function create\(project, agent[^\n]*\) \{\s*restore\(\);/);
   assert.match(cli, /api\.saveChats\?\.\(list\)/);
   assert.match(cli, /Promise\.resolve\(api\.chats\?\.\(\)\)\.then/);
 });

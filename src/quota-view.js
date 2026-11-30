@@ -364,5 +364,5 @@
     open(item.dataset.statusMember || (item.id === 'sbUsage' ? 'codex' : null));
   }, true);
 
-  window.__quotaView = { open };
+  window.__quotaView = { open, snapshot: () => data, async latest() { if (!data || Date.now() - loadedAt > LIVE_MS) await load(); return data; } };
 })();

@@ -15,6 +15,7 @@ const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const jail = require('./cli-jail');
+const continuity = require('./cli-handoff');
 const { BINS, projectFolderName } = require('./native-tui');
 
 const STATE = '/var/lib/agentdesk-orchestrator';
@@ -207,6 +208,20 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   if (!fresh) args.push(...sessionArgs(provider, record));
   else if (provider === 'claude' || provider === 'grok') args.push('--session-id', record.session);
   if (provider === 'codex' && !fresh && record.session) args.unshift('resume', record.session);
+  const handoff = fs.existsSync(path.join(deviceRoot,'continuity','state.sqlite')) && continuity.target(deviceRoot, request);
+  const mounts = [];
+  if (handoff) {
+    mounts.push([handoff.dir, '/handoff']);
+    if (handoff.state === 'preparing') {
+      if (handoff.model !== '-') args.push('--model', handoff.model);
+      if (handoff.effort !== '-') {
+        if (provider === 'codex') args.push('-c', 'model_reasoning_effort=' + JSON.stringify(handoff.effort));
+        else args.push('--effort', handoff.effort);
+      }
+      if (provider === 'antigravity') args.push('--prompt-interactive');
+      args.push(fs.readFileSync(path.join(handoff.dir,'HANDOFF.md'),'utf8'));
+    }
+  }
   // The device's bridge to its computer (`pc`): the folder holding the socket, read-only (connecting needs no more).
   const pcFolder = path.join(deviceRoot, 'pc');
   fs.mkdirSync(pcFolder, { recursive: true, mode: 0o700 });
@@ -225,13 +240,13 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   fs.mkdirSync(uploads, { recursive: true, mode: 0o700 });
   extra.push([uploads, '/uploads']);
   const jailed = jail.jailArgs({ runtime, home, workspace: computer ? null : folder, computer, cwd, writable, logins, extra,
-    readOnly: [[pcFolder, '/run/agentdesk/pc'], [path.join(__dirname, 'cli-pc.py'), '/usr/local/bin/pc']] });
+    readOnly: [...mounts, [pcFolder, '/run/agentdesk/pc'], [path.join(__dirname, 'cli-pc.py'), '/usr/local/bin/pc']] });
   // Nothing of this process's environment goes in but the terminal's type and language.
   const childEnv = { HOME: INSIDE_HOME, USER: 'agentdesk', LOGNAME: 'agentdesk', SHELL: '/bin/bash', LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8',
     COLORTERM: env.COLORTERM || 'truecolor', TERM: /^[\w.-]{1,40}$/.test(env.TERM || '') ? env.TERM : 'xterm-256color',
     AGENTDESK_NATIVE_CLI: '1', AGENTDESK_CHAT: `${provider}:${request.chatId}`, TMPDIR: '/tmp', PATH: '/usr/local/bin:/usr/bin:/bin:/opt/agentdesk-node24/bin' };
   if (provider === 'codex') childEnv.CODEX_HOME = path.posix.join(INSIDE_HOME, '.codex');
-  return { command: BINS[provider], args, jail: jailed, env: childEnv, runtime, home, cwd };
+  return { command: BINS[provider], args, jail: jailed, env: childEnv, runtime, home, cwd, handoff };
 }
 
 // `upload <projectId> <nameHex>`: the file on stdin goes to .uploads/ in this device's project folder (no terminal),
@@ -346,6 +361,7 @@ function pcBridge(env = process.env) {
         return;
       }
       id = next++;
+      if (request.op === 'run') conn.pcRun = { chat:request.chat,command:request.command,at:Date.now() };
       waiting.set(id, conn);
       send({ id, op: request.op, chat: request.chat, command: typeof request.command === 'string' ? request.command.slice(0, 65536) : undefined,
         message: typeof request.message === 'string' ? request.message.slice(0, 4000) : undefined, newTerminal: request.newTerminal === true,
@@ -377,7 +393,9 @@ function pcBridge(env = process.env) {
       if (message.type === 'note') answer.text = String(message.text ?? '').slice(0, 2000);
       if (message.type === 'done') { answer.code = Number.isInteger(message.code) ? message.code : 1; answer.text = String(message.text ?? '').slice(0, 1024 * 1024); }
       conn.write(JSON.stringify(answer) + '\n');
-      if (message.type === 'done') { waiting.delete(message.id); conn.end(); }
+      if (message.type === 'done') {
+        if (conn.pcRun) try { continuity.pcRun(path.dirname(folder),conn.pcRun.chat,conn.pcRun.command,answer.code,conn.pcRun.at); } catch {}
+        waiting.delete(message.id); conn.end(); }
     }
   });
   const quit = () => {
@@ -432,6 +450,39 @@ async function main() {
   if (original === 'pcbridge') { pcBridge(); return; }
   if (original.startsWith('upload ')) { upload(original); return; }
   if (original.startsWith('stop ')) { await stop(original, process.env); return; }
+  if (/^handoff-(status|resend) /.test(original)) {
+    const [op,provider,chatId,projectId,...rest] = original.split(' ');
+    const device=process.env.AGENTDESK_DEVICE;
+    if (rest.length || !DEVICE.test(device || '') || !PROVIDERS.includes(provider) || ![chatId,projectId].every(v=>v && CHAT.test(v))) throw Error('handoff_invalid');
+    const root=path.join(STATE,'cli-chats',device);
+    const req={provider,chatId,projectId,device};
+    const row=continuity.target(root,req);
+    if (!row) throw Error('handoff_missing');
+    if (op === 'handoff-resend' && row.state === 'launched') {
+      await endPrevious(req);
+      continuity.target(root,req,'resend');
+    }
+    process.stdout.write(JSON.stringify({state:row.state,tokens:row.tokens,seconds:row.acked ? (row.acked-row.created)/1000 : null})+'\n');
+    return;
+  }
+  if (original.startsWith('handoff ')) {
+    const device = process.env.AGENTDESK_DEVICE;
+    if (!DEVICE.test(device || '')) throw Error('cli_device_missing');
+    const req = continuity.fields(original.trim().split(/ +/));
+    const root = path.join(STATE, 'cli-chats', device);
+    const sourceFile = path.join(root,'chats',req.from + '-' + req.source + '.json');
+    const prior = readJson(sourceFile, null);
+    if (prior?.projectId !== req.project) throw Error('请先在当前项目重新连接一次原单聊，再转交');
+    await endPrevious({ device, provider:req.from, chatId:req.source });
+    let changes = '';
+    for await (const chunk of process.stdin) {
+      changes += chunk.toString();
+      if (changes.length > 32768) throw Error('handoff_input_large');
+    }
+    const h = continuity.prepare(root, req, readJson(sourceFile,null), changes);
+    process.stdout.write(JSON.stringify({id:h.id,chatId:h.dest.split(':')[1]}) + '\n');
+    return;
+  }
   let request;
   try { request = parseRequest(original, process.env); }
   catch (error) { process.stderr.write(`AgentDesk：原生 CLI 请求无效（${error.message}）\r\n`); process.exit(2); }
@@ -446,7 +497,10 @@ async function main() {
   // Claude and Grok take an id we choose; Codex and Antigravity name their own (found after the first message).
   const record = readJson(recordFile, null)
     || { session: (request.provider === 'claude' || request.provider === 'grok') ? randomUUID() : null, started: false };
+  if (record.projectId && record.projectId !== request.projectId) throw Error('cli_project_mismatch');
+  record.projectId = request.projectId;
   const save = () => { try { writeJson(recordFile, { ...record, at: new Date().toISOString() }); } catch {} };
+  save();
   let child;
   let stopping = false;
   let remember = null;
@@ -472,6 +526,26 @@ async function main() {
     const resuming = !fresh && ((request.provider === 'claude' || request.provider === 'grok') ? record.started : Boolean(record.session));
     child = jail.launch(launch.command, launch.args, { jail: launch.jail, env: launch.env,
       onNote: (note) => process.stderr.write(`\x1b[2mAgentDesk：沙盒网络未就绪（${note}）\x1b[0m\r\n`) });
+    if (launch.handoff) {
+      const root = path.join(STATE,'cli-chats',request.device);
+      continuity.target(root,request,'launch');
+      if (launch.handoff.state !== 'acked') {
+        let attempts = 0;
+        const timer = setInterval(() => {
+          const session = record.session || findNewSession(request.provider,{home:launch.home,cwd:launch.cwd,since:started});
+          const raw = continuity.transcript(root,request.provider,session);
+          if (continuity.extract(raw).users.some(v => v.startsWith('[AgentDesk 交接 h-' + launch.handoff.id + ' '))) {
+            continuity.target(root,request,'ack'); clearInterval(timer);
+            process.stdout.write('\r\n[AgentDesk：已确认收到交接说明]\r\n');
+          } else if (++attempts >= 6) {
+            clearInterval(timer);
+            process.stdout.write('\r\n[AgentDesk：交接未确认，可让 AI 读取 /handoff/HANDOFF.md]\r\n');
+          }
+        },5000);
+        timer.unref();
+        child.once('exit',()=>clearInterval(timer));
+      }
+    }
     child.on('error', (error) => { process.stderr.write(`AgentDesk：启动失败（${error.code || error.message}）\r\n`); process.exit(70); });
     child.on('exit', (code, signal) => {
       clearInterval(remember);

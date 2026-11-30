@@ -1607,16 +1607,18 @@ function pcBridgeBackend() {
   });
   return pcBridge;
 }
-const TUI_OPS = new Set(['status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key']);
+const TUI_OPS = new Set(['handoff-status','handoff-resend','handoff', 'status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key']);
 ipcMain.handle('tui:call', async (event, op, fields = {}) => {
   if (!fromMainWindow(event) || !TUI_OPS.has(op) || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
     return { ok: false, error: 'invalid_request' };
   }
-  if (updateLocked() && ['open', 'input', 'upload'].includes(op)) return { ok: false, error: UPDATE_LOCKED };
+  if (updateLocked() && ['handoff', 'open', 'input', 'upload'].includes(op)) return { ok: false, error: UPDATE_LOCKED };
   try {
     const backend = nativeCliBackend();
     if (!backend) return { ok: false, error: 'tui_unavailable' };
-    const value = await backend.call(op, fields);
+    const value = op === 'handoff'
+      ? await pcBridgeBackend().withPausedChat(fields.provider + ':' + fields.chatId, () => backend.call(op, fields))
+      : await backend.call(op, fields);
     if (op === 'open') pcBridgeBackend()?.start();
     return { ok: true, value };
   } catch (error) { return { ok: false, error: error.message }; }

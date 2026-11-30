@@ -179,6 +179,40 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     });
   }
 
+  async function handoff(fields) {
+    const { provider, chatId, projectId, to, target, model = '-', effort = '-' } = fields;
+    if (![provider,to].every(p => PROVIDERS.has(p)) || provider === to || ![chatId,projectId,target].every(v => typeof v === 'string' && ID.test(v)) ||
+        !/^(?:-|[A-Za-z0-9][A-Za-z0-9_.-]{0,99})$/.test(model) || !['-','low','medium','high','xhigh','max'].includes(effort)) throw Error('handoff_invalid');
+    const root = resolveRoot(projectId);
+    let changes = '';
+    if (root) try {
+      const opts = { cwd: root, timeout: 4000, maxBuffer: 256*1024, windowsHide:true };
+      const prefix = ['--no-optional-locks','-c','core.fsmonitor=false','-c','core.untrackedCache=false'];
+      const status = await run('git',[...prefix,'status','--porcelain'],opts);
+      const diff = await run('git',[...prefix,'diff','--no-ext-diff','--no-textconv','--stat'],opts);
+      changes = (status.stdout + '\n' + diff.stdout).slice(0,8000);
+    } catch {}
+    const entry = sessions.get(provider + ':' + projectId + ':' + chatId);
+    if (entry) { clearTimeout(entry.timer); entry.attempt = RETRY.length; }
+    for (let attempt = 0;;attempt++) {
+      const call = invocation(['handoff',provider,chatId,to,target,projectId,model,effort],false);
+      try {
+        const result = await new Promise((resolve,reject) => {
+          const child = execFile(SSH,call.args,{ timeout:25000,maxBuffer:8192,windowsHide:true,env:{...process.env,...call.env} },
+            (err,stdout,stderr) => err ? reject(Object.assign(Error(stderr.trim() || 'ssh_failed'),{ code:err.code })) : resolve(stdout));
+          child.stdin.on('error',()=>{}); child.stdin.end(changes);
+        });
+        const reply = JSON.parse(result);
+        if (!ID.test(reply.chatId) || !ID.test(reply.id)) throw Error('handoff_invalid_response');
+        return reply;
+      } catch (error) {
+        if (error.code !== 255 || attempt >= RETRY.length) throw error;
+        call.route.noteFailure(call.choice.route, classifySshFailure({ stderr:error.message,code:255,route:call.choice.route }));
+        await new Promise(resolve => setTimeout(resolve,RETRY[attempt]));
+      }
+    }
+  }
+
   function upload({ projectId, name, fileName, bytes }) {
     if (!ID.test(projectId || '')) return Promise.reject(new Error('cli_request_invalid'));
     const call = invocation(['upload', projectId, hex(name), hex(fileName)], false);
@@ -269,6 +303,14 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           const entry = sessions.get(key);
           return { ...view(key), replay: entry?.buffer.length ? Buffer.concat(entry.buffer) : null };
         }
+        case 'handoff-status':
+        case 'handoff-resend': {
+          const {provider,chatId,projectId}=fields;
+          if (!PROVIDERS.has(provider) || ![chatId,projectId].every(v=>typeof v === 'string' && ID.test(v))) throw Error('handoff_invalid');
+          const call=invocation([op,provider,chatId,projectId],false);
+          return JSON.parse((await run(SSH,call.args,{env:{...process.env,...call.env},timeout:20000,maxBuffer:4096,windowsHide:true})).stdout);
+        }
+        case 'handoff': return handoff(fields);
         case 'open': return open(fields);
         case 'input': live(key).term.write(String(fields.data ?? '')); return true;
         case 'resize': {

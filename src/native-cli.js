@@ -46,6 +46,8 @@
       <div class="grow"></div>
       <button type="button" class="icon-btn" id="nativeCliUpload" title="上传文件给 CLI（也可以直接拖进来或粘贴图片）"><svg viewBox="0 0 24 24"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg></button>
       <button type="button" class="icon-btn" id="nativeCliHelp" title="帮助：原生 CLI 怎么用"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
+      <button type="button" class="btn" id="nativeCliReceipt" hidden>查看交接状态</button>
+      <button type="button" class="btn" id="nativeCliHandoff">转交</button>
       <button type="button" class="btn" id="nativeCliRestart" title="重新连接并继续上次的对话">重新连接</button>
       <button type="button" class="btn" id="nativeCliStop" title="结束这个 CLI（对话记录保留，下次打开会继续）">结束</button>
     </header>
@@ -119,9 +121,10 @@
     }
     if (added) A.renderSidebar?.();
   }
-  function create(project, agent) {
+  function create(project, agent, id = 'C' + crypto.randomUUID()) {
     restore();
-    const chat = { id: 'C' + crypto.randomUUID(), project, agent, title: CLI_NAMES[agent] || 'CLI', created: Date.now() };
+    if (A.D.sessions.some(s => s.id === id)) { A.openSession(id); return; }
+    const chat = { id, project, agent, title: CLI_NAMES[agent] || 'CLI', created: Date.now() };
     A.D.sessions.unshift(asSession(chat));
     save();
     A.openSession(chat.id);
@@ -245,6 +248,8 @@
     const mode = current?.state === 'ready' || current?.state === 'connecting' ? current.mode : wanted;
     $('#nativeCliRestart').hidden = !['disconnected', 'exited', 'failed', 'not_enabled'].includes(state);
     $('#nativeCliStop').hidden = !['ready', 'connecting', 'reconnecting'].includes(state);
+    $('#nativeCliReceipt').hidden = !localStorage.getItem('cli-handoff:'+conv.chatId);
+    $('#nativeCliHandoff').classList.toggle('primary', (window.__quotaView?.snapshot?.()?.quotas?.find(q=>q.provider === conv.provider)?.used || 0) >= 90);
     $('#nativeCliUpload').disabled = state !== 'ready';
     const cover = $('#nativeCliCover');
     const card = {
@@ -368,6 +373,77 @@
       setTimeout(() => send('\r'), 260);
       term?.focus();
     }
+  });
+  $('#nativeCliReceipt').addEventListener('click', async () => {
+    const conv = conversation();
+    if (!conv || busy) return;
+    const fields = {provider:conv.provider,chatId:conv.chatId,projectId:conv.projectId};
+    try {
+      const receipt = await call('handoff-status',fields);
+      if (receipt.state === 'acked') { A.toast('已确认收到 · 约 '+receipt.tokens+' tokens · '+Math.round(receipt.seconds)+' 秒'); return; }
+      if (receipt.state !== 'launched') { A.toast('交接已准备好，等待目标 CLI 启动'); return; }
+      if (!window.confirm('尚未从目标会话确认收到。重新打开这个 CLI，再发送一次交接说明？')) return;
+      await call('handoff-resend',fields);
+      if (current?.key) await call('close',{key:current.key});
+      await start();
+    } catch (error) { A.toast(explain(error)); }
+  });
+  let transferring = false;
+  $('#nativeCliHandoff').addEventListener('click', async () => {
+    const conv = conversation();
+    if (!conv || transferring || document.querySelector('#nativeHandoffDialog')) return;
+    const dialog = document.createElement('dialog');
+    dialog.id = 'nativeHandoffDialog';
+    dialog.innerHTML = `<form method="dialog"><h2>转交单聊</h2><p>结束当前 CLI，把交接说明和同一项目交给另一个 AI。</p>
+      <p><label>接手的 AI <select name="to"></select></label></p>
+      <p><label>模型 <select name="model"></select></label></p>
+      <p><label>思考程度 <select name="effort"></select></label></p>
+      <p role="status"></p><button class="btn" value="cancel">取消</button> <button class="btn primary" value="ok">确认转交</button></form>`;
+    document.body.append(dialog);
+    const form = dialog.querySelector('form');
+    const { to, model, effort } = form.elements;
+    const submit = form.querySelector('[value="ok"]');
+    submit.disabled = true;
+    dialog.addEventListener('close', () => dialog.remove(), {once:true});
+    dialog.showModal();
+    const quota = await window.__quotaView?.latest?.();
+    if (!dialog.open) return;
+    const used = p => quota?.quotas?.find(q => q.provider === p)?.used;
+    const roles = Object.keys(CLI_NAMES).filter(p => p !== conv.provider).sort((a,b) => (used(a) ?? 101) - (used(b) ?? 101));
+    for (const p of roles) to.add(new Option(CLI_NAMES[p] + (Number.isFinite(used(p)) ? ' · 剩余 ' + (100-used(p)) + '%' : ' · 额度未知'),p));
+    function options() {
+      model.replaceChildren(new Option('CLI 默认模型','-'));
+      for (const [id,profile] of Object.entries(quota?.models?.[to.value]?.models || {})) model.add(new Option(profile.label || id,id));
+      efforts();
+    }
+    function efforts() {
+      effort.replaceChildren(new Option('默认','-'));
+      const levels = quota?.models?.[to.value]?.models?.[model.value]?.efforts || (to.value === 'claude' ? ['low','medium','high','max'] : ['low','medium','high','xhigh']);
+      for (const value of levels) if (['low','medium','high','xhigh','max'].includes(value)) effort.add(new Option(value,value));
+    }
+    to.onchange = options; model.onchange = efforts; options(); submit.disabled = false;
+    const target = 'C' + crypto.randomUUID();
+    form.onsubmit = async event => {
+      if (event.submitter !== submit) return;
+      event.preventDefault();
+      if (transferring) return;
+      transferring = true; submit.disabled = true;
+      const agent = to.value;
+      for (const el of form.elements) el.disabled = true;
+      dialog.oncancel = e => e.preventDefault();
+      const status = form.querySelector('[role="status"]');
+      status.textContent = '正在保存原会话并准备交接说明…';
+      try {
+        const reply = await call('handoff',{ provider:conv.provider,chatId:conv.chatId,projectId:conv.projectId,to:agent,target,
+          model:model.value,effort:effort.value });
+        localStorage.setItem('cli-handoff:'+reply.chatId,reply.id);
+        dialog.close(); create(conv.session.project,agent,reply.chatId);
+      } catch(error) {
+        status.textContent = explain(error);
+        for (const el of form.elements) el.disabled = false;
+        dialog.oncancel = null;
+      } finally { transferring = false; }
+    };
   });
   $('#nativeCliRestart').addEventListener('click', start);
   $('#nativeCliStop').addEventListener('click', stop);

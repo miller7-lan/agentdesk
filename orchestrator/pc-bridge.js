@@ -153,6 +153,7 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     job.done = true;
     clearTimeout(job.timer);
     running.delete(job.terminalId);
+    pendingRuns.delete(job.id);
     for (const [file] of job.files) fs.rm(file, { force: true }, () => {});
     answer(job.id, { type: 'done', code, text });
     const queue = job.queue.shift();
@@ -176,6 +177,7 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
         const check = setInterval(() => { try { if (!terminals.read(scope, terminalId).takenOver) { clearInterval(check); resolve(); } } catch { clearInterval(check); resolve(); } }, 500);
       });
     }
+    if (transferring.has(message.chat)) throw Error('单聊正在转交');
     const token = randomUUID().replace(/-/g, '').slice(0, 16);
     const built = scripts({ platform, token, provider: message.chat.split(':')[0], command: message.command, dir });
     for (const [file, text] of built.files) fs.writeFileSync(file, text, { mode: 0o600 });
@@ -211,14 +213,34 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     try { bridge.stdin.write(JSON.stringify({ id, ...value }) + '\n'); } catch {}
   }
 
+  const transferring = new Set();
+  const pendingRuns = new Map();
+  async function withPausedChat(chat, action) {
+    if (transferring.has(chat)) throw Error('转交进行中');
+    transferring.add(chat);
+    try {
+      const scope = scopeOf(chat);
+      for (const job of running.values()) {
+        if (job.scope === scope) terminals.signal(scope, job.terminalId, 'SIGINT');
+      }
+      const deadline = Date.now() + 10000;
+      while ([...pendingRuns.values()].includes(chat)) {
+        if (Date.now() >= deadline) throw Error('原单聊的电脑命令尚未结束，请在终端确认后重试');
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      return await action();
+    } finally { transferring.delete(chat); }
+  }
   function handle(message) {
     try {
       if (message.op === 'ready' || message.op === 'ping') { attempt = 0; return; }
       if (message.op === 'cancel') { cancel(message.id); return; }
       if (!/^(claude|codex|grok|antigravity):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(message.chat || '')) return;
+      if (transferring.has(message.chat)) { answer(message.id, { type: 'done', code: 75, text: '单聊正在转交' }); return; }
       if (!terminals.available) { answer(message.id, { type: 'done', code: 69, text: '用户电脑缺少终端组件，无法运行。\n' }); return; }
       if (message.op === 'run' && typeof message.command === 'string' && message.command.trim()) {
-        run(message).catch((error) => answer(message.id, { type: 'done', code: 1, text: `pc: ${error.message}\n` }));
+        pendingRuns.set(message.id,message.chat);
+        run(message).catch((error) => answer(message.id, { type: 'done', code: 1, text: `pc: ${error.message}\n` })).finally(() => { if (![...running.values()].some(j => j.id === message.id)) pendingRuns.delete(message.id); });
       } else if (message.op === 'ask') ask(message);
       else if (message.op === 'screen') {
         const scope = scopeOf(message.chat);
@@ -288,7 +310,7 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
   }
 
   return {
-    call,
+    withPausedChat, call,
     // Connected while any CLI chat is open; the bridge on VPS2 ends when this connection does.
     start() { wanted = true; connect(); },
     stop() { wanted = false; clearTimeout(timer); timer = null; try { bridge?.kill(); } catch {} bridge = null; },
