@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-11-30 14:50（北京时间）· 0.5.21：Windows CLI 单聊附件上传修复（含 0.5.19 转交、0.5.20 附件回执）
+
+- 起因：Lenovo 单聊上传 PDF 失败。VPS2 cli-chats/lenovo/uploads/ 里文件都是 0 字节；Mac 同时段上传正常。客户端 `child.stdin.end(bytes)` 一次写完即关管道，Windows ssh.exe 在连接建立前遇到这种管道一个字节都没发。另外 VPS2 回执是 `/uploads/…` 而 0.5.18 客户端只认 `/work/…`（0.5.20 已修）。
+- 客户端 native-cli-ssh.js：附件先写临时文件，以文件句柄作 ssh 的 stdin，并带上字节数；中文错误提示。
+- VPS2 agentdesk-cli.js upload：可选第 5 参数=字节数；空文件或大小不符时删除并报 upload_incomplete（等写入流关闭再删，避免残留/未处理错误）。旧客户端（4 参数）照旧可用。已复制到 /opt/agentdesk-orchestrator（备份 agentdesk-cli.js.bak-20261130-upload），无需重启。
+- 验证：npm test 677 通过（新增 test/cli-upload.test.js：服务端完整/旧格式/空/不完整，客户端 stdin 为普通文件且临时文件清理）；服务端 240 次压测无残留无异常。Windows 实机待更新后验证。
+- 回滚：VPS2 拷回 agentdesk-cli.js.bak-20261130-upload；客户端装回 0.5.18。
+
 ## 2026-11-29 22:45（北京时间）· 0.5.18（0.5.17 内容 + Windows 修复）
 
 - v0.5.17 发布运行 Windows 测试失败（未上传）：project-git.js 用路径比较判断「是否仓库根目录」，Windows 上 git 返回长路径/正斜杠而临时目录是 8.3 短名，误判为在别的仓库里。改用 `git rev-parse --show-prefix`（根目录为空）。VPS2 同步 project-git.js。
