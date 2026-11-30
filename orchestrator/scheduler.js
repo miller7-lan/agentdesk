@@ -393,17 +393,20 @@ class Scheduler {
         previous.group === task.group && previous.project === task.project &&
         previous.workspace === task.workspace && previous.owner === task.owner) {
       seen.add(previous.id);
+      const answer = previous.answer || previous.groupPlan?.rounds?.findLast(round => round.answer)?.answer;
       if (turns.length < 8) {
         const outputs = (previous.steps || []).filter((item) => item.output);
         const last = outputs.at(-1);
         turns.unshift({ request: clip(previous.prompt, 800), state: previous.detail || previous.state,
           replies: said(previous, 300, 1500),
+          ...(answer && { answer: clip(answer, turns.length === 0 ? 20000 : 1200) }),
+          ...(previous.attachments?.length && { attachmentNames: previous.attachments.map(item => item.name) }),
           plan: clip(previous.groupPlan?.rounds?.at(-1)?.summary || '', 500),
           ...(outputs.length > 1 && { members: outputs.slice(-4, -1).map((item) => ({ role: item.role, note: clip(item.output, 250) })) }),
           result: clip(last?.output || '', 900), acceptance: clip(previous.acceptance?.summary || '', 500) });
       } else {
         turns.unshift({ earlier: true, request: clip(previous.prompt, 300), state: previous.detail || previous.state,
-          replies: said(previous, 200, 600) });
+          replies: said(previous, 200, 600), ...(answer && { answer: clip(answer, 300) }) });
       }
       previous = this.tasks.get(previous.replyTo);
     }
@@ -2130,7 +2133,7 @@ event(task, state, detail) {
       prompt += '\n\nThe project is on the person\u2019s computer' + where + ', not in your working folder. Read what you need from it on demand' +
         (mount ? ' in the mounted home folder or' : '') + ' with the read-only file tools.' +
         (step.write && task.editMode === 'direct'
-          ? ' The person chose direct changes: change the files in that project folder yourself with the file tools, like in a single chat. Change only what the step asks; there is no patch or review afterwards.'
+          ? ' The person chose direct changes: use the file tools with root "project" and project-relative paths for changes in the bound project. Change only what the step asks; there is no patch or review afterwards.'
           : ' Do not change files there.');
     }
     const release = await this.acquireCli(task, step, signal);
@@ -2148,6 +2151,8 @@ event(task, state, detail) {
       localTools,
       anyCommand: Boolean(local.anyCommand), localCopy: Boolean(local.localCopy), envFix: Boolean(local.envFix),
       credentialSandbox: Boolean(local.credentialSandbox), backupOutside: Boolean(local.backupOutside), liveProject: Boolean(local.liveProject),
+      directProjectWrite: task.editMode === 'direct' && Boolean(task.groupPlan?.live) && !task.snapshot &&
+        !readOnlyMode(task.mode) && step.capability === 'implement' && Boolean(step.write),
       deliveryTarget: step.deliveryTarget, localDrives: step.localDrives,
       fileIntent: step.fileIntent, intentPath: step.intentPath, intentDestination: step.intentDestination,
       currentPlan: () => task.fileRevision === fileRevision && !stepSignal.aborted,

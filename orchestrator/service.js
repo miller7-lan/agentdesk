@@ -360,13 +360,14 @@ function start(config) {
             value = { ...value, locations: value.locations.filter((location) => location?.id !== 'computer' || scope.readAnyFolder === true) };
           }
         } else if (['write', 'write_batch', 'edit', 'mkdir', 'move', 'delete'].includes(frame.operation)) {
-          // Any folder on the person's computer; the project itself only changes through reviewed patches.
+          // Only a direct-edit writer may target the bound project; other writers use the reviewed workspace.
           checkFileIntent(scope, frame, true);
           if (!scope.writeFiles) throw new Error('mcp_permission_denied: this step cannot change files on the person\'s computer');
           // Q2/R1 (group chat v7) widened who may write outside the project on the promise of a backup first. A Bridge
           // that cannot back up gets only what the step could write before; the rest waits for the updated Bridge.
-          await scheduler.checkOutsideWrite(scope);
-          if (frame.root !== 'computer') throw new Error('mcp_permission_denied: write with root "computer" and an absolute path; project files are changed in the task workspace');
+          const projectWrite = scope.directProjectWrite && (frame.root ?? 'project') === 'project';
+          if (!projectWrite) await scheduler.checkOutsideWrite(scope);
+          if (!projectWrite && frame.root !== 'computer') throw new Error('mcp_permission_denied: write with root "computer" and an absolute path; project files are changed in the task workspace');
           if (scope.localDrives) {
             if (frame.operation === 'write_batch') validateFileBatch(frame.items, true);
             const targets = frame.operation === 'write_batch' ? frame.items.map((item) => item.path)
@@ -400,7 +401,8 @@ function start(config) {
             mutationStarted = true;
             let result;
             try {
-              result = await files.call(route, scope.taskId, 'file.write', body, undefined, scope.signal, requestId);
+              const operation = projectWrite ? { ...body, operation: 'direct_project_write', action: body.operation } : body;
+              result = await files.call(route, scope.taskId, 'file.write', operation, undefined, scope.signal, requestId);
             } catch (error) {
               if (error.remoteConfirmed) { record('finished', null, error); throw error; }
               const status = await files.call(route, scope.taskId, 'task.status', { operation: 'operation_status', request_id: requestId }, 5000).catch(() => null);
@@ -414,7 +416,9 @@ function start(config) {
             }
             return result;
           };
-          const target = { stepId: scope.stepId, workspace: scope.workspace, root: 'computer', anyFolder: true, path: frame.path,
+          const target = { stepId: scope.stepId, workspace: scope.workspace, path: frame.path,
+            ...(projectWrite ? { root: 'project', directProjectWrite: true } :
+              { root: 'computer', anyFolder: true, ...(scope.directProjectWrite && { directProjectWrite: true }) }),
             ...(scope.backupOutside && { backup: true }) };
           if (frame.operation === 'write_batch') {
             validateFileBatch(frame.items, true);

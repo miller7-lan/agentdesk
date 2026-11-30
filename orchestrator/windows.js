@@ -119,6 +119,8 @@ const allowedAnywherePath = (value) => { try { allowedAnywhere(value); return tr
 
 // N2 alone (group chat v7 environment fixes inside the project): credential folders and files, AgentDesk's own
 // folders and .git stay closed; the project itself may lie anywhere.
+const sensitiveProjectFile = (filename) => /(?:^|[\\/])(?:\.env(?:\..*)?|[^\\/]+\.(?:pem|pfx|p12|key))$/i.test(filename);
+
 function n2Allowed(candidate, extra = []) {
   const value = fold(candidate);
   if (HOME_DENY.some((root) => under(value, fold(root)))) return false;
@@ -377,6 +379,12 @@ class WindowsOperations {
       // R1 (group chat v7): the previous content of a file outside the project is kept before a step changes it.
       const backups = [];
       const place = async (filename, options) => {
+        if (body.directProjectWrite && workspace.write && path.isAbsolute(filename)) {
+          const relative = path.relative(project, filename);
+          if (relative && !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) {
+            return this.directProjectPath(project, relative.split(path.sep).join('/'), options);
+          }
+        }
         const target = await this.anyWritePath(project, filename, options);
         if (body.backup === true) {
           const backup = await this.group.backupOutside(taskId, target);
@@ -436,6 +444,15 @@ class WindowsOperations {
       }
       if (kind === 'command.execute') return await this.command(taskId, requestId, workspace, root, body);
       if (!workspace.write) throw new Error('workspace_write_denied');
+      if (kind === 'file.write' && body.operation === 'direct_project_write' && body.root === 'project') {
+        const direct = { ...body, operation: body.action };
+        const locate = (name, options) => this.directProjectPath(root, name, options);
+        if (direct.operation === 'edit') return await editFile(direct, locate);
+        if (direct.operation === 'write_batch') return await writeBatch(direct.items, locate);
+        await locate(body.path, { existing: false });
+        if (direct.operation === 'move') await locate(body.destination, { existing: false });
+        return await this.write(taskId, root, direct);
+      }
       if (kind === 'file.write') return await this.write(taskId, root, body);
       if (kind === 'file.patch' && body.operation === 'apply') return await this.patch(taskId, root, body);
       throw new Error('unsupported_operation');
@@ -639,6 +656,12 @@ class WindowsOperations {
     for (const grant of this.store.all('grants')) if (grant.taskId === taskId) this.store.delete('grants', grant.id);
   }
 
+  async directProjectPath(project, name, { existing = false } = {}) {
+    const target = await within(project, name, { missing: !existing });
+    if (!n2Allowed(target, [this.config.stateDir]) || sensitiveProjectFile(target)) throw Error('path_not_allowed');
+    return target;
+  }
+
   async anyWritePath(project, value, { existing = false } = {}) {
       if (typeof value !== 'string' || value.length > 1024 || /[\x00-\x1f]/.test(value)) throw new Error('invalid_path');
       let requested = value;
@@ -780,7 +803,6 @@ class WindowsOperations {
       if (result.truncated || Buffer.byteLength(result.stdout) > MAX_PROJECT_SNAPSHOT) throw new Error('project_snapshot_too_large');
       return result.stdout;
     };
-    const sensitive = (filename) => /(?:^|[\\/])(?:\.env(?:\..*)?|[^\\/]+\.(?:pem|pfx|p12|key))$/i.test(filename);
     try {
       const head = (await command(['rev-parse', 'HEAD'], plain)).trim();
       if (await command(['ls-files', '--unmerged'], plain)) throw new Error('project_snapshot_unmerged');
@@ -819,7 +841,7 @@ class WindowsOperations {
           const filename = path.resolve(root, relative);
           if (!under(fold(filename), fold(root))) throw new Error('project_snapshot_sensitive_path');
           // The patch can contain both the old and new contents of a changed file: secrets stay out of it.
-          if (!allowedAnywherePath(filename) || sensitive(filename)) skipped.push(relative);
+          if (!allowedAnywherePath(filename) || sensitiveProjectFile(filename)) skipped.push(relative);
         }
         if (skipped.length) {
           await command(['reset', '-q', head, '--', ...skipped.map((relative) => ':(literal)' + relative)]);

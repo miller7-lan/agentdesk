@@ -155,3 +155,15 @@ test('with writeAnyFolder, steps that change files can write any folder but not 
   // without the mark the orchestrator sets for steps that change files, nothing is written
   await assert.rejects(ops.call({ kind: 'file.write', task_id: taskId, body: { workspace: 'test', root: 'computer', operation: 'mkdir', path: path.join(outside, 'x'), version: null } }), /read_root_readonly/);
 });
+
+test('direct edits use the bound project and preserve version checks', async (t) => {
+  const { project, call } = await setup(t);
+  const filename = path.join(project, 'app.js');
+  await fs.writeFile(filename, 'const n = 1;\n');
+  const direct = { root: 'project', directProjectWrite: true, path: 'app.js' };
+  const stat = await call('file.read', { ...direct, operation: 'stat' });
+  await call('file.write', { ...direct, operation: 'direct_project_write', action: 'edit', oldText: '1', newText: '2', version: stat.version });
+  assert.equal(await fs.readFile(filename, 'utf8'), 'const n = 2;\n');
+  await assert.rejects(call('file.write', { ...direct, operation: 'direct_project_write', action: 'edit', oldText: '2', newText: '3', version: stat.version }));
+  assert.equal(await fs.readFile(filename, 'utf8'), 'const n = 2;\n');
+});

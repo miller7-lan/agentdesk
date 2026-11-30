@@ -288,6 +288,10 @@ test('group replies feed earlier results to the model within the same conversati
   await scheduler.run(child, new AbortController().signal);
   assert.match(captured, /prior request/);
   assert.match(captured, /prior result/);
+  parent.steps = [];
+  parent.groupPlan = { rounds: [{ revision: 1, reply: '请读取补充规范' }, { revision: 2, answer: 'POLARIS-902：275 毫秒' }] };
+  const nextPrompt = scheduler.groupConversation(child);
+  assert.equal(nextPrompt[0].answer, 'POLARIS-902：275 毫秒');
   for (const field of ['workspace', 'owner', 'group', 'project']) {
     assert.deepEqual(scheduler.groupConversation({ ...child, [field]: 'other' }), []);
   }

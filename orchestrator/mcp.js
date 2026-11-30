@@ -38,7 +38,7 @@ const descriptions = {
   search: 'Search file and folder names in an authorized local location on the person\'s machine.',
   grep: 'Search file contents in an authorized local location on the person\'s machine, including files not in Git such as local config and logs. Returns path, line and text for each match.',
   read: 'Read one file chunk as Base64 from an authorized local location on the person\'s machine. Pass version and offset to continue reading.',
-  write: 'Create or overwrite a file in any folder of the person\'s computer (root "computer", absolute path or ~/...). Only steps that change files may use it; project files are changed in the task workspace instead. Pass version from windows_stat_file to overwrite an existing file; omit it for a new file.',
+  write: 'Create or overwrite a file in any folder of the person\'s computer (root "computer", absolute path or ~/...). Only steps that change files may use it; in direct-edit mode use root "project" with a project-relative path for project files. Pass version from windows_stat_file to overwrite an existing file; omit it for a new file.',
   mkdir: 'Create a folder anywhere on the person\'s computer (root "computer"); its parent must exist.',
   move: 'Move or rename a file or folder on the person\'s computer (root "computer"); destination is an absolute path.',
   delete: 'Move a file or folder on the person\'s computer (root "computer") to the trash.',
@@ -57,8 +57,8 @@ const tools = Object.entries(operations).map(([name, [action, required]]) => {
     delete tool.type;
     tool.annotations = { readOnlyHint: !write };
     tool.inputSchema.properties.root = {
-      type: 'string', description: write ? 'Use computer with absolute paths outside the project.' : 'Location id; project is the default.',
-      ...(write && { enum: ['computer'] }),
+      type: 'string', description: write ? 'Use project with project-relative paths for direct project edits, or computer with absolute paths outside the project.' : 'Location id; project is the default.',
+      ...(write && { enum: ['computer', 'project'] }),
     };
     if (write) tool.inputSchema.required.push('root');
     if (action === 'glob' || action === 'grep_context') {

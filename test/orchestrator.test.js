@@ -220,6 +220,13 @@ test('SSH gateway, scheduler and Windows bridge apply a reviewed diff and run an
   assert.equal(journal[1].ok, true);
   assert.equal(await fs.readFile(target, 'utf8'), 'report');
   const probeScope = support.capabilities.get(probe);
+  const edit = { capability: probe, operation: 'write', root: 'project', path: 'example.js', content: 'const n = 2;' };
+  await assert.rejects(mcpRequest(support.socket, edit), /mcp_permission_denied/);
+  probeScope.directProjectWrite = true;
+  await mcpRequest(support.socket, edit);
+  assert.equal(await fs.readFile(path.join(workspace, 'example.js'), 'utf8'), edit.content);
+  await fs.unlink(path.join(workspace, 'example.js'));
+  delete probeScope.directProjectWrite;
   Object.assign(probeScope, { fileIntent: { action: 'write' }, intentPath: target });
   await assert.rejects(mcpRequest(support.socket, { capability: probe, operation: 'write', root: 'computer',
     path: target + '.other', content: 'wrong' }), /file_path_outside_plan/);
