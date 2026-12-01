@@ -2,6 +2,19 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 · VPS2 管理员故障归档
+
+- 部署基线为 `93ea7b0`。在项目根目录执行以下命令可安装或更新采集器。需要 root。定时器每分钟增量扫描一次，与主控进程独立运行。
+  ```sh
+  install -m 0755 ops/repair-incidents/collector.py /usr/local/sbin/agentdesk-repairs
+  install -m 0644 ops/repair-incidents/agentdesk-repair-incidents.timer ops/repair-incidents/agentdesk-repair-incidents.service /etc/systemd/system/
+  systemctl daemon-reload
+  systemctl start agentdesk-repair-incidents.service
+  systemctl enable --now agentdesk-repair-incidents.timer
+  ```
+- VPS2 和 Mac 的隔离数据库用例验证了重复扫描、十分钟合并、敏感字段过滤和九十天清理。VPS2 首次扫描读到序号 209，归档一条记录。管理员归档目录为独立的 `/var/lib/agentdesk-repairs`，属主 root，目录 0700、数据库 0600。
+- 验证可执行 `systemctl show agentdesk-repair-incidents.service -p Result -p ExecMainStatus` 和 `sudo agentdesk-repairs list`。停用执行 `systemctl disable --now agentdesk-repair-incidents.timer` 和 `systemctl stop agentdesk-repair-incidents.service`。历史记录保留供管理员查阅。
+
 ## 2026-12-01 10:30（北京时间）· 0.5.26：群聊「直接改」真正可写；组员按需读取有工具；主控 TasksMax 128→2048
 
 - 起因：Mac 验收第 6 项「直接改」不通过（任务 63142c06）：Codex 工具调用 code-mode host transport failed（日志 failed to spawn thread EAGAIN）、Grok cli_tool_permission_required、app.js 未改但步骤显示完成。

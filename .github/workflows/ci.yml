@@ -33,3 +33,5 @@ jobs:
           python-version: '3.12'
       - run: python -m unittest discover -s tests
         working-directory: relay
+      - name: Test incident collection
+        run: python -m unittest discover -s ops/repair-incidents
