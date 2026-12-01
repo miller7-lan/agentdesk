@@ -412,11 +412,15 @@ window.__agentThreadsReady = (async () => {
     if (['queued', 'skipped'].includes(snap.state)) return '';
     const name = P.names[s?.provider] || '';
     const what = [capabilities[snap.capability] || (snap.write ? '修改' : ''), modelName(snap.model)].filter(Boolean).join(' · ');
-    const state = stepStates[snap.state] || snap.state || '排队';
+    const taskEnded = taskTerminal.has(snap.taskState);
+    const effectiveState = taskEnded && ['queued', 'running'].includes(snap.state)
+      ? (snap.taskState === 'cancelled' ? 'cancelled' : snap.taskState === 'failed' ? 'failed' : 'completed')
+      : snap.state;
+    const state = (taskEnded && snap.state === 'running' && snap.taskState === 'failed') ? '已中断' : (stepStates[effectiveState] || effectiveState || '排队');
     // A failed step that was handed to another model keeps its failure visible in the old conversation too.
-    const failedRecord = snap.state === 'failed' || (snap.state === 'replaced' && Boolean(snap.error || snap.output));
+    const failedRecord = effectiveState === 'failed' || (snap.state === 'replaced' && Boolean(snap.error || snap.output));
     const patches = snap.write && snap.detail === 'patches_ready' && !it.applied;
-    const running = snap.state === 'running';
+    const running = snap.state === 'running' && !taskEnded;
     const work = chatWork(it.activity, it.taskId + ':' + it.stepId, s, running, { taskId: it.taskId, stepId: it.stepId });
     const guidance = (snap.guidance || []).map((item) => `<div class="msg-user"><span class="steer-tag">你的指导</span>${esc(item.text)}</div>`).join('');
     // Laid out like the person's own single chats: the lead's assignment and the person's guidance are messages on

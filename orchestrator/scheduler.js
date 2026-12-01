@@ -1154,7 +1154,11 @@ event(task, state, detail) {
   revisePlan(task, text) {
     if (typeof text !== 'string' || !text.trim() || text.length > 2700) throw new Error('invalid_plan_reply');
     if (!task.groupPlan) throw new Error('not_group_task');
-    if (terminal.has(task.state)) throw new Error('task_finished');
+    if (task.state === 'completed' || task.state === 'cancelled') throw new Error('task_finished');
+    if (task.state === 'failed') {
+      delete task.error;
+      if (task.metrics) { delete task.metrics.endedAt; delete task.metrics.result; }
+    }
     const plan = task.groupPlan;
     const round = plan.rounds.at(-1);
     if (['awaiting_details', 'awaiting_approval'].includes(task.state) && round) {

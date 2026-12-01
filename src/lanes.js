@@ -231,6 +231,12 @@
     }
     if (task.plan?.approved) add({ role: 'claude', kind: 'checkpoint', label: '方案确认',
       detail: '你确认了第 ' + task.plan.approved + ' 版', meta: steps.length + ' 步', state: 'completed', at: planAt + 1 });
+    const roundAnswer = [...(task.plan?.rounds || [])].reverse().find((r) => r?.answer)?.answer;
+    const directAnswer = task.answer || roundAnswer || '';
+    if (directAnswer && !steps.length) {
+      add({ role: 'claude', kind: 'commit', label: '组长答复', at: time(task.updatedAt) || planAt + 2,
+        model: task.leadModel || '', state: 'completed', summary: String(directAnswer).replace(/\s+/g, ' ').trim() });
+    }
 
     // Steps in execution order: started steps first by start time, queued steps keep the plan's order.
     const ordered = steps.map((step, index) => ({ step, index, at: startOf(step) }))
