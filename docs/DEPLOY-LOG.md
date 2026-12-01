@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 11:40（北京时间）· 0.7.0：故障修复助手（修复 AI 以 agentdesk 用户在受限沙盒里修复并重试）
+
+- 内容：单聊和转交故障上报（agentdesk-cli incident / incident-status / incident-resolved → repair-spool → 采集器）；修复服务 orchestrator/repair.js（root 服务 agentdesk-repair，用 systemd-run 起修复沙盒）；群聊 repair_state / repair_retry；客户端「AI 正在修复…」动画、外观里的自动修复开关、pc-repair 隐藏执行；agentdesk-repairs show / undo / export。按用户要求修复 AI 不用 root，改为 agentdesk 用户加管理员操作清单（见 docs/REPAIR-ASSISTANT.md 第 0 节）。同时清理无用代码（群聊「已结束」机制、清空全部群聊、引用点击分支、4 个未用函数）。
+- 验证：npm test 704 项 `# fail 0`（7 跳过）；ops/repair-incidents unittest OK；CI 和 release.yml 手动试打包三平台全绿。
+- VPS2 部署（排空 → 安装 → 重启 → 解除维护）：线上 adapters.js、mcp.js 含尚未合入 main 的 WeChat 远程工具等改动，所以没用 install-ubuntu.sh，只复制 scheduler.js、agentdesk-cli.js、repair.js（备份 *.bak-20261201-0.7.0）；运行 ops/repair-incidents/install-repair.sh（采集器、agentdesk-repair 服务、/repair 挂载点、repair-spool / repair-status、/etc/agentdesk-orchestrator/repair.json）。采集器首次扫描完成记录库升级。
+- VPS2 真机验证（与真实修复相同的 unitArgs，AI 换成检查脚本）：身份 uid 997（agentdesk）、CapEff 全 0；mac 设备目录可读写，win3 / lenovo / windows 拒绝；Claude、Grok 登录令牌拒绝，只有所用的 Codex 令牌可读；/etc/agentdesk-orchestrator/config.json、/root/.ssh、修复记录库拒绝；写 /etc 和主控根目录失败；直连 1.1.1.1:443 超时、直连 api.anthropic.com 无法解析；经代理 CONNECT api.anthropic.com、chatgpt.com 为 200，example.com、github.com 为 403，curl 经代理到 Anthropic 得到 HTTP 404（已到达接口）、到 example.com 失败。
+- 回滚：systemctl disable --now agentdesk-repair；拷回 scheduler.js、agentdesk-cli.js 的 .bak-20261201-0.7.0 并重启主控；/usr/local/sbin/agentdesk-repairs 拷回 .bak-20261201-0.7.0；客户端装回 0.6.0。修复做过的系统改动用 agentdesk-repairs undo <编号> 还原。
+
 ## 2026-12-01 · 0.6.0 发布后的服务端群聊托管
 
 - 仅更新 scheduler.js。群聊快照的自动恢复用尽后，组长做一次只读排查，结果留在同一任务；冷却期结束可再续跑一次。用户回复、取消及写入审批沿用原流程。
