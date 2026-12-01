@@ -39,6 +39,7 @@ window.__groupReady = (async () => {
   };
   const triageNames = { retry: '重试', rework: '返工', accept_with_risk: '有风险接受', fail: '终止', unknown: '无法判断' };
   const details = {
+    direct_edit_not_written: '「直接改」模式下这一步没有在你电脑上写入任何文件，没完成要做的修改。',
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
     planning_started: '开始制定计划',
     plan_questions: '组长正在等待你的回答。',

@@ -2,6 +2,18 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 10:30（北京时间）· 0.5.26：群聊「直接改」真正可写；组员按需读取有工具；主控 TasksMax 128→2048
+
+- 起因：Mac 验收第 6 项「直接改」不通过（任务 63142c06）：Codex 工具调用 code-mode host transport failed（日志 failed to spawn thread EAGAIN）、Grok cli_tool_permission_required、app.js 未改但步骤显示完成。
+- 原因与修复：
+  1. 主控 systemd TasksMax=128（线程计入），多成员并发时 Codex 开不出线程。已 systemctl set-property TasksMax=2048（/etc/systemd/system.control/…/50-TasksMax.conf，无需重启），仓库 service 模板和 OPERATIONS.md 同步。
+  2. 0.5.24 的 plan.live 模式下有家目录挂载时步骤不给 MCP，Grok 调本机工具无授权被拒；「直接改」组员也没有写工具。现在 live 步骤一律给 MCP。
+  3. Bridge 禁止通过 root computer 写项目内部（project_write_denied）。新增 directProject 标记（scheduler 仅对 editMode=direct 的改文件步骤设置 → service 透传 → windows.js 仅允许写项目文件夹内且工作区 write:true）；无标记时规则不变。
+  4. 「直接改」改文件步骤无成功写入回执 → direct_edit_not_written（不再假完成）；direct 步骤不从 VPS2 工作目录生成补丁。git_project_check 回传项目路径给组员提示。
+- 验证：npm test 694 项全部通过（7 跳过），新增 Bridge directProject 用例和 direct 无写入用例；Grok MCPTool 规则单独实测可用。
+- VPS2：scheduler.js、service.js、windows.js 已复制并重启（备份 *.bak-20261201-direct）。Mac Bridge 副本待 Mac 上线后同步。
+- 回滚：拷回备份；客户端装回 0.5.25；TasksMax 删 50-TasksMax.conf 后 daemon-reload。
+
 ## 2026-12-01 00:50（北京时间）· 0.5.25：单个群聊清空；修复清空后的消息又出现
 
 - 起因：Mac 上清空 agentdesk 群聊后，一条测试消息反复出现。原因：内存里的记录在服务端不再列出时不会被截止时间过滤，定时刷新 persist() 又写回本地；启动时 addGroup() 恢复本地保存的记录也不看截止时间。

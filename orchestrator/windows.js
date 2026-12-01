@@ -342,6 +342,19 @@ class WindowsOperations {
       }
       return this.readTarget(await locate(body.path, { directory: true }), body, readRoot, inProject);
     }
+    // 直接改: a changing step writes the project's own files on this computer, like a single chat. Only inside the
+    // project folder and only for a workspace configured writable; everything else keeps the rules below.
+    if (kind === 'file.write' && body.root === 'computer' && body.directProject === true) {
+      if (workspace.write !== true || body.anyFolder !== true) throw new Error('project_write_denied: this workspace is not writable');
+      const project = await fs.realpath(workspace.root);
+      const place = (filename, options = {}) => this.anyWritePath(project, filename, { ...options, inProject: true });
+      if (body.operation === 'write_batch') return writeBatch(body.items, place);
+      if (body.operation === 'edit') {
+        const result = await editFile(body, place);
+        return { ...result, type: 'file', size: result.bytes };
+      }
+      return this.writeAnywhere(taskId, project, body, place);
+    }
     if (kind === 'file.write' && body.root === 'computer') {
       // Writing in any folder needs both switches on this computer (readAnyFolder and writeAnyFolder) and the
       // orchestrator's anyFolder mark, which it only sets for steps that change files.
@@ -639,7 +652,7 @@ class WindowsOperations {
     for (const grant of this.store.all('grants')) if (grant.taskId === taskId) this.store.delete('grants', grant.id);
   }
 
-  async anyWritePath(project, value, { existing = false } = {}) {
+  async anyWritePath(project, value, { existing = false, inProject = false } = {}) {
       if (typeof value !== 'string' || value.length > 1024 || /[\x00-\x1f]/.test(value)) throw new Error('invalid_path');
       let requested = value;
       if (/^~[\\/]/.test(requested)) requested = path.join(HOME, requested.slice(2));
@@ -648,7 +661,13 @@ class WindowsOperations {
       allowedAnywhere(target);
       if (/^\.{1,2}$/.test(path.basename(target))) throw new Error('invalid_path');
       const relative = path.relative(project, target);
-      if (relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))) {
+      const inside = relative !== '' && !relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative);
+      // 直接改 (the person chose it, the orchestrator marks the step): only inside the project folder.
+      if (inProject) {
+        if (!inside) throw new Error('path_not_in_project');
+        return target;
+      }
+      if (relative === '' || inside) {
         throw new Error('project_write_denied: change project files in the task workspace; they are applied as a reviewed patch');
       }
       return target;
@@ -932,7 +951,8 @@ class WindowsOperations {
     if (body.operation === 'git_baseline') return this.baseline(root, controller.signal);
     // Group chat asks before planning whether the project can be snapshotted; the two writes below run only after
     // the person clicked 「初始化项目」 / 「安装 Git」 in the group (VPS2 sends confirmed: true).
-    if (body.operation === 'git_project_check') return this.projectGitState(root, controller.signal, body.fresh === true);
+    // The folder goes along: steps that read or change the project on this computer need its path.
+    if (body.operation === 'git_project_check') return { ...(await this.projectGitState(root, controller.signal, body.fresh === true)), root };
     if (body.operation === 'git_init_project') {
       if (body.confirmed !== true) throw new Error('command_not_authorized');
       if (!workspace.write) throw new Error('workspace_write_denied');

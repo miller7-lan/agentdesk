@@ -2120,7 +2120,9 @@ event(task, state, detail) {
     const local = this.stepAccess(task, step, grantedTools);
     const localTools = local.localTools || (task.snapshot ? grantedTools || step.localTools || (leadDuty || (!step.write && !mount) ? 'files' : undefined) : undefined);
     prompt += this.accessNote(local);
-    const mcp = bridgeTools && (task.snapshot ? Boolean(localTools) : access.mcp === 'always' || !mount || granted.size > 0)
+    // Without a snapshot (reading on the computer, direct changes) the file tools are how a step reaches the project:
+    // the home mount only reads, so every step gets them.
+    const mcp = bridgeTools && (task.snapshot ? Boolean(localTools) : task.groupPlan?.live || access.mcp === 'always' || !mount || granted.size > 0)
       ? this.config.mcp : undefined;
     if (mount) prompt += mountNote(mount, Boolean(step.write), Boolean(mcp), Boolean(task.snapshot));
     // A plan run without a snapshot: the project is on the person's computer, read (and, when they chose direct
@@ -2148,6 +2150,8 @@ event(task, state, detail) {
       localTools,
       anyCommand: Boolean(local.anyCommand), localCopy: Boolean(local.localCopy), envFix: Boolean(local.envFix),
       credentialSandbox: Boolean(local.credentialSandbox), backupOutside: Boolean(local.backupOutside), liveProject: Boolean(local.liveProject),
+      // 直接改: this changing step may write inside the project folder on the computer (the Bridge checks the folder).
+      directProject: Boolean(task.groupPlan?.live && task.editMode === 'direct' && step.write && !readOnlyMode(task.mode) && !step.id.startsWith('group-planner')),
       deliveryTarget: step.deliveryTarget, localDrives: step.localDrives,
       fileIntent: step.fileIntent, intentPath: step.intentPath, intentDestination: step.intentDestination,
       currentPlan: () => task.fileRevision === fileRevision && !stepSignal.aborted,
@@ -2441,10 +2445,11 @@ event(task, state, detail) {
       if (error.remoteConfirmed && /unsupported|not_authorized/.test(error.message)) return { ready: true, legacy: true };
       throw error;
     }
-    if (!state?.git) return { ready: false, status: 'git_missing' };
-    if (state.insideOtherRepo) return { ready: false, status: 'project_inside_other_repo' };
-    if (!state.repo || !state.hasCommit) return { ready: false, status: 'project_not_git', files: state.files, tooLarge: state.tooLarge === true };
-    return { ready: true };
+    const where = typeof state?.root === 'string' && state.root.length < 1024 ? { root: state.root } : {};
+    if (!state?.git) return { ready: false, status: 'git_missing', ...where };
+    if (state.insideOtherRepo) return { ready: false, status: 'project_inside_other_repo', ...where };
+    if (!state.repo || !state.hasCommit) return { ready: false, status: 'project_not_git', files: state.files, tooLarge: state.tooLarge === true, ...where };
+    return { ready: true, ...where };
   }
 
   // The person answered the 「初始化项目」/「安装 Git」 question: do it on their computer, then plan again.
@@ -3198,6 +3203,13 @@ event(task, state, detail) {
         signal.throwIfAborted();
         await this.collectDeliveries(task, step);
         if (step.writeFailure) throw new Error(step.writeFailure);
+        // Direct changes: a changing step that wrote nothing on the computer did not do its work, whatever it says;
+        // the lead hears so (handover) instead of the step showing as done.
+        const direct = Boolean(task.groupPlan?.live && task.editMode === 'direct' && step.write);
+        if (direct && !readonlyStep) {
+          const rows = await readReceipts(path.join(this.config.stateDir, 'logs', task.id, step.id + '.receipts.jsonl'));
+          if (!rows.some((row) => row.ok && row.phase !== 'pending')) throw new Error('direct_edit_not_written');
+        }
         step.output = output;
         const verdict = ['review', 'accept'].includes(step.capability) ? parseReviewVerdict(output) : null;
         if (verdict) step.verdict = verdict;
@@ -3206,6 +3218,9 @@ event(task, state, detail) {
           // The writer's patch belongs to the writer step; a review must not claim it.
           step.paths = [];
           if (sharedWriter) step.reviewedStep = sharedWriter.id;
+        } else if (direct) {
+          // The changes are on the computer already; this working folder holds no copy of the project to patch from.
+          step.paths = [];
         } else {
           const { paths, patch } = await patchFor(folder, task.base, signal);
           if (!step.write && paths.length) throw new Error('readonly_step_changed_files');

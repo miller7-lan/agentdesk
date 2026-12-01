@@ -273,3 +273,45 @@ test('the snapshot leaves large new files out (the lead reads them on demand) an
   assert.match(patch, /note\.md/);
   assert.doesNotMatch(patch, /pdf/);
 });
+
+test('direct changes: the member gets the file tools, and a step that wrote nothing on the computer is not done', { skip: !gitAvailable }, async (t) => {
+  const seen = [];
+  const { scheduler } = setup(t, [
+    JSON.stringify({ summary: '直接改', steps: [{ id: 'edit', capability: 'implement', prompt: 'edit app.js', role: 'codex' }] }),
+    ({ mcp, prompt }) => { seen.push({ mcp: Boolean(mcp), prompt }); return { output: '已修改 app.js' }; },
+  ], (body) => {
+    if (body.operation === 'git_project_check') return { git: '2.45', repo: true, hasCommit: true };
+    throw new Error('unexpected ' + body.operation);
+  });
+  const task = scheduler.submit(randomUUID(), { workspace: 'win', prompt: '改 app.js', editMode: 'direct', approval: 'auto', autoHandover: false }, true);
+  await scheduler.run(task, signal());
+  await scheduler.run(task, signal());
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].mcp, true, 'the file tools are there to change the project on the computer');
+  assert.match(seen[0].prompt, /change the files in that project folder yourself/);
+  const step = task.steps.find((item) => item.id === 'edit');
+  assert.notEqual(step.state, 'completed');
+  assert.match(String(step.error), /direct_edit_not_written/);
+});
+
+test('直接改 on the Bridge: inside the project only, only with the mark, only in a writable workspace', async (t) => {
+  const { WindowsOperations } = require('../orchestrator/windows');
+  const base = tempDir(t, 'ad-direct-');
+  const project = path.join(base, 'project');
+  fs.mkdirSync(project);
+  fs.writeFileSync(path.join(project, 'app.js'), 'export const answer = 1;\n');
+  const make = (write) => new WindowsOperations({ store: new Store(':memory:'),
+    config: { stateDir: path.join(base, 'bridge-' + write), readAnyFolder: true, writeAnyFolder: true, workspaces: { w: { root: project, write } } } });
+  const call = (bridge, { path: target, content, version = null, ...rest }) => bridge.call({ task_id: randomUUID(), kind: 'file.write', id: randomUUID(),
+    body: { workspace: 'w', root: 'computer', anyFolder: true, operation: 'write_batch', items: [{ path: target, version, content, encoding: 'utf8' }], ...rest } })
+    .then((value) => { const failed = value.results?.find((item) => item.status !== 'written'); if (failed) throw new Error(failed.error); return value; });
+  const bridge = make(true);
+  const file = path.join(project, 'app.js');
+  const current = await bridge.call({ task_id: randomUUID(), kind: 'file.read', id: randomUUID(),
+    body: { workspace: 'w', root: 'computer', anyFolder: true, operation: 'stat', path: file } });
+  await call(bridge, { path: file, content: 'export const answer = 3420;\n', version: current.version, directProject: true });
+  assert.equal(fs.readFileSync(file, 'utf8'), 'export const answer = 3420;\n');
+  await assert.rejects(call(bridge, { path: path.join(base, 'outside.txt'), content: 'x', directProject: true }), /path_not_in_project/);
+  await assert.rejects(call(bridge, { path: path.join(project, 'new.txt'), content: 'x' }), /project_write_denied/, 'without the mark the project is changed by patch only');
+  await assert.rejects(call(make(false), { path: path.join(project, 'new.txt'), content: 'x', directProject: true }), /project_write_denied/);
+});

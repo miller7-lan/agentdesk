@@ -415,7 +415,7 @@ function start(config) {
             return result;
           };
           const target = { stepId: scope.stepId, workspace: scope.workspace, root: 'computer', anyFolder: true, path: frame.path,
-            ...(scope.backupOutside && { backup: true }) };
+            ...(scope.backupOutside && { backup: true }), ...(scope.directProject && { directProject: true }) };
           if (frame.operation === 'write_batch') {
             validateFileBatch(frame.items, true);
             value = await mutate({ ...target, operation: 'write_batch', items: frame.items });

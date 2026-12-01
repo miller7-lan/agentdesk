@@ -368,7 +368,7 @@ systemctl show agentdesk-orchestrator -p MemoryCurrent -p MemoryPeak -p NRestart
 
 ```sh
 sudo systemd-run --wait --pipe --uid=agentdesk --gid=agentdesk \
-  -p MemoryHigh=2500M -p MemoryMax=3G -p TasksMax=128 \
+  -p MemoryHigh=2500M -p MemoryMax=3G -p TasksMax=2048 \
   /opt/agentdesk-orchestrator/node /opt/agentdesk-orchestrator/smoke.js /etc/agentdesk-orchestrator/config.json
 ```
 
