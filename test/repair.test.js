@@ -12,6 +12,8 @@ const { incidentRecord, untrustedText } = require('../orchestrator/agentdesk-cli
 const { createPcBridge, repairBlocked } = require('../orchestrator/pc-bridge');
 
 const tempDir = (t, prefix) => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+// The repair service and its sandbox run on VPS2 (Linux); these use its paths and a POSIX shell.
+const serverOnly = process.platform === 'win32' && 'the repair service runs on VPS2 (Linux)';
 const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 
 test('only failures whose known fixes failed are repaired, once per device and reason in ten minutes, one at a time', () => {
@@ -29,7 +31,7 @@ test('only failures whose known fixes failed are repaired, once per device and r
   assert.equal(chooseIncident(rows, { at: Date.now() + 11 * 60000 }).skip.length, 0, 'after ten minutes it may be repaired again');
 });
 
-test('the sandbox hides other devices, other logins and the chat database, and keeps the AI an ordinary user', (t) => {
+test('the sandbox hides other devices, other logins and the chat database, and keeps the AI an ordinary user', { skip: serverOnly }, (t) => {
   const state = tempDir(t, 'ad-repair-state-');
   for (const dir of ['cli-chats/mac/home/claude/.claude', 'cli-chats/win3', 'cli-chats/lenovo', 'homes/claude/.claude', 'homes/codex/.codex', 'homes/grok/.grok', 'homes/grok-chat', 'direct-chat']) {
     fs.mkdirSync(path.join(state, dir), { recursive: true });
@@ -90,7 +92,7 @@ test('the proxy only reaches the allowed model APIs and package sources', async 
   assert.deepEqual(denied, ['evil.example:443', 'api.anthropic.com:22', 'evil.example']);
 });
 
-test('commands are counted: past the limit the AI is stopped and the repair is not fixed; admin actions are on a list', async (t) => {
+test('commands are counted: past the limit the AI is stopped and the repair is not fixed; admin actions are on a list', { skip: serverOnly }, async (t) => {
   const dir = tempDir(t, 'ad-repair-dir-');
   const state = tempDir(t, 'ad-repair-state-');
   fs.mkdirSync(path.join(dir, 'backup'));
@@ -113,7 +115,7 @@ test('commands are counted: past the limit the AI is stopped and the repair is n
 
   const file = path.join(state, 'cli-chats', 'mac', 'record.json');
   assert.equal((await service.handle(incident, { op: 'backup', path: file }, { dir, act, outcome })).ok, true);
-  assert.equal(fs.readFileSync(path.join(dir, 'backup', file), 'utf8'), '{"a":1}', 'kept under backup/<absolute path> for undo');
+  assert.equal(fs.readFileSync(path.join(dir, 'backup', fs.realpathSync(file)), 'utf8'), '{"a":1}', 'kept under backup/<absolute path> for undo');
   assert.equal((await service.handle(incident, { op: 'backup', path: '/home/someone/.bashrc' }, { dir, act, outcome })).ok, false);
 });
 
@@ -131,7 +133,7 @@ test('a client report keeps the device of the SSH key and only fixed fields; the
   assert.equal(untrustedText('a\u0000b\nc'), 'ab\nc');
 });
 
-test('the person\'s computer: nothing runs while automatic repair is not allowed; never near projects, browsers or keys', async (t) => {
+test('the person\'s computer: nothing runs while automatic repair is not allowed; never near projects, browsers or keys', { skip: serverOnly }, async (t) => {
   const run = async (allow, command, roots = []) => {
     const replies = [];
     const fake = new EventEmitter();

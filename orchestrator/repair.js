@@ -527,16 +527,19 @@ class RepairService {
   // A copy of the file as it is now, kept by this service (backup/<absolute path>) for `agentdesk-repairs undo`.
   backup(incident, target, dir, act) {
     const file = path.resolve('/', String(target || ''));
-    const allowed = [path.join(this.state, 'cli-chats', incident.device) + '/', path.join(this.state, 'homes') + '/', '/etc/', '/usr/local/'];
+    // Compared on real paths on both sides (a state folder behind a symlink, such as /var → /private/var on a Mac).
+    const real = (folder) => { try { return fs.realpathSync(folder); } catch { return folder; } };
+    const allowed = [...new Set([path.join(this.state, 'cli-chats', incident.device), path.join(this.state, 'homes'), '/etc', '/usr/local']
+      .flatMap((folder) => [folder, real(folder)]))].map((folder) => folder + '/');
     if (!allowed.some((prefix) => file.startsWith(prefix))) return { ok: false, error: '只能备份这台设备的目录、CLI 家目录、/etc 和 /usr/local 里的文件' };
-    let real;
-    try { real = fs.realpathSync(file); } catch { act({ backup: file, missing: true }); return { ok: true, text: '文件不存在，无需备份' }; }
-    if (!allowed.some((prefix) => real.startsWith(prefix)) || !fs.statSync(real).isFile()) return { ok: false, error: '不是允许位置的普通文件' };
-    const copy = path.join(dir, 'backup', real);
+    let resolved;
+    try { resolved = fs.realpathSync(file); } catch { act({ backup: file, missing: true }); return { ok: true, text: '文件不存在，无需备份' }; }
+    if (!allowed.some((prefix) => resolved.startsWith(prefix)) || !fs.statSync(resolved).isFile()) return { ok: false, error: '不是允许位置的普通文件' };
+    const copy = path.join(dir, 'backup', resolved);
     fs.mkdirSync(path.dirname(copy), { recursive: true, mode: 0o700 });
-    fs.copyFileSync(real, copy);
-    act({ backup: real });
-    return { ok: true, text: '已备份 ' + real };
+    fs.copyFileSync(resolved, copy);
+    act({ backup: resolved });
+    return { ok: true, text: '已备份 ' + resolved };
   }
 
   // A command on the person's computer, in a hidden terminal (pc-bridge.js), only if they allowed automatic repairs.
