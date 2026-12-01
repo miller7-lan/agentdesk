@@ -811,7 +811,13 @@ class WindowsOperations {
       let seeded = false;
       try {
         const own = (await command(['rev-parse', '--git-path', 'index'], plain)).trim();
-        await fs.copyFile(path.resolve(root, own), env.GIT_INDEX_FILE);
+        const index = path.resolve(root, own);
+        const before = await fs.stat(index);
+        await fs.copyFile(index, env.GIT_INDEX_FILE);
+        // Git checks same-timestamp entries against the index timestamp. A newly dated copy
+        // could hide a same-size edit made just after staging, especially on macOS.
+        const indexTime = Math.floor(before.mtimeMs / 1000);
+        await fs.utimes(env.GIT_INDEX_FILE, indexTime, indexTime);
         seeded = true;
       } catch { /* no index yet */ }
       let staged = false;
