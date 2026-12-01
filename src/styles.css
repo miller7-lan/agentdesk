@@ -732,3 +732,27 @@ dialog.stage-picker, dialog.stage-editor { width: min(640px, 92vw); max-width: n
 #nativeHandoffDialog .handoff-status:empty { display: none; }
 #nativeHandoffDialog .handoff-status.warn { color: var(--warn, #d97706); }
 #nativeHandoffDialog .handoff-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* 外观面板里的分组标题（「其他」：自动修复开关） */
+.appearance-section { margin: 14px 0 2px; font-size: 12px; font-weight: 600; color: var(--muted, #8a93a0); letter-spacing: .04em; }
+.appearance-row.appearance-check { grid-template-columns: minmax(0, 1fr) auto; }
+.appearance-row.appearance-check > span { color: var(--text); }
+
+/* 「AI 正在修复…」（0.7.0）：单聊封面卡片和群聊任务上的修复动画 */
+@keyframes agentdesk-repair-spin { to { transform: rotate(360deg); } }
+@keyframes agentdesk-repair-breathe { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+.native-cli-cover.repairing .native-cli-card-avatar { position: relative; }
+.native-cli-cover.repairing .native-cli-card-avatar::after {
+  content: ''; position: absolute; inset: -6px; border-radius: 50%;
+  border: 2px solid transparent; border-top-color: var(--accent, #67d4be); border-right-color: var(--accent, #67d4be);
+  animation: agentdesk-repair-spin 1.1s linear infinite;
+}
+.native-cli-cover.repairing h2 { animation: agentdesk-repair-breathe 1.8s ease-in-out infinite; }
+.group-repairing { display: inline-flex; align-items: center; gap: 6px; animation: agentdesk-repair-breathe 1.8s ease-in-out infinite; }
+.group-repairing::before {
+  content: ''; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--accent, #67d4be); border-right-color: transparent; animation: agentdesk-repair-spin 1s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .native-cli-cover.repairing .native-cli-card-avatar::after, .native-cli-cover.repairing h2, .group-repairing, .group-repairing::before { animation: none; }
+}

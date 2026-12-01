@@ -1,0 +1,18 @@
+[Unit]
+Description=AgentDesk repair assistant (repairs basic functions after the known fixes failed)
+After=network-online.target agentdesk-orchestrator.service
+Wants=network-online.target
+
+[Service]
+# Root: it creates the repair AI's sandbox (systemd-run, as the agentdesk user) and carries out the fixed list of
+# administrator actions the AI may ask for. It never runs the AI's text itself.
+ExecStart=/opt/agentdesk-orchestrator/node /opt/agentdesk-orchestrator/repair.js
+Restart=on-failure
+RestartSec=10
+UMask=0077
+StateDirectory=agentdesk-repairs
+StateDirectoryMode=0700
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -62,9 +62,10 @@ function environment(value) {
 // ~/.agentdesk (the Bridge's SSH key to VPS2), the app's data folder (the native-chat worker key) and any extra
 // folder the caller names. No task needs them, and with them a model could act as this computer towards VPS2.
 // `strict: true` also closes the credential folders the read-only mount hides (sftp-readonly HIDDEN) and the keychain.
-function macSandboxProfile({ home = os.homedir(), extra = [], strict = false } = {}) {
+// own: false keeps AgentDesk's own folders open (a repair may need to regenerate AgentDesk's key); extra stays closed.
+function macSandboxProfile({ home = os.homedir(), extra = [], strict = false, own: closeOwn = true } = {}) {
   const quote = (value) => '"' + String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"';
-  const own = [path.posix.join(home, '.agentdesk'), path.posix.join(home, 'Library', 'Application Support', 'AgentDesk'), ...extra];
+  const own = [...(closeOwn ? [path.posix.join(home, '.agentdesk'), path.posix.join(home, 'Library', 'Application Support', 'AgentDesk')] : []), ...extra];
   const folders = strict ? [...HIDDEN.map((entry) => path.posix.join(home, entry)), ...own] : own;
   return ['(version 1)', '(allow default)',
     '(deny file-read* file-write* ' + folders.map((folder) => '(subpath ' + quote(folder) + ')').join(' ') + ')',

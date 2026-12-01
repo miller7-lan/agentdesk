@@ -4478,6 +4478,21 @@ event(task, state, detail) {
       if (typeof body.stepId !== 'string' || !/^[\w-]{1,64}$/.test(body.stepId)) throw new Error('invalid_step');
       return this.stopStep(task, body.stepId);
     }
+    // The repair service (root, admin socket only): what the group sees while it repairs, and the retry afterwards.
+    if (body.operation === 'repair_state' && route === 'admin') {
+      const detail = { repairing: 'repair_running', retry: 'repair_running', fixed: 'repair_fixed', unfixed: 'repair_unfixed' }[body.state];
+      if (!detail) throw new Error('invalid_repair_state');
+      this.save(task, task.state, detail);
+      return this.status(task.id);
+    }
+    if (body.operation === 'repair_retry' && route === 'admin') {
+      // Like answering 「好了」 after the snapshot failed: the snapshot is taken again, then the original step.
+      const round = task.groupPlan?.rounds?.at(-1);
+      if (task.state !== 'awaiting_details' || !round?.failed) throw new Error('repair_retry_not_applicable');
+      const answer = this.updatePlan(task, { operation: 'plan_reply', revision: round.revision, reply: '（自动修复后重试）' });
+      this.pump();
+      return answer;
+    }
     if (body.operation === 'continue_review') {
       if (!owner) throw new Error('task_access_denied');
       return this.continueReview(task, body.reply);

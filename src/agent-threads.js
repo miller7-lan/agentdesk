@@ -30,7 +30,6 @@ window.__agentThreadsReady = (async () => {
   const modelKey = (model) => model ? '@' + String(model).replace(/[^\w.-]/g, '_') : '';
   const threadId = (group, role, model) => 'A:' + group + ':' + role + modelKey(model);
   const taskThreadId = (group, role, taskId, model) => threadId(group, role, model) + ':' + taskId;
-  const stepThreadId = (group, role, taskId, stepId, model) => taskThreadId(group, role, taskId, model) + ':' + stepId;
   const modelName = (model) => model ? (window.AgentDeskLanes?.modelShort?.(model) || model) : '';
   const projectOf = (group) => G.projectOf ? G.projectOf(group) : group;
   const threads = () => D.sessions.filter((s) => s.agentThread);

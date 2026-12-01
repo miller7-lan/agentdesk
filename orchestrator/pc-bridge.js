@@ -79,8 +79,27 @@ function shellSetup(platform) {
 
 // protection: { get() → boolean, set(on), profile() → sandbox profile } — the panel's 保护 switch (Mac): new terminals
 // run inside it (AgentDesk's own keys hidden; tools that sandbox themselves fail there). Absent where unsupported.
+// The parts of a computer a repair never touches; the name of the first one a command mentions, or ''.
+const REPAIR_NEVER = [...require('./sftp-readonly').HIDDEN.filter((entry) => !['.codex', '.claude', '.claude.json', '.grok', '.gemini', '.antigravity'].includes(entry))];
+function repairBlocked(command, { roots = [], home = os.homedir() } = {}) {
+  const text = String(command).replace(/\\/g, '/').toLowerCase();
+  const homeText = String(home).replace(/\\/g, '/').toLowerCase();
+  for (const entry of REPAIR_NEVER) {
+    const name = entry.toLowerCase();
+    if (text.includes('/' + name) || text.includes('~/' + name) || text.includes(homeText + '/' + name) || (name.startsWith('.') && new RegExp('(^|[\\s"\'=])' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(/|\\s|$)').test(text))) {
+      return entry;
+    }
+  }
+  for (const root of roots) {
+    const value = String(root || '').replace(/\\/g, '/').toLowerCase().replace(/\/$/, '');
+    if (value.length > 3 && text.includes(value)) return '项目文件夹 ' + root;
+  }
+  return '';
+}
+
 function createPcBridge({ spawnBridge, platform = process.platform, profile, protection = null, onTerminalEvent = () => {}, now = Date.now,
-  pty, retry = RETRY, shell = platform === 'win32' ? 'powershell' : 'zsh' } = {}) {
+  pty, retry = RETRY, shell = platform === 'win32' ? 'powershell' : 'zsh',
+  repairConsent = async () => false, repairProfile = () => undefined, protectedRoots = () => [], home = os.homedir() } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-pc-'));
   const terminals = new TerminalSessions({ ...(pty ? { pty } : {}), now,
     profile: () => (protection?.get() ? protection.profile() : profile?.()),
@@ -232,6 +251,33 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     gitRuns.set(message.id, child);
   }
 
+  // A repair command from VPS2's repair assistant (0.7.0): run hidden — never in a chat's shared terminal — and only
+  // if the person allowed automatic repair of this computer (asked once, then remembered). Never near the projects'
+  // files, browser and password-manager data, or SSH keys other than AgentDesk's: on a Mac a sandbox profile closes
+  // them; everywhere a command naming them is refused before it runs.
+  async function repair(message) {
+    const command = typeof message.command === 'string' ? message.command.trim() : '';
+    if (!command) { answer(message.id, { type: 'done', code: 2, text: 'repair: 空命令' }); return; }
+    let allowed = false;
+    try { allowed = await repairConsent(); } catch {}
+    if (!allowed) { answer(message.id, { type: 'done', code: 77, text: '用户没有允许 AgentDesk 自动修复这台电脑。' }); return; }
+    const blocked = repairBlocked(command, { roots: protectedRoots(), home });
+    if (blocked) { answer(message.id, { type: 'done', code: 78, text: `repair: 不能碰 ${blocked}（项目文件、浏览器和密码数据、AgentDesk 以外的钥匙）` }); return; }
+    const sandbox = platform === 'darwin' ? repairProfile() : undefined;
+    const [file, args] = platform === 'win32'
+      ? ['powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command]]
+      : platform === 'darwin' ? (sandbox ? ['/usr/bin/sandbox-exec', ['-p', sandbox, '/bin/zsh', '-l', '-c', command]] : ['/bin/zsh', ['-l', '-c', command]])
+        : ['/bin/sh', ['-c', command]];   // Linux: tests only
+    const child = execFile(file, args, { cwd: fs.existsSync(home) ? home : os.tmpdir(), timeout: Math.min(Number(message.timeout) || 240, 600) * 1000, maxBuffer: 1024 * 1024,
+      windowsHide: true, encoding: 'utf8', env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } }, (error, stdout, stderr) => {
+      gitRuns.delete(message.id);
+      const code = error ? (Number.isInteger(error.code) ? error.code : error.killed ? 124 : 1) : 0;
+      answer(message.id, { type: 'done', code, text: (String(stdout || '') + String(stderr || '')).slice(-8000) });
+    });
+    child.stdin?.end();
+    gitRuns.set(message.id, child);
+  }
+
   function cancel(id) {
     const child = gitRuns.get(id);
     if (child) { gitRuns.delete(id); try { child.kill(); } catch {} }
@@ -269,6 +315,7 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
     try {
       if (message.op === 'ready' || message.op === 'ping') { attempt = 0; return; }
       if (message.op === 'cancel') { cancel(message.id); return; }
+      if (message.op === 'repair') { repair(message); return; }
       if (!/^(claude|codex|grok|antigravity):[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(message.chat || '')) return;
       if (transferring.has(message.chat)) { answer(message.id, { type: 'done', code: 75, text: '单聊正在转交' }); return; }
       if (message.op === 'git') { git(message); return; }
@@ -357,4 +404,4 @@ function createPcBridge({ spawnBridge, platform = process.platform, profile, pro
   };
 }
 
-module.exports = { createPcBridge, scripts, shellSetup, strip, colorOf };
+module.exports = { createPcBridge, scripts, shellSetup, strip, colorOf, repairBlocked };

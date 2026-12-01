@@ -248,7 +248,8 @@
     clearTimeout(receiptTimer);
     receiptTimer = null;
     if (!conv || !localStorage.getItem('cli-handoff:' + conv.chatId) || readAck(conv.chatId)) return;
-    const delays = [3500, 5000, 6000, 8000, 10000, 12000, 15000, 20000];
+    // About three and a half minutes in all: not confirmed by then, the handoff goes to the repair assistant.
+    const delays = [3500, 5000, 6000, 8000, 10000, 12000, 15000, 20000, 30000, 30000, 30000, 30000];
     let step = 0;
     const targetId = conv.chatId;
     const fields = { provider: conv.provider, chatId: targetId, projectId: conv.projectId };
@@ -264,9 +265,93 @@
       } catch {}
       if (step < delays.length && conversation()?.chatId === targetId) {
         receiptTimer = setTimeout(tick, delays[step++]);
+      } else if (step >= delays.length && conversation()?.chatId === targetId && !readAck(targetId)) {
+        beginRepair(conv, 'handoff_unacked', '');
       }
     };
     receiptTimer = setTimeout(tick, delays[step++]);
+  }
+
+  // ---------- automatic repair (0.7.0) ----------
+  // A CLI chat that would not open (after AgentDesk's own retries), or a handoff that was not confirmed, goes to the
+  // repair assistant on VPS2. Meanwhile the chat shows 「AI 正在修复…」; when the assistant asks, the chat is opened
+  // again here and the result goes back. Fixed: it simply continues. Not fixed: a short note and 「重试」. No details.
+  const repairs = new Map();      // chatId -> { state: 'repairing' | 'unfixed', reason, conv, retry, polls, timer }
+  function beginRepair(conv, reason, error, exitCode) {
+    if (!conv || repairs.has(conv.chatId)) return;
+    const fields = { reason, chatId: conv.chatId, projectId: conv.projectId, untrusted: String(error || ''), ...(Number.isInteger(exitCode) && { exitCode }) };
+    call('incident', fields).then(() => {
+      if (repairs.has(conv.chatId)) return;
+      repairs.set(conv.chatId, { state: 'repairing', reason, conv, retry: null, polls: 0, timer: null });
+      if (conversation()?.chatId === conv.chatId) render();
+      pollRepair(conv.chatId);
+    }).catch(() => {});             // a VPS2 without the repair assistant: the usual failure card stays
+  }
+  function pollRepair(chatId) {
+    const entry = repairs.get(chatId);
+    if (!entry || entry.state !== 'repairing') return;
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(async () => {
+      if (repairs.get(chatId) !== entry) return;
+      let status = null;
+      try { status = await call('incident-status', { chatId }); } catch {}
+      if (repairs.get(chatId) !== entry) return;
+      const state = status?.state || 'none';
+      if (state === 'none' && ++entry.polls > 24) { repairs.delete(chatId); refreshIf(chatId); return; }   // no assistant answered
+      if (state === 'retry' && status.retry && status.retry !== entry.retry) {
+        entry.retry = status.retry;
+        const ok = await retryRepaired(entry).catch(() => false);
+        await call('incident-resolved', { chatId, outcome: ok ? 'ok' : 'failed' }).catch(() => {});
+      } else if (state === 'fixed') {
+        repairs.delete(chatId);
+        refreshIf(chatId, true);
+        return;
+      } else if (state === 'unfixed') {
+        entry.state = 'unfixed';
+        refreshIf(chatId);
+        return;
+      }
+      pollRepair(chatId);
+    }, 5000);
+  }
+  function refreshIf(chatId, reopen = false) {
+    if (conversation()?.chatId !== chatId) return;
+    if (reopen && current?.state !== 'ready') attach(); else render();
+  }
+  // The assistant's retry: the chat opened again (and a handoff's note sent again), then whether it really runs.
+  async function retryRepaired(entry) {
+    const { conv, reason } = entry;
+    const fields = { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: conv.chatId };
+    const before = await call('status', fields).catch(() => null);
+    if (reason.startsWith('handoff_')) {
+      try { localStorage.removeItem('cli-handoff-ack:' + conv.chatId); } catch {}
+      await call('handoff-resend', { provider: conv.provider, chatId: conv.chatId, projectId: conv.projectId }).catch(() => {});
+    }
+    if (before?.key && ['ready', 'connecting', 'reconnecting'].includes(before.state)) await call('close', { key: before.key }).catch(() => {});
+    await call('open', { ...fields, mode: wanted, cols: term?.cols || 120, rows: term?.rows || 32 });
+    for (let waited = 0; waited < 45000; waited += 1500) {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      const status = await call('status', fields).catch(() => null);
+      if (status?.state === 'ready') {
+        if (!reason.startsWith('handoff_')) { if (conversation()?.chatId === conv.chatId) attach(); return true; }
+        // A handoff counts as repaired once the new AI confirms it received the note.
+        for (let more = 0; more < 90000; more += 5000) {
+          const receipt = await call('handoff-status', { provider: conv.provider, chatId: conv.chatId, projectId: conv.projectId }).catch(() => null);
+          if (receipt?.state === 'acked') { saveAck(conv.chatId, receipt); if (conversation()?.chatId === conv.chatId) attach(); return true; }
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+        }
+        return false;
+      }
+      if (['failed', 'disconnected', 'exited', 'not_enabled'].includes(status?.state)) return false;
+    }
+    return false;
+  }
+  // The final failure of opening this chat (AgentDesk's own retries are over): reported, unless it is the
+  // assistant's own retry failing (that result goes back through incident-resolved instead).
+  function openFailed(conv) {
+    if (!conv || current?.chatId !== conv.chatId || repairs.has(conv.chatId)) return;
+    const handoff = Boolean(localStorage.getItem('cli-handoff:' + conv.chatId));
+    beginRepair(conv, handoff ? 'handoff_target_failed' : 'cli_start_failed', current.error, current.exitCode);
   }
 
   // ---------- rendering ----------
@@ -307,6 +392,19 @@
       exited: [`${name} 已退出`, '对话记录保留在 VPS2 上，重新打开会继续。', '重新打开'],
       not_enabled: ['这台电脑还没开通原生 CLI', '需要管理员在 VPS2 上为这台电脑开通一把 CLI 钥匙（只能打开 CLI，不是 root）。点下面的按钮复制这台电脑的公钥发给管理员；开通后点「重新连接」。', '复制这台电脑的公钥'],
     }[state];
+    const repair = repairs.get(conv.chatId);
+    const shownCard = repair?.state === 'repairing' ? ['AI 正在修复…', '刚才没能正常打开，AgentDesk 正在后台修复，修好后会自动继续。', '']
+      : repair?.state === 'unfixed' ? ['暂时没修好，已记录', '可以稍后点「重试」再打开。', '重试'] : card;
+    cover.classList.toggle('repairing', repair?.state === 'repairing');
+    $('#nativeCliStart').hidden = !shownCard?.[2];
+    if (shownCard !== card) {
+      cover.hidden = false;
+      $('#nativeCliCardAvatar').innerHTML = window.AgentDeskAvatars?.html(conv.provider, { size: 56, still: true }) || '';
+      $('#nativeCliCardTitle').textContent = shownCard[0];
+      $('#nativeCliCardText').textContent = shownCard[1];
+      $('#nativeCliStart').textContent = shownCard[2];
+      return;
+    }
     cover.hidden = !card || opening.has(conv.chatId);
     if (card) {
       $('#nativeCliCardAvatar').innerHTML = window.AgentDeskAvatars?.html(conv.provider, { size: 56, still: true }) || '';
@@ -378,6 +476,7 @@
     if (conversation()?.chatId !== targetId) return;
     render();
     if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); flushUploads(); }
+    else if (current.state === 'failed') openFailed(conv);
     // open can return while the connection is still being made; the files then go up on the 'ready' event.
     else if (!['connecting', 'reconnecting'].includes(current.state) && waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
   }
@@ -447,6 +546,8 @@
     if (!(event.ctrlKey && event.key === 'Tab')) event.stopPropagation();
   });
   $('#nativeCliStart').addEventListener('click', async () => {
+    const shown = conversation();
+    if (shown && repairs.get(shown.chatId)?.state === 'unfixed') { repairs.delete(shown.chatId); start(); return; }
     if (current?.state !== 'not_enabled') { start(); return; }
     try { await navigator.clipboard.writeText(await call('key')); A.toast('公钥已复制，发给管理员开通即可'); }
     catch (error) { A.toast('没能复制公钥：' + explain(error)); }
@@ -623,6 +724,7 @@
       if (event.state === 'exited' && was === 'ready') term?.write('\r\n\x1b[2m[CLI 已退出]\x1b[0m\r\n');
       render();
       if (event.state === 'ready') { watchReceipt(conversation()); flushUploads(); }
+      if (['failed', 'disconnected'].includes(event.state) && was !== 'ready') openFailed(conversation());
       if (event.state !== 'ready' && was === 'ready' && document.hidden) {
         window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
       }

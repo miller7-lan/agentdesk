@@ -177,7 +177,7 @@
           </div>
           <div class="group-head-actions">
             <div class="group-roster" id="groupRoster" aria-label="群成员"></div>
-            <button type="button" class="icon-btn group-clear" id="groupClearAll" title="清空这个群聊的记录（群聊本身和其他群聊保留）" aria-label="清空这个群聊的记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
+            <button type="button" class="icon-btn group-clear" id="groupClearRecords" title="清空这个群聊的记录（群聊本身和其他群聊保留）" aria-label="清空这个群聊的记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
           </div>
         </header>
         <div class="group-example-banner" id="groupExampleBanner" role="status" hidden><span id="groupExampleText"></span><button type="button" class="btn primary" id="groupConnect" hidden>连接到主控</button></div>
@@ -188,7 +188,6 @@
           <label><span class="visually-hidden">按成员筛选</span><select id="groupMemberFilter"><option value="">所有成员</option></select></label>
         </div>
         <div class="group-timeline" id="groupTimeline" aria-label="群聊时间线"></div>
-        <div id="groupEnded" class="group-composer" hidden><span>群聊已结束，历史记录可继续查看。</span> <button type="button" class="btn primary" id="groupStartNext">新建群聊</button></div>
         <form class="group-composer" id="groupForm">
           <div class="group-compose-box">
             <div id="groupSuggestions" class="group-suggestions" aria-label="成员和命令建议" hidden></div>
@@ -439,6 +438,10 @@
       </label>
       <label class="appearance-row"><span>开机动画</span>
         <select id="lookBoot"><option value="always">每次启动</option><option value="off">关闭</option></select>
+      </label>
+      <h3 class="appearance-section">其他</h3>
+      <label class="appearance-row appearance-check" title="基础功能出故障时，在后台修复这台电脑上的运行环境（比如安装 Git、修复权限、重新生成 AgentDesk 的钥匙）。不碰项目文件、浏览器和密码数据，也不碰 AgentDesk 以外的钥匙。"><span>允许 AgentDesk 自动修复这台电脑的环境</span>
+        <input type="checkbox" id="lookAutoRepair" />
       </label>
       <div class="appearance-actions">
         <button type="button" class="btn" id="lookReplay">立即重播</button>

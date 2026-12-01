@@ -438,6 +438,36 @@ function pcBridge(env = process.env) {
     writeJson(pidFile, { pid: process.pid, at: new Date().toISOString() });
     send({ op: 'ready' });
   });
+  // The repair service's way to this computer (0.7.0): a second socket in a folder no CLI sandbox gets (only pc/ is
+  // bound into them), for hidden repair commands; the computer runs them only if its person allowed automatic repair.
+  const repairFolder = path.join(STATE, 'cli-chats', device, 'pc-repair');
+  fs.mkdirSync(repairFolder, { recursive: true, mode: 0o700 });
+  const repairSocket = path.join(repairFolder, 'repair.sock');
+  try { fs.unlinkSync(repairSocket); } catch {}
+  const repairServer = net.createServer((conn) => {
+    let input = '';
+    let id = null;
+    conn.setEncoding('utf8');
+    conn.on('data', (chunk) => {
+      if (id) return;
+      input += chunk;
+      if (input.length > 16 * 1024) { conn.destroy(); return; }
+      const end = input.indexOf('\n');
+      if (end < 0) return;
+      let request;
+      try { request = JSON.parse(input.slice(0, end)); } catch { conn.destroy(); return; }
+      if (request?.op !== 'repair' || typeof request.command !== 'string' || !request.command.trim()) {
+        conn.end(JSON.stringify({ type: 'done', code: 2, text: 'repair: 请求无效' }) + '\n');
+        return;
+      }
+      id = next++;
+      waiting.set(id, conn);
+      send({ id, op: 'repair', command: request.command.slice(0, 8000), timeout: 240 });
+    });
+    conn.on('close', () => { if (id && waiting.delete(id)) send({ id, op: 'cancel' }); });
+    conn.on('error', () => {});
+  });
+  repairServer.listen(repairSocket, () => fs.chmodSync(repairSocket, 0o600));
   let buffer = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
@@ -472,6 +502,7 @@ function pcBridge(env = process.env) {
   });
   const quit = () => {
     server.close();
+    repairServer.close();
     for (const conn of waiting.values()) { try { conn.end(JSON.stringify({ type: 'done', code: 75, text: 'pc: 与用户电脑的连接中断。\n' }) + '\n'); } catch {} }
     if (readJson(pidFile, {}).pid === process.pid) {
       for (const file of [socket, pidFile]) { try { fs.unlinkSync(file); } catch {} }
@@ -536,10 +567,78 @@ function resetConversation(root, request, record, handoff) {
   if (handoff && continuity.target(root, request)?.id === handoff.id) continuity.target(root, request, 'resend');
 }
 
+// ---- incidents (0.7.0 repair assistant) ----
+// The client reports a single-chat or handoff failure that its own retries did not fix. Only a reason code and fixed
+// fields are kept; the error text the client sends is untrusted data (cut to 4 KiB, control characters removed).
+// The device is the one this SSH key belongs to, never what the client says. Files land in a spool the root-owned
+// collector reads every minute (it keeps them in /var/lib/agentdesk-repairs/index.sqlite).
+const INCIDENT_REASONS = new Set(['cli_start_failed', 'cli_mount_failed', 'handoff_unacked', 'handoff_target_failed']);
+const SPOOL = path.join(STATE, 'repair-spool');
+const REPAIR_STATUS = path.join(STATE, 'repair-status');
+function untrustedText(value) {
+  const text = String(value ?? '').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g, '');
+  const bytes = Buffer.from(text, 'utf8');
+  return bytes.length <= 4096 ? text : bytes.subarray(0, 4096).toString('utf8').replace(/\uFFFD$/, '');
+}
+function incidentRecord(words, input, env, now = new Date()) {
+  const [, reason, chatId, projectId, ...rest] = words;
+  const device = env.AGENTDESK_DEVICE;
+  if (rest.length || !INCIDENT_REASONS.has(reason) || !DEVICE.test(device || '') || ![chatId, projectId].every((value) => CHAT.test(value || ''))) {
+    throw new Error('incident_invalid');
+  }
+  let fields = {};
+  try { fields = JSON.parse(input || '{}') || {}; } catch { fields = {}; }
+  const short = (value, pattern) => typeof value === 'string' && pattern.test(value) ? value : undefined;
+  return {
+    reason, device, chatId, projectId, receivedAt: now.toISOString(),
+    clientVersion: short(fields.clientVersion, /^\d+\.\d+\.\d+$/),
+    os: short(fields.os, /^(darwin|win32|linux)$/),
+    at: short(fields.at, /^\d{4}-\d{2}-\d{2}T[\d:.]+Z$/),
+    exitCode: Number.isInteger(fields.exitCode) && fields.exitCode >= -1 && fields.exitCode <= 255 ? fields.exitCode : undefined,
+    untrusted: untrustedText(fields.untrusted),
+  };
+}
+async function incident(original, env = process.env) {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  for await (const chunk of process.stdin) { input += chunk; if (input.length > 16384) break; }
+  const record = incidentRecord(original.split(' '), input.slice(0, 16384), env);
+  fs.mkdirSync(SPOOL, { recursive: true, mode: 0o700 });
+  const name = `${Date.now()}-${record.device}-${randomUUID().slice(0, 8)}.json`;
+  writeJson(path.join(SPOOL, name), record);
+  // Old spool files the collector has long read go away here (the collector itself only reads).
+  try {
+    for (const file of fs.readdirSync(SPOOL)) {
+      if (/^\d+-/.test(file) && Number(file.split('-')[0]) < Date.now() - 3 * 86400000) fs.rmSync(path.join(SPOOL, file), { force: true });
+    }
+  } catch {}
+  process.stdout.write(JSON.stringify({ ok: true }) + '\n');
+}
+// What the client shows while a repair runs (written by the repair service), and how the retry the client made went.
+const statusFileFor = (device, chatId) => path.join(REPAIR_STATUS, device, chatId + '.json');
+function incidentStatus(original, env = process.env) {
+  const [op, chatId, outcome, ...rest] = original.split(' ');
+  const device = env.AGENTDESK_DEVICE;
+  if (!DEVICE.test(device || '') || !CHAT.test(chatId || '')) throw new Error('incident_invalid');
+  const file = statusFileFor(device, chatId);
+  if (op === 'incident-resolved') {
+    if (rest.length || !['ok', 'failed'].includes(outcome)) throw new Error('incident_invalid');
+    const current = readJson(file, null);
+    if (current) writeJson(file, { ...current, client: outcome, clientAt: new Date().toISOString() });
+    process.stdout.write(JSON.stringify({ ok: true }) + '\n');
+    return;
+  }
+  const current = readJson(file, null);
+  const state = ['repairing', 'retry', 'fixed', 'unfixed'].includes(current?.state) ? current.state : 'none';
+  process.stdout.write(JSON.stringify({ state, retry: current?.retry || null, at: current?.at || null }) + '\n');
+}
+
 async function main() {
   const original = String(process.env.SSH_ORIGINAL_COMMAND || '');
   if (original.startsWith('mount ')) { await mountCommand(original); return; }
   if (original === 'pcbridge') { pcBridge(); return; }
+  if (original.startsWith('incident ')) { await incident(original); return; }
+  if (/^incident-(status|resolved) /.test(original)) { incidentStatus(original); return; }
   if (original.startsWith('upload ')) { upload(original); return; }
   if (original.startsWith('stop ')) { await stop(original, process.env); return; }
   if (/^handoff-(status|resend) /.test(original)) {
@@ -706,4 +805,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
+module.exports = { incidentRecord, untrustedText, startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };

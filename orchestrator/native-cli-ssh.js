@@ -59,7 +59,8 @@ function defaultServeFolder(root, input, output) {
 }
 
 function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agentdesk', 'keys', 'cli_ed25519'), publicCopy,
-  onEvent = () => {}, pty = loadPty(), resolveRoot = () => null, serveFolder = defaultServeFolder, sftpServer = computerSftpServer() } = {}) {
+  onEvent = () => {}, pty = loadPty(), resolveRoot = () => null, serveFolder = defaultServeFolder, sftpServer = computerSftpServer(),
+  clientVersion = '' } = {}) {
   const mounts = new Map();       // projectId -> { root, mode, chats: Set, child, ready, timer, attempt }
   const sessions = new Map();     // key -> { term, buffer, size, state, mode, error, output }
   const emit = (key, event) => { try { onEvent({ key, ...event }); } catch {} };
@@ -309,8 +310,31 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       if (!mount.closing && mount.chats.size) retryMount(mount);
     });
   }
+  // A failure this computer's own retries did not fix goes to VPS2's repair assistant (0.7.0): a reason code and fixed
+  // fields; the error text separately, as untrusted data. At most once per chat and reason in ten minutes.
+  const reported = new Map();
+  async function reportIncident({ reason, chatId, projectId, exitCode, untrusted }) {
+    const key = reason + ':' + chatId;
+    if (Date.now() - (reported.get(key) || 0) < 600000) return { ok: true, repeated: true };
+    reported.set(key, Date.now());
+    const call = invocation(['incident', reason, chatId, projectId], false);
+    const input = JSON.stringify({ clientVersion, os: process.platform, at: new Date().toISOString(),
+      ...(Number.isInteger(exitCode) && { exitCode }), untrusted: String(untrusted || '').slice(0, 4096) });
+    return new Promise((resolve, reject) => {
+      const child = execFile(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true },
+        (error, stdout) => { if (error) reject(error); else { try { resolve(JSON.parse(stdout)); } catch { resolve({ ok: true }); } } });
+      child.stdin?.end(input);
+    });
+  }
   function retryMount(mount) {
     if (mount.closing || mount.timer) return;
+    // Three failed mounts in a row: the chats of this mount are reported (the CLI keeps running without the folder).
+    if (mount.attempt === 3) {
+      for (const chatKey of mount.chats) {
+        const [, projectId, chatId] = chatKey.split(':');
+        if (ID.test(projectId || '') && ID.test(chatId || '')) reportIncident({ reason: 'cli_mount_failed', chatId, projectId }).catch(() => {});
+      }
+    }
     const delay = RETRY[Math.min(mount.attempt++, RETRY.length - 1)];
     mount.timer = setTimeout(() => { mount.timer = null; if (!mount.closing && mount.chats.size) startMount(mount); }, delay);
   }
@@ -344,6 +368,18 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           return JSON.parse((await run(SSH,call.args,{env:{...process.env,...call.env},timeout:20000,maxBuffer:4096,windowsHide:true})).stdout);
         }
         case 'handoff': return handoff(fields);
+        case 'incident': {
+          const { reason, chatId, projectId } = fields;
+          if (!['cli_start_failed', 'handoff_unacked', 'handoff_target_failed'].includes(reason) || ![chatId, projectId].every((value) => typeof value === 'string' && ID.test(value))) throw Error('incident_invalid');
+          return reportIncident({ reason, chatId, projectId, exitCode: fields.exitCode, untrusted: fields.untrusted });
+        }
+        case 'incident-status':
+        case 'incident-resolved': {
+          const { chatId, outcome } = fields;
+          if (typeof chatId !== 'string' || !ID.test(chatId) || (op === 'incident-resolved' && !['ok', 'failed'].includes(outcome))) throw Error('incident_invalid');
+          const call = invocation([op, chatId, ...(op === 'incident-resolved' ? [outcome] : [])], false);
+          return JSON.parse((await run(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true })).stdout);
+        }
         case 'open': return open(fields);
         case 'input': live(key).term.write(String(fields.data ?? '')); return true;
         case 'resize': {

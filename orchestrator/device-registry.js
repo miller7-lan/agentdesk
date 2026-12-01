@@ -93,8 +93,6 @@ function record(registry, event) {
   if (registry.history.length > HISTORY_LIMIT) registry.history.splice(0, registry.history.length - HISTORY_LIMIT);
 }
 
-function shellQuote(value) { return /^[A-Za-z0-9_./:@=-]+$/.test(value) ? value : `'${String(value).replace(/'/g, `'\\''`)}'`; }
-
 // The lines an administrator may add to the AgentDesk authorized keys file by hand. Identity is injected by
 // the forced command, so the client cannot choose it. `restrict` turns off forwarding, PTY and agent use.
 function suggestedKeyLines(device, publicKey, channels = DEFAULT_CHANNELS, { bridge } = {}) {

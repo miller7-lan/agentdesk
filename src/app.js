@@ -931,7 +931,13 @@ const provider = s?.provider || s?.agent || 'codex';
     const dialog = $('#appearanceDialog');
     if (!dialog || !look) return;
     refreshLookForm();
-    $('#appearanceBtn').addEventListener('click', () => { refreshLookForm(); dialog.showModal(); });
+    // 「允许 AgentDesk 自动修复这台电脑的环境」: not set until the first repair asks; shown off until then.
+    const autoRepair = $('#lookAutoRepair');
+    const refreshAutoRepair = () => { window.desk?.repair?.get?.().then((value) => { if (autoRepair) autoRepair.checked = value === true; }).catch(() => {}); };
+    autoRepair?.addEventListener('change', () => {
+      window.desk?.repair?.set?.(autoRepair.checked).then(() => toast(autoRepair.checked ? '已允许自动修复这台电脑的环境' : '已关闭自动修复：需要动这台电脑时会先问你')).catch(() => {});
+    });
+    $('#appearanceBtn').addEventListener('click', () => { refreshLookForm(); refreshAutoRepair(); dialog.showModal(); });
     const bindings = {
       lookSkin: 'skin', lookLayout: 'layout', lookBlur: 'blur', lookFrost: 'frost', lookHue: 'hue',
       lookBright: 'bright', lookWallBlur: 'wallpaperBlur', lookBoot: 'boot',

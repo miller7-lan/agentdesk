@@ -1576,6 +1576,7 @@ function nativeCliBackend() {
     loadConfig: require('./remote').loadConfig,
     publicCopy: path.join(app.getPath('userData'), 'cli_ed25519.pub'),
     onEvent: (event) => toUi('tui:event', event),
+    clientVersion: app.getVersion(),
     // The CLI works directly in this computer's folder of the project (mounted on VPS2), when it has one.
     resolveRoot: (projectId) => {
       const project = appConfig?.value.projects.find((item) => item.id === projectId);
@@ -1585,6 +1586,34 @@ function nativeCliBackend() {
   return nativeCli;
 }
 // `pc` from those CLIs: run in the chat's shared terminal on this computer, through this device's CLI key.
+// 「允许 AgentDesk 自动修复这台电脑的环境」: undefined until the first repair asks; then the person's answer.
+const autoRepair = (() => {
+  const file = () => path.join(app.getPath('userData'), 'auto-repair.json');
+  const read = () => { try { const value = JSON.parse(fs.readFileSync(file(), 'utf8')).allow; return typeof value === 'boolean' ? value : undefined; } catch { return undefined; } };
+  const write = (allow) => { try { fs.writeFileSync(file(), JSON.stringify({ allow, at: new Date().toISOString() }), { mode: 0o600 }); } catch {} };
+  let asking = null;
+  return {
+    get: read,
+    set: (allow) => { write(Boolean(allow)); return Boolean(allow); },
+    async consent() {
+      const known = read();
+      if (known !== undefined) return known;
+      asking ||= (async () => {
+        const settings = { type: 'question', buttons: ['允许', '不允许'], defaultId: 0, cancelId: 1, noLink: true,
+          message: '允许 AgentDesk 自动修复这台电脑的环境吗？',
+          detail: '基础功能出故障时，AgentDesk 会在后台修复这台电脑上的运行环境（比如安装 Git、修复权限、重新生成 AgentDesk 自己的钥匙），只显示「正在修复」。不会碰项目文件、浏览器和密码数据，也不会碰 AgentDesk 以外的钥匙。可以随时在「外观 → 其他」里更改。' };
+        const parent = BrowserWindow.getAllWindows()[0];
+        const { response } = parent ? await dialog.showMessageBox(parent, settings) : await dialog.showMessageBox(settings);
+        write(response === 0);
+        return response === 0;
+      })().finally(() => { asking = null; });
+      return asking;
+    },
+  };
+})();
+ipcMain.handle('repair:get', (event) => fromMainWindow(event) ? autoRepair.get() ?? null : null);
+ipcMain.handle('repair:set', (event, allow) => fromMainWindow(event) ? autoRepair.set(allow === true) : null);
+
 let pcBridge = null;
 function pcBridgeBackend() {
   const backend = nativeCliBackend();
@@ -1606,10 +1635,15 @@ function pcBridgeBackend() {
       };
     })() : null,
     onTerminalEvent: (event) => toUi('terminal:event', event),
+    // Automatic repair of this computer (0.7.0): asked once, remembered; the repair never reaches the projects' files.
+    repairConsent: () => autoRepair.consent(),
+    protectedRoots: () => (appConfig?.value.projects || []).map((project) => project.localRoot).filter(Boolean),
+    repairProfile: () => require('./orchestrator/windows-local-shell').macSandboxProfile({ strict: true, own: false,
+      extra: (appConfig?.value.projects || []).map((project) => project.localRoot).filter(Boolean) }),
   });
   return pcBridge;
 }
-const TUI_OPS = new Set(['handoff-status','handoff-resend','handoff', 'status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key']);
+const TUI_OPS = new Set(['handoff-status','handoff-resend','handoff', 'status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key', 'incident', 'incident-status', 'incident-resolved']);
 ipcMain.handle('tui:call', async (event, op, fields = {}) => {
   if (!fromMainWindow(event) || !TUI_OPS.has(op) || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
     return { ok: false, error: 'invalid_request' };

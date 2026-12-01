@@ -1,8 +1,29 @@
 # 故障修复助手：方案与部署进度
 
-2026-12-01 已在 VPS2 部署管理员故障归档。目前只记录群聊主控的故障。原生单聊启动和转交故障尚未接入上报，是下一步。采集器每分钟读取群聊事件，仅保存任务、设备标识、原因码、时间和次数，十分钟内合并同类记录，保留九十天。
+**状态（0.7.0，2026-12-01）**：自动修复已实现，部署进度见 [部署记录](DEPLOY-LOG.md)。群聊快照、原生 CLI 单聊启动和挂载、转交出故障并且已知修法都失败后，VPS2 上的修复服务启动一个修复 AI 排查、修复、重试原步骤；客户端只显示「AI 正在修复…」。记录只在 VPS2，只有管理员能看。
 
-0.6.0 的群聊快照遇到瞬时故障先重读，仍失败则检查项目连接，就绪后才重试原步骤。每个任务十分钟内最多触发一轮，无需调用模型。单聊快速启动失败时先重试原会话；续聊仍然失败才开一次新会话，并重新带入尚未确认的交接说明。其余场景见下文设计。
+0.6.0 的群聊快照遇到瞬时故障先重读，仍失败则检查项目连接，就绪后才重试原步骤。每个任务十分钟内最多触发一轮，无需调用模型。单聊快速启动失败时先重试原会话；续聊仍然失败才开一次新会话，并重新带入尚未确认的交接说明。这些「已知修法」都失败后才轮到修复 AI。
+
+## 0. 已实现的做法（与下文原方案不同的地方以此为准）
+
+| 部分 | 实现 |
+|---|---|
+| 故障上报 | 群聊：采集器读主控事件，`snapshot_takeover_started`（0.6.0 恢复失败、组长托管）即「已知修法已失败」。单聊和转交：客户端用 `agentdesk-cli.js incident <原因码> <单聊id> <项目id>` 上报 `cli_start_failed`、`cli_mount_failed`（连续 3 次挂载失败）、`handoff_unacked`（约 3.5 分钟未确认）、`handoff_target_failed`；设备号取 SSH 钥匙的 `AGENTDESK_DEVICE`。报告先落到 `/var/lib/agentdesk-orchestrator/repair-spool/`（CLI 入口以 agentdesk 运行，写不了 root 的记录库），采集器每分钟收进 `index.sqlite`，同样十分钟合并、九十天保留。报错原文单独存到 `untrusted/<编号>.txt`（截断 4 KiB、去控制字符、root 0600）。 |
+| 修复服务 | `orchestrator/repair.js`，以 root 运行的 systemd 服务 `agentdesk-repair`（理由：要用 `systemd-run` 建沙盒、代做管理员操作，并复用主控的额度读取和 CLI 位置）。同一设备同一原因码十分钟内只修一次，同时最多一个。按额度选 CLI（`ad quotas` 的 `used` 最低者）。记录目录 `/var/lib/agentdesk-repairs/<日期>-<编号>/`：`incident.json`、`evidence/`、`actions.jsonl`、`backup/`、`REPORT.md`，root 0700。 |
+| **修复 AI 的权限** | **按用户要求改为「合理权限」，不是 root**：修复 AI 以 `agentdesk` 用户运行在临时 systemd 单元里（`NoNewPrivileges`、无任何 capability、`ProtectSystem=strict`），可读服务日志（`systemd-journal` 组），只能写出故障设备的目录、所用 CLI 的家目录和自己的工作目录；其他设备的 `cli-chats/<设备>/`、其他 CLI 的登录令牌、单聊数据库、`/etc/agentdesk-orchestrator`、`/root` 都看不到。管理员操作只能经 `repair sys` 请求、由修复服务按固定清单代做：重启 AgentDesk 自己的服务、安装允许的软件包、把设备目录交还 agentdesk。改文件前用 `repair backup` 由服务以 root 备份（AI 改不了备份）。 |
+| 网络 | 单元 `IPAddressDeny=any`、`IPAddressAllow=localhost`，出网只走修复服务内置的代理（HTTPS 的 CONNECT 和 apt 的 HTTP），只放行 `/etc/agentdesk-orchestrator/repair.json` 的 `allowHosts`（模型接口、CLI 登录刷新地址、apt、npm、PyPI）。 |
+| 限时限次 | `RuntimeMaxSec=900`；单元里的 `/usr/bin/bash` 换成计数包装，每条命令先经控制 socket 由服务计数并写进 root 所有的 `actions.jsonl`，超过 30 条服务停掉单元，记为「未修好」。 |
+| 重试 | AI 调用 `repair retry`：群聊相当于在原任务回复「好了」（重拍快照再走原步骤），服务等结果；单聊和转交由客户端重新打开（转交先重发交接说明），客户端用 `incident-resolved` 回报成败。 |
+| 客户端 | 单聊封面卡片显示「AI 正在修复…」动画，修好自动继续，没修好显示「暂时没修好，已记录」和「重试」；群聊任务卡片显示同样的文字和动画。没有修复细节。 |
+| 客户电脑 | 外观 →「其他」里的开关「允许 AgentDesk 自动修复这台电脑的环境」，第一次需要时弹窗问一次并记住。允许时修复命令经 `pcbridge` 的独立 socket（`cli-chats/<设备>/pc-repair/`，不挂进任何 CLI 沙盒）在后台隐藏执行，不进单聊共用终端；关闭时一律拒绝（AI 把需要动电脑的部分写进 REPORT.md）。永不碰：项目文件夹、浏览器和密码管理器数据、AgentDesk 以外的钥匙——Mac 上用 sandbox-exec 遮住，各平台都按命令文本拒绝。 |
+| 管理员命令 | `sudo agentdesk-repairs list / show <编号> / undo <编号> / export <天数>`。 |
+
+**剩余风险（照实）**
+- 修复 AI 不是 root，原方案说的「root 可以用 systemctl 建新服务绕过遮挡」不再适用；它能做的管理员操作只有清单里那几项，每项都有记录。
+- 它所用 CLI 的登录令牌在沙盒里可见（要用它调模型），网络只通模型接口，令牌只能发往该模型服务本身。
+- 命令计数靠替换 `/usr/bin/bash`：直接调用其他解释器（如 `python3 -c`）的命令不计数，但仍受 15 分钟时限、网络和文件权限限制。
+- Windows 电脑没有 sandbox-exec，客户电脑侧的「永不碰」只靠命令文本检查，比 Mac 弱。
+- 「看不到别的设备数据」「网络只通放行地址」两项在 VPS2 真机验证，结果见部署记录。
 
 ### 群聊快照失败后的 AI 托管
 

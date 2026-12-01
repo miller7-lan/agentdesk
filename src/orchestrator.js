@@ -39,6 +39,10 @@ window.__groupReady = (async () => {
   };
   const triageNames = { retry: '重试', rework: '返工', accept_with_risk: '有风险接受', fail: '终止', unknown: '无法判断' };
   const details = {
+    // The repair assistant (0.7.0): only that it works and how it ended, never the details.
+    repair_running: 'AI 正在修复…',
+    repair_fixed: '已修复，正在继续。',
+    repair_unfixed: '暂时没修好，已记录。可以直接回复「重试」或点「重跑」。',
     direct_edit_not_written: '「直接改」模式下这一步没有在你电脑上写入任何文件，没完成要做的修改。',
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
     snapshot_recovery_checking: '快照重试后仍未成功，正在检查项目连接。',
@@ -230,16 +234,6 @@ window.__groupReady = (async () => {
   // Several group chats per project: the first keeps the project's id, the others are "<project>~<suffix>".
   // A task belongs to the group it was sent from (task.group); tasks without one belong to the first group.
   const projectIdOf = (id) => String(id ?? '').split('~')[0];
-  const endedGroups = new Set(temporary ? [] : store.get('endedGroups', []));
-  // A group chat stays open after its work is done: the person asks about it or continues in the same place
-  // (the new task replies to the latest one). Only a group cleared while it had ended earlier stays closed.
-  function groupEnded(group) {
-    return Boolean(group && !group.records.size && endedGroups.has(group.id));
-  }
-  $('#groupStartNext').addEventListener('click', () => {
-    const group = currentGroup();
-    if (groupEnded(group)) A.openGroup(createGroup(group.project, { another: true }));
-  });
   const groupNames = new Map(Object.entries(temporary ? {} : store.get('groupNames', {})));
   const belongs = (group, task) => task.group ? task.group === group.id : group.id === projectIdOf(group.id);
   function addGroup(id, tasks = []) {
@@ -361,8 +355,6 @@ window.__groupReady = (async () => {
     const message = `删除「${nameOf(id)}」？\n\n将从本机一并删除：\n· 这个群聊的消息和任务列表\n· 组长派遣给成员的 ${records.length} 个只读记录（${records.map((s) => s.title).join('、') || '无'}）${groupProject ? `\n· 群聊项目「${A.proj(projectId)?.name || ''}」和它的 ${localChats} 个单聊会话` : ''}\n\n主控上的任务不会被删除；正在执行的任务会继续执行。此操作不能撤销。`;
     if (!confirmed && !window.confirm(message)) return false;
     groups.delete(id);
-    endedGroups.delete(id);
-    if (!temporary) store.set('endedGroups', [...endedGroups]);
     groupNames.delete(id);
     delete workbench[id];
     if (!temporary) store.set('groupWorkbench', workbench);
@@ -407,7 +399,6 @@ window.__groupReady = (async () => {
   // Clearing keeps the group but drops its messages, task list and dispatch records from this computer; a cutoff
   // stops later refreshes (and the next start) from bringing that history back.
   function clearRecords(id, group, now) {
-    endedGroups.delete(id);
     group.records.clear();
     group.expanded?.clear();
     group.summaryOpen?.clear();
@@ -428,7 +419,6 @@ window.__groupReady = (async () => {
     store.set('groupTasksByProject', savedByGroup);
     store.set('groupLastSeen', Object.fromEntries(lastSeen));
     store.set('groupClearedAt', Object.fromEntries(clearedAt));
-    if (!temporary) store.set('endedGroups', [...endedGroups]);
     displayedCounts.clear();
     filter = 'all';
     filterSelect.value = '';
@@ -448,20 +438,6 @@ window.__groupReady = (async () => {
     afterClearing(`已清空「${nameOf(id)}」的记录`);
     return true;
   }
-  function clearAllGroups() {
-    if (!groups.size) return false;
-    const taskTotal = [...groups.values()].reduce((sum, group) => sum + group.records.size, 0);
-    const threadTotal = [...groups.keys()].reduce((sum, id) => sum + (window.__agentThreads?.threadsOf?.(id) || []).length, 0);
-    const message = `清空全部 ${groups.size} 个群聊的消息记录？\n\n将从本机删除：\n· ${taskTotal} 条任务消息和任务列表\n· ${threadTotal} 个组长派遣的只读记录\n\n群聊本身保留；主控上的任务不会被删除，正在执行的任务下次更新时会重新出现。此操作不能撤销。`;
-    if (!window.confirm(message)) return false;
-    const now = Date.now();
-    for (const [id, group] of groups) clearRecords(id, group, now);
-    store.set('macTask', null);
-    localStorage.removeItem('agentdesk.macTask');
-    afterClearing(`已清空 ${groups.size} 个群聊的记录`);
-    return true;
-  }
-
   const currentGroup = () => groups.get(state.group);
 
   // Attachments for the next group task: any file type, a folder as one .zip. The lead sees them while planning
@@ -485,7 +461,6 @@ window.__groupReady = (async () => {
     if (group === currentGroup()) renderGroupAttachments();
   }
   function addGroupFiles(group, { files = [], errors = [] }) {
-    if (groupEnded(group)) { for (const file of files) fileApi.forgetChat(file.id); return; }
     group.attachments ||= [];
     const added = files.slice(0, Math.max(0, MAX_ATTACH - group.attachments.length));
     group.attachments.push(...added);
@@ -498,7 +473,6 @@ window.__groupReady = (async () => {
   }
   async function withGroupProject(work) {
     const group = currentGroup();
-    if (groupEnded(group)) return;
     let project = appProjectOf(group);
     // A group project created from the orchestrator before projects were set up automatically: set it up now.
     if (!project && group && !isExample(group.id)) {
@@ -647,7 +621,6 @@ window.__groupReady = (async () => {
   const hasRoute = () => Boolean(routeState[selectedRoute()]);
   // Gemini CLI is retired: it only appears when an orchestrator still has it configured, never in the example.
   const canUse = (id) => !optional.includes(id) || (isExample(state.group) && id !== 'gemini') || routeState.providers?.includes(id);
-  const canUseGemini = () => canUse('gemini');
   function availability(id) {
     if (canUse(id)) return isExample(state.group) ? '本地示例' : '可派活';
     if (!knownRoutes && supported) return '正在检测';
@@ -1144,7 +1117,6 @@ window.__groupReady = (async () => {
   let laneLocateAt = 0;
   function renderTimeline() {
     const group = currentGroup();
-    const ended = groupEnded(group);
     const { records } = group;
     const broadcasts = new Set();
     const atBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 70;
@@ -1177,11 +1149,12 @@ window.__groupReady = (async () => {
           acceptance ? '验收 ' + acceptance : '',
           cardDetail,
         ].filter(Boolean).join(' · '))}</span>
+        ${task.detail === 'repair_running' ? `<span class="group-repairing">${esc(textOf('repair_running'))}</span>` : task.detail === 'repair_unfixed' ? `<span class="dispatch-detail">${esc(textOf('repair_unfixed'))}</span>` : ''}
         ${badges.length ? `<span class="group-task-badges">${badges.map((badge) => `<span>${esc(badge)}</span>`).join('')}</span>` : ''}
         ${quotaCharge(task, { compact: true })}
       </button>${!task.redacted && task.state && !terminal.has(task.state) && task.state !== 'needs_review' ? `<div class="task-stop-row"><button type="button" class="task-stop" data-stop-task="${esc(task.id)}" title="停止这个任务：正在运行的成员会被停下，已经生成的补丁不会应用">${svg('x')}停止任务</button></div>` : ''}${liveLine(task)}${!task.redacted ? (task.steps || []).filter((step) => step.state === 'waiting_permission').map((step) => `<div class="task-addition"><p>组长申请给 ${esc(memberName(step.role))} 临时开「${esc(ACCESS_NAMES[step.permissionRequest?.kind] || '')}」。</p><div class="task-actions"><button type="button" class="btn primary" data-permission-open="${esc(task.id + ':' + step.id)}">查看并批准</button></div></div>`).join('') : ''}${!task.redacted ? (task.steps || []).filter((step) => step.state === 'waiting_choice').map((step) => `<div class="task-addition"><p>${esc(memberName(step.role))} 这一步没完成，等你选接手的模型。</p><div class="task-actions"><button type="button" class="btn primary" data-handover-open="${esc(task.id + ':' + step.id)}">选择接手的模型</button></div></div>`).join('') : ''}${['failed', 'cancelled'].includes(task.state) && !task.redacted ? `<div class="task-failure">
         <p>${task.state === 'cancelled' ? '任务已取消，可在本群补充要求或重新安排。' : '<b>为什么失败：</b>' + esc(failureReason(task))}</p>
-        <div class="task-actions">${ended ? '' : `<button type="button" class="btn primary" data-retry-task="${esc(task.id)}">让组长重新来</button>`}
+        <div class="task-actions"><button type="button" class="btn primary" data-retry-task="${esc(task.id)}">让组长重新来</button>
         <button type="button" class="task-text-link" data-task-id="${esc(task.id)}" data-task-view="terminal">看输出 ${svg('chev')}</button></div></div>` : ''}`;
       const messages = [];
       const requiresReview = task.detail === 'patches_ready' || task.pendingRequest;
@@ -1530,11 +1503,7 @@ window.__groupReady = (async () => {
     setHtml($('#sbResources'), resourceLabels().map(({ label, warning }) =>
       `<button type="button" class="sb-item clickable sb-resource${warning ? ' resource-warning' : ''}">${esc(label)}</button>`).join(''));
     const canSend = isExample(state.group) || (supported && (currentGroup().planReply ? connected : hasRoute()));
-    const ended = groupEnded(currentGroup());
-    form.hidden = ended;
-    $('#groupEnded').hidden = !ended;
-    input.disabled = ended;
-    $('#groupSend').disabled = ended || busy || !canSend || !recipientReady;
+    $('#groupSend').disabled = busy || !canSend || !recipientReady;
     const active = activeTasks(currentGroup());
     $('#groupStop').hidden = !active.length;
     $('#groupStop').title = active.length > 1 ? `停止这个群聊里正在进行的 ${active.length} 个任务中最新的一个` : '停止这个群聊里正在进行的任务';
@@ -1873,7 +1842,7 @@ window.__groupReady = (async () => {
           ${!task.redacted && task.detail === 'patches_ready' && routeState.groupFeatures?.patchDownload ? `<button class="btn" type="button" data-task-operation="patch_download" ${busy || !online ? 'disabled' : ''} title="把云端补丁下载到这台电脑并校验（断网后重新连上时也可以用）">下载补丁</button>` : ''}
           ${!task.redacted && task.pendingRequest ? `<button class="btn" type="button" data-task-operation="reconcile" ${busy || !online ? 'disabled' : ''}>核对操作</button>` : ''}
           ${!task.redacted && task.state && !terminal.has(task.state) ? `<button class="btn danger" type="button" data-task-operation="cancel" ${busy || !online ? 'disabled' : ''}>取消任务</button>` : ''}
-          ${!groupEnded(currentGroup()) && !task.redacted && task.prompt && terminal.has(task.state) ? '<button class="btn" type="button" data-task-operation="draft">重跑…</button>' : ''}
+          ${!task.redacted && task.prompt && terminal.has(task.state) ? '<button class="btn" type="button" data-task-operation="draft">重跑…</button>' : ''}
         </div>
         ${events.length ? `<ol class="task-events">${events.map((event) => `<li>${statusName(event.state)}</li>`).join('')}</ol>` : ''}
         ${reassignments(task).map((note) => `<p class="task-reassigned">${esc(note)}</p>`).join('')}
@@ -1914,16 +1883,6 @@ window.__groupReady = (async () => {
     colour: (role) => window.AgentDeskLight?.colour(laneRole(role)) || 'var(--accent)',
     avatar: (role) => avatars.html(laneRole(role), { size: 16, still: true }),
   };
-  // The lanes belong to the group chat that is open: only its own tasks, never other group chats of the project
-  // and never the person's own single chats.
-  function lanesModel(limit = 6) {
-    const group = currentGroup();
-    if (!group) return [];
-    const name = nameOf(group.id);
-    const tasks = [...group.records.values()].filter((task) => !task.redacted && belongs(group, task))
-      .map((task) => ({ task, groupName: name }));
-    return window.AgentDeskLanes.model({ tasks, sessions: [], ...laneHelpers, limit });
-  }
   let laneFocus = null;     // the task whose nodes are highlighted
   // The swimlane panel belongs to one group chat: the selected task is split into its members/models, not into
   // one column per task or per group chat. Nodes show step id, model, state, duration, files and retries.
@@ -2260,7 +2219,6 @@ window.__groupReady = (async () => {
     const id = task?.id;
     if (!task || task.redacted && operation !== 'status') return;
     if (operation === 'draft') {
-      if (groupEnded(group)) return;
       if (group.planReply) { A.toast('请先结束当前规划回复'); return; }
       if (input.value.trim()) { A.toast('请先处理当前草稿'); return; }
       input.value = (task.provider && mentions[task.provider] ? '@' + mentions[task.provider] + ' ' : '') + task.prompt;
@@ -2496,7 +2454,7 @@ window.__groupReady = (async () => {
     event.preventDefault();
     const group = currentGroup();
     const draft = input.value.trim();
-    if (!group || groupEnded(group) || !draft || stillBusy()) return;
+    if (!group || !draft || stillBusy()) return;
     if (group.planReply) {
       const { id, revision } = group.planReply;
       if (!isExample(group.id) && !connected) { A.toast('主控线路还没连上，连上后再发送回复'); return; }
@@ -2672,7 +2630,7 @@ window.__groupReady = (async () => {
     const id = event.target.closest('[data-retry-task]')?.dataset.retryTask;
     const group = currentGroup();
     const task = id && group?.records.get(id);
-    if (!task || groupEnded(group) || stillBusy()) return;
+    if (!task || stillBusy()) return;
     group.reference = task.id;
     // The lead also receives the earlier attempt's failure and step records from VPS2 (previousAttempt).
     input.value = `${task.prompt || ''}\n\n（上一次没完成：${failureReason(task)}。请组长先查清原因，再换个办法重新安排。）`;
@@ -2698,7 +2656,7 @@ window.__groupReady = (async () => {
     $('#panelBody').querySelector('.member-focused')?.scrollIntoView({ block: 'nearest' });
   }
   $('#groupRoster').addEventListener('click', (event) => showMember(event.target.closest('[data-roster]')?.dataset.roster));
-  $('#groupClearAll').addEventListener('click', () => clearGroup());
+  $('#groupClearRecords').addEventListener('click', () => clearGroup());
   $('#sbGroupMembers').addEventListener('click', (event) => showMember(event.target.closest('[data-status-member]')?.dataset.statusMember));
   $('#sbResources').addEventListener('click', (event) => {
     if (!event.target.closest('button')) return;
@@ -2746,22 +2704,6 @@ window.__groupReady = (async () => {
       if (deny) {
         const id = deny.closest('[data-group-approval]').dataset.groupApproval;
         respondApproval(group, group.approvals.get(id), false);
-        return;
-      }
-      const jump = event.target.closest('[data-reference-jump]');
-      if (jump) {
-        filter = 'all';
-        filterSelect.value = '';
-        updateFilters();
-        renderTimeline();
-        timeline.querySelector(`[data-message-id="${CSS.escape(jump.dataset.referenceJump)}"]`)?.scrollIntoView({ block: 'nearest' });
-        return;
-      }
-      const reference = event.target.closest('[data-reference]');
-      if (reference && !group.planReply && !groupEnded(group)) {
-        group.reference = reference.dataset.reference;
-        setRecipient(group);
-        input.focus();
         return;
       }
       const output = event.target.closest('[data-task-output]');
@@ -3275,7 +3217,7 @@ window.__groupReady = (async () => {
     group.panel = panel;
     saveWorkbench(group);
   }
-  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearAll: clearAllGroups, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
+  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
     projects: () => [...groups.keys()], isExample, groupsOf, nameOf, projectOf: projectIdOf,
     // Full status fetched for members' conversations also feeds the group's summaries.
     merge(project, task) {

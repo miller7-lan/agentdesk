@@ -152,6 +152,11 @@ contextBridge.exposeInMainWorld('desk', {
     onEvent: on('terminal:event'),
   },
   // Native CLI single chats: the official CLI's TUI on VPS2.
+  // 「允许 AgentDesk 自动修复这台电脑的环境」 (null until asked).
+  repair: {
+    get: () => ipcRenderer.invoke('repair:get'),
+    set: (allow) => ipcRenderer.invoke('repair:set', allow),
+  },
   tui: {
     call: (op, fields) => ipcRenderer.invoke('tui:call', op, fields),
     onEvent: on('tui:event'),
