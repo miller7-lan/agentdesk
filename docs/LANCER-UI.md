@@ -18,8 +18,8 @@
 
 | Lancer | AgentDesk |
 |---|---|
-| 任务线（lane） | 一个群聊任务，最多显示最近 6 个 |
-| 接力条（relay） | 这个任务里成员干活的先后顺序；等你确认时最后是「你」 |
+| 任务线（lane） | 一位成员（组长、Codex、Grok、Antigravity…），显示它在最近 6 个任务里的全部步骤；0.8.4 起，之前是一个任务一条 |
+| 接力条（relay） | 每条线只有这位成员；顶部接力条隐藏（任务树已经显示交接） |
 | 事件（event） | `lanes.js` 的 `groupModel` 节点：规划、步骤、验收、测试、等你；成员换人时补一个「交接 → 某某」事件 |
 | 对话（messages） | 你的需求、各成员完成时的汇报、每个事件一行 |
 | 侧栏 | 数据里仍有「项目 · 群聊」「单聊」两组（上游的接力条等会读），界面上显示的是 AgentDesk 自己的两层菜单（见下文） |
@@ -80,6 +80,13 @@
 | 单聊右键菜单、双击重命名 | 二级菜单单聊行（`data-chat-menu`，live.js 监听整个页面） |
 | Ctrl+K 搜索 | 一级菜单搜索框（`AgentDeskLancer.focusSearch`） |
 | Ctrl+B 切换侧栏、侧栏宽度拖动 | 删除 |
+
+## 0.8.4 补充
+
+- **样式隔离**：上游样式表原来是整个应用的，`*{margin:0;padding:0}`、`button{height:26px;white-space:nowrap}` 和 `:root`/`body` 上的变量在界面显示时作用于整个窗口，把 AgentDesk 自己的按钮和文字挤在一起。`build.mjs` 打包后把元素规则和上游的 `@scope` 都限定为 `@scope (…) to ([data-agentdesk-owned])`，`:root`、`body` 规则移到 `.lancer-process`；`entry.tsx` 给放进插槽的 AgentDesk 元素加 `data-agentdesk-owned`。
+- **任务详情**：标题栏「任务详情 / 任务树」切换；任务详情把经典右侧面板（`#panel`，任务、泳道、改动、输出、成员）放进上游的 `toolPanel` 插槽。待回答框（`lancerActions`）：补丁待审「查看并应用」、权限批准、选接手模型、失败重试；后三个点的是隐藏的经典任务卡片上的同一个按钮（`data-forward`）。
+- **派遣记录**：二级菜单每个群聊下面列出组长派给成员的单聊记录（只读），点开在中间显示。
+- 消息时间用真实时间（`timestampLabel`）；成员汇报去掉 VPS2 工作树路径和 Markdown 粗体；引导线不透明度 0.3。
 
 ## 验证
 

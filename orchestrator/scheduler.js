@@ -144,6 +144,18 @@ function projectProblemText(code) {
   return '读取本机项目时出错（' + clip(String(code), 120) + '）：请确认项目文件夹还在、这台电脑的 AgentDesk 在线。';
 }
 
+// What an earlier try's failure means, for the lead. projectProblemText reads every ENOENT as "no Git on this
+// computer" and anything unknown as "reading the project failed" — right for the Bridge's project checks, wrong for
+// VPS2's own errors and for planning failures, which made the lead blame the person's computer (2026-12-02).
+function failureMeaning(detail, systemError) {
+  const code = detail.split(':')[0];
+  if (systemError) return 'VPS2 上的系统错误（' + clip(detail, 120) + '），不是这台电脑的问题';
+  if (planningFailure(code)) return { plan_failed: '组长这次没能给出可用的方案', plan_failed_repeatedly: '组长连续多次没能给出可用的方案',
+    invalid_plan: '组长给出的方案没通过主控的检查（格式、成员或模型不对）' }[code] || '组长没能给出方案（' + clip(code, 60) + '）';
+  if (/^(git_|project_|plan_workspace|command_timeout)/.test(code)) return projectProblemText(code);
+  return undefined;
+}
+
 // A commit with no files in the mirror: the lead plans on it when the person's project has no snapshot yet.
 async function emptyBase(repo, signal) {
   const tree = (await git(repo, ['hash-object', '-t', 'tree', '-w', '/dev/null'], signal)).trim();
@@ -1031,7 +1043,7 @@ event(task, state, detail) {
     return {
       state: parent.state, detail: clip(String(parent.detail || ''), 300),
       ...(systemError && { where: 'This error happened on VPS2 (the AgentDesk orchestrator) before any member ran, not on the person\u2019s computer. Do not tell the person to install or fix anything on their computer because of it; plan the request again as usual.' }),
-      ...(parent.detail && { meaning: projectProblemText(String(parent.detail).split(':')[0]) }),
+      ...(parent.detail && { meaning: failureMeaning(String(parent.detail), systemError) }),
       ...(failed.length && { failedSteps: failed.map((step) => ({ id: step.id, role: step.role, error: clip(String(step.error || ''), 300),
         output: clip(String(step.output || ''), 1200) })) }),
       ...(done.length && { finishedSteps: done.map((step) => ({ id: step.id, role: step.role, output: clip(String(step.output || ''), 600) })) }),

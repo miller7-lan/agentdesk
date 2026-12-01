@@ -1549,7 +1549,11 @@ window.__groupReady = (async () => {
     const projects = (A.D.projects || []).map((project) => {
       const list = groupsOf(project.id).map(({ id, name }) => {
         const records = [...(groups.get(id)?.records.values() || [])].filter((task) => !task.redacted);
-        return { id, name, unread: unreadCount(id), tasks: records.length, running: records.some((task) => LANCER_RUNNING.has(task.state)) };
+        // The lead's dispatches in this group: each member's own conversation for a step (read-only records).
+        const dispatched = sessions.filter((chat) => chat.agentThread && (chat.group || chat.project) === id)
+          .sort((a, b) => (b.order || 0) - (a.order || 0)).map((chat) => ({ id: chat.id, title: chat.shortTitle || chat.title || '派遣记录',
+            provider: chat.provider || chat.agent || 'codex', status: chat.status, time: chat.time }));
+        return { id, name, unread: unreadCount(id), tasks: records.length, running: records.some((task) => LANCER_RUNNING.has(task.state)), dispatched };
       });
       const chats = sessions.filter((chat) => chat.project === project.id && !chat.agentThread).map((chat) => ({
         id: chat.id, title: chat.title || '单聊', provider: chat.provider || chat.agent || 'codex', status: chat.status, time: chat.time, cli: chat.surface === 'cli' }));
@@ -1569,6 +1573,43 @@ window.__groupReady = (async () => {
       newChat: (project) => (window.__providerDirect ? window.__providerDirect.choose(project) : A.newDirect(project)),
     };
   }
+
+  // What a task needs from you besides answering the lead: a patch to review and apply, a permission to approve, a
+  // model to pick for a step that did not finish, a failed task to retry. Buttons marked data-forward click the same
+  // button of the (hidden) classic task card, so they run exactly the classic code.
+  function lancerActions(group, selected) {
+    const visible = [...group.records.values()].filter((item) => !item.redacted && belongs(group, item));
+    const patch = (selected?.detail === 'patches_ready' ? selected : null) || visible.filter((item) => item.detail === 'patches_ready').at(-1);
+    const task = patch || selected;
+    if (!task) return '';
+    const label = taskLabel(task);
+    const parts = [];
+    if (patch) parts.push(`<p>任务 ${label} 的改动已经做好、通过验收，等你审核后应用到这台电脑。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-lancer-detail="tasks" data-lancer-task="${esc(patch.id)}">查看并应用</button>
+      <button type="button" class="btn" data-lancer-detail="diff" data-lancer-task="${esc(patch.id)}">改动文件</button></div>`);
+    for (const step of (task.steps || []).filter((item) => item.state === 'waiting_permission')) parts.push(`<p>组长申请给 ${esc(memberName(step.role))} 临时开「${esc(ACCESS_NAMES[step.permissionRequest?.kind] || '')}」。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-permission-open" data-forward-value="${esc(task.id + ':' + step.id)}">查看并批准</button></div>`);
+    for (const step of (task.steps || []).filter((item) => item.state === 'waiting_choice')) parts.push(`<p>${esc(memberName(step.role))} 这一步没完成，等你选接手的模型。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-handover-open" data-forward-value="${esc(task.id + ':' + step.id)}">选择接手的模型</button></div>`);
+    if (!patch && ['failed', 'cancelled'].includes(task.state)) parts.push(`<p>任务 ${label} ${task.state === 'failed' ? '没有完成' : '已取消'}${task.detail ? '：' + esc(textOf(task.detail)) : ''}</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-retry-task" data-forward-value="${esc(task.id)}">让组长重新来</button>
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
+    return parts.length ? `<div class="lancer-actions">${parts.join('')}</div>` : '';
+  }
+  $('#groupPending')?.addEventListener('click', (event) => {
+    const group = currentGroup();
+    const detail = event.target.closest('[data-lancer-detail]');
+    if (detail && group) {
+      if (group.records.has(detail.dataset.lancerTask)) { group.selected = detail.dataset.lancerTask; setRecipient(group); }
+      window.AgentDeskLancer?.showDetail(detail.dataset.lancerDetail);
+      repaint();
+      return;
+    }
+    const forward = event.target.closest('[data-forward]');
+    if (!forward) return;
+    const target = timeline.querySelector(`[${forward.dataset.forward}="${CSS.escape(forward.dataset.forwardValue)}"]`);
+    if (target) target.click(); else A.toast('这个操作现在不可用，请刷新任务后再试');
+  });
 
   function syncLancer() {
     const shell = window.AgentDeskLancer;
@@ -1592,7 +1633,7 @@ window.__groupReady = (async () => {
     if (pending) {
       const task = group.records.get(group.selected) || [...group.records.values()].filter((item) => !item.redacted && belongs(group, item)).at(-1);
       const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state);
-      const html = waiting ? planMessages(task).at(-1) || '' : '';
+      const html = waiting ? planMessages(task).at(-1) || '' : lancerActions(group, task);
       if (pending.renderedHtml !== html) { setHtml(pending, html); pending.renderedHtml = html; }
       pending.hidden = !html;
     }

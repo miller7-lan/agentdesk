@@ -6,7 +6,7 @@
 // Upstream files are bundled as they are. TEXT lists the few replacements (the product name in the title bar);
 // each must match exactly once, so an upstream change fails the build.
 import { createRequire } from "node:module";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,10 +28,10 @@ const TEXT = {
     ['    const icon = data.icons[actor?.icon ?? "openai"];\n    if (!icon) return null;',
       `    const portrait = ${AVATAR}?.[key];\n    if (portrait) return (<span className="ic ic-portrait" key={key} aria-hidden="true"><img src={portrait} alt="" draggable={false} /></span>);\n    const icon = data.icons[actor?.icon ?? "openai"];\n    if (!icon) return null;`],
   ],
-  // A clicked node's guide line to its conversation row stays clearly visible (AgentDesk's lanes view kept it until the
-  // node was clicked again); upstream faded it to 0.18 once the pointer left.
+  // A clicked node's guide line to its conversation row stays visible (AgentDesk's lanes view kept it until the node
+  // was clicked again); upstream faded it to 0.18 once the pointer left. 0.3: seen, without cutting through the text.
   "process-curve-routes.ts": [
-    ['opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.18) : dim,', 'opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.6) : dim,'],
+    ['opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.18) : dim,', 'opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.3) : dim,'],
   ],
   "shell-session-row.tsx": [
     ["<ShellAssistantAvatar identity={active?.id ?? session.actor} avatar={active?.avatar} />",
@@ -87,4 +87,42 @@ await esbuild.build({
     },
   }],
 });
+// Upstream's stylesheet was a whole app's: universal and element rules (`*{margin:0;padding:0}`, `button{height:26px;
+// white-space:nowrap}`) and variables on :root and body applied to all of AgentDesk while the surface showed, which
+// squeezed AgentDesk's own buttons and lines on top of each other (2026-12-02). Element and universal rules now apply
+// only inside the surface and not inside the elements AgentDesk places in it (entry.tsx marks them
+// data-agentdesk-owned); :root variables and the body font move onto the surface itself.
+const SCOPE = "@scope (.lancer-process) to ([data-agentdesk-owned])";
+function topLevel(css) {
+  const rules = [];
+  let depth = 0, start = 0, quote = "";
+  for (let i = 0; i < css.length; i += 1) {
+    const c = css[i];
+    if (quote) { if (c === "\\") i += 1; else if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") { quote = c; continue; }
+    if (css.startsWith("/*", i)) { const end = css.indexOf("*/", i + 2); i = end < 0 ? css.length : end + 1; continue; }
+    if (c === "{") depth += 1;
+    else if (c === "}") { depth -= 1; if (depth === 0) { rules.push(css.slice(start, i + 1)); start = i + 1; } }
+  }
+  return { rules, rest: css.slice(start) };
+}
+const ELEMENT = /^(\*|html|body|button|input|select|textarea|a|img|svg|p|h[1-6]|ul|ol|li|pre|code|table)(?![\w-])/;
+const cssFile = path.join(here, "process.css");
+const { rules, rest } = topLevel(readFileSync(cssFile, "utf8"));
+const kept = [], scoped = [];
+for (const rule of rules) {
+  const open = rule.indexOf("{");
+  const selector = rule.slice(0, open).trim();
+  const body = rule.slice(open);
+  // Upstream's own theme scopes (light/dark resets for buttons, lists…) get the same lower boundary.
+  if (selector.startsWith("@scope") && !/\)\s*to\s*\(/.test(selector)) { kept.push(selector + " to ([data-agentdesk-owned])" + body); continue; }
+  if (selector.startsWith("@")) { kept.push(rule); continue; }
+  const parts = selector.split(",").map((part) => part.trim());
+  if (parts.some((part) => /^(html|body|#root)$/.test(part)) && parts.every((part) => /^(html|body|#root)$/.test(part)) && !/font/.test(body)) { kept.push(rule); continue; }
+  if (selector === ":root" || selector === "body") { kept.push(".lancer-process" + body); continue; }
+  if (parts.every((part) => !ELEMENT.test(part))) { kept.push(rule); continue; }
+  scoped.push(rule);
+}
+writeFileSync(cssFile, kept.join("") + SCOPE + "{" + scoped.join("") + "}" + rest);
+console.log("scoped " + scoped.length + " element rules and " + kept.filter((rule) => rule.startsWith("@scope")).length + " upstream scopes; moved :root/body onto the surface");
 console.log("built process.js and process.css");

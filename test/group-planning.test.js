@@ -518,3 +518,19 @@ test('a step the lead gave to a member out of quota moves to another member with
   assert.equal(read.role, 'grok');
   assert.notEqual(read.model, 'not-a-grok-model');
 });
+
+test('the earlier try told to the lead says where it failed: VPS2 errors and plan checks are not the person’s computer', () => {
+  const attempt = (detail, steps = []) => Scheduler.prototype.previousAttempt.call({}, { state: 'failed', detail, steps });
+  const vps = attempt('spawn git ENOENT');
+  assert.match(vps.where, /VPS2/);
+  assert.match(vps.meaning, /VPS2/);
+  assert.doesNotMatch(vps.meaning, /没装 Git/);
+  const plan = attempt('invalid_plan');
+  assert.equal(plan.where, undefined);
+  assert.match(plan.meaning, /没通过主控的检查/);
+  assert.doesNotMatch(plan.meaning, /读取本机项目/);
+  // The Bridge's own project problems keep their explanation.
+  assert.match(attempt('project_not_git').meaning, /还不是 Git 仓库/);
+  // A step that failed is the member's problem, not a VPS2 system error.
+  assert.equal(attempt('spawn git ENOENT', [{ id: 's', role: 'codex', state: 'failed', error: 'x' }]).where, undefined);
+});

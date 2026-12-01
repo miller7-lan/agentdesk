@@ -1084,3 +1084,42 @@ body.lancer-mode #lancerShell .lancer-process .foot { display: none; }
 #lancerShell div.adn-row[role="button"] { cursor: pointer; }
 #lancerShell .adn-chat .rename-input { flex: 1; min-width: 0; font: inherit; padding: 2px 6px; border: 1px solid var(--accent, #3b82f6); border-radius: 6px; background: var(--card-bg, #fff); color: inherit; }
 #lancerShell.adn-direct-mode .lancer-process .tbar .reel { visibility: hidden; }
+#lancerShell .adn-records { margin: 0 0 4px 17px; padding-left: 6px; border-left: 1px dashed var(--card-line, var(--line)); }
+#lancerShell .adn-record { min-height: 26px; font-size: 12px; color: var(--muted, #6b7280); }
+#lancerShell .adn-record.adn-on { color: var(--text-strong, var(--text)); }
+#lancerShell .adn-record .adn-av { width: 18px; height: 18px; }
+/* Group chat with the task detail on the right (lancer-shell.js showDetail): the classic panel replaces the tree. */
+#lancerShell.adn-detail-mode .lancer-process .body.ml { grid-template-columns: var(--lancer-sidebar-default, 264px) minmax(0, 1fr) minmax(360px, 38%); }
+#lancerShell.adn-detail-mode .lancer-process .body > .rp2 { display: none !important; }
+#lancerShell .lancer-process .body > .process-tool-panel { min-width: 0; min-height: 0; display: flex; border: 1px solid var(--card-line); border-radius: var(--card-radius);
+  overflow: hidden; background: var(--card-bg); box-shadow: var(--card-shadow); }
+#lancerShell .agentdesk-tool-slot, #lancerShell .adn-tool { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#lancerShell .adn-tool > .panel { flex: 1; width: auto !important; min-width: 0; max-width: none; border: 0; }
+#lancerShell .adn-tool > .panel.hidden { display: flex; }
+.agentdesk-lancer-actions { display: flex; gap: 6px; }
+.adn-detail-toggle { height: 26px; padding: 0 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 7px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.adn-detail-toggle[hidden] { display: none; }
+#lancerShell .adn-state-review, #lancerShell .adn-state-wait { color: #d97706; }
+
+/* Readability fixes (2026-12-02 real-device review). */
+/* The conversation's pinned header row: opaque enough that text scrolling under it does not show through. */
+#lancerShell .lancer-process .cvh { background: color-mix(in srgb, var(--raised, #fff) 94%, transparent);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+/* The relay strip repeated each lane's members; lanes are members now and the tree shows who did what. */
+#lancerShell .lancer-process .main .strip4 { display: none !important; }
+/* Title bar: no drawn traffic lights (the real window buttons are there); room for macOS's lights on the left and
+   for Windows' caption buttons (titleBarOverlay, 49 px high) on the right. */
+#lancerShell .lancer-process .tbar .tdots { display: none; }
+:root[data-os="mac"] #lancerShell .lancer-process .tbar { padding-left: 84px; }
+:root[data-os="win"] #lancerShell .lancer-process .tbar { height: 49px; padding-right: 152px; }
+/* The tree's 聚焦 / 全部会话 switch: the pressed button keeps readable text in both themes. */
+#lancerShell .lancer-process .fbar button { color: var(--text-strong, var(--text)); }
+#lancerShell .lancer-process .fbar button.pri { background: var(--accent, #3b82f6); border-color: var(--accent, #3b82f6); color: #fff; }
+/* The status bar under the surface: its own background and full-strength text. */
+body.lancer-mode > .statusbar { background: color-mix(in srgb, var(--bg, #fff) 86%, transparent); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+  color: var(--text); border-top: 1px solid var(--card-line, var(--border)); }
+body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { color: var(--muted); }
+/* A single chat fills the middle card exactly: no upstream conversation padding, the panel's footer stays inside. */
+#lancerShell.adn-direct-mode .process-conversation-surface { padding: 0; margin: 0; overflow: hidden; }
+#lancerShell .adn-direct, #lancerShell .adn-tool { height: 100%; overflow: hidden; }
+#lancerShell .adn-direct > .panel, #lancerShell .adn-tool > .panel { min-height: 0; max-height: 100%; }

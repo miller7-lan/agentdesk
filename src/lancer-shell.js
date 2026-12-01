@@ -16,7 +16,15 @@
   const time = (value) => (typeof value === 'number' ? value : Date.parse(value || '')) || 0;
   const short = (text, n) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > n ? value.slice(0, n) + '…' : value; };
   const actorOf = (role) => (role === 'claude' ? 'lead' : role || 'lead');
-  const clockText = (at) => (at ? new Date(at).toTimeString().slice(0, 8) : '');
+  const clockText = (at) => (at > 1e12 ? new Date(at).toTimeString().slice(0, 8) : '');
+  // Members' reports are Markdown written on VPS2: links point into VPS2's working trees (file:///var/lib/agentdesk-
+  // orchestrator/worktrees/<task>/<step>/path#L9) and bold markers show as asterisks here. Keep the words and the path
+  // inside the project.
+  const WORKTREE = /(?:file:\/\/)?\/var\/lib\/agentdesk-orchestrator\/worktrees\/[0-9a-f-]{36}\/[^/\s)]+\//g;
+  const readable = (text) => String(text || '')
+    .replace(/\[([^\]]+)\]\((?:file:\/\/)?\/var\/lib\/agentdesk-orchestrator\/[^)]*\)/g, '$1')
+    .replace(WORKTREE, '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1');
 
   // A step's activity record (task_activity: thinking, commands, edits, tools, searches, replies) as Lancer's step rows.
   const VERB = { thinking: 'think', message: 'think', plan: 'think', command: 'run', tool: 'run', edit: 'edit', search: 'search', error: 'run' };
@@ -42,32 +50,35 @@
     });
   }
 
+  // Each member's colour on the task tree (the avatar's main colour: Claude orange, Codex green, Antigravity blue-purple,
+  // Grok grey so it shows in both themes).
+  const MEMBER_COLOR = { lead: '#D97757', claude: '#D97757', codex: '#10A37F', grok: '#6B7280', antigravity: '#6366F1', gemini: '#4285F4', local: '#64748B' };
+
   // activities: event id -> task_activity record, filled in when a row is opened (see orchestrator.js).
+  // Lanes are the AIs of the group: one line per member (the lead first) showing everything it ran across the group's
+  // recent tasks. Your requests and the lead's planning sit on the lead's line; a handoff, a dependency or a retry is
+  // a dashed line to the other member's node.
   function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected, activities = {} }) {
     const words = (text) => { const value = String(text || '').trim(); if (!CODE.test(value)) return value; const said = describe(value); return said === value ? '' : said; };
-    const colors = window.LancerProcess?.laneColors || ['#3B82F6', '#8B5CF6', '#10B981', '#DB2777'];
     const shown = [...tasks].sort((a, b) => time(b.createdAt) - time(a.createdAt)).slice(0, 6).reverse();
+    const laneOf = (actor) => 'ai:' + (!actor || actor === 'you' ? 'lead' : actor);
     const raw = [];      // events before global ordering
-    const messages = {};
-    const titles = {};
+    const rows = [];     // conversation rows (your requests, members' reports) with their lane, before ordering
     const details = {};  // event id -> what is known about it before its activity record arrives
-    const lanes = shown.map((task, index) => {
+    const stats = new Map();   // lane -> { actor, running, failed, steps }
+    const stat = (actor) => { const lane = laneOf(actor); if (!stats.has(lane)) stats.set(lane, { actor: lane.slice(3), running: false, failed: false, steps: 0 }); return stats.get(lane); };
+    stat('lead');
+    for (const task of shown) {
       const model = groupModel(task) || { nodes: [], lanes: [] };
-      const relay = [];
       const t0 = time(task.createdAt);
-      const add = (event) => raw.push({ lane: task.id, at: event.at || t0, ...event });
-      const lane = messages[task.id] = [];
-      lane.push({ id: task.id + ':ask', kind: 'user', at: t0, text: String(task.prompt || '') });
+      const add = (event) => raw.push({ at: event.at || t0, ...event, lane: laneOf(event.actor) });
+      rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: String(task.prompt || ''), timestampLabel: clockText(t0) });
       add({ id: task.id + ':start', kind: 'start', actor: 'you', label: short(task.prompt, 14) || '任务', summary: String(task.prompt || '').slice(0, 200), at: t0 });
       let previous = null;
-      // Dashed lines on the tree (Lancer's reference and retry edges): a handoff points back at the node whose work
-      // is passed on, a step at the step it depends on (when that is not simply the node before it), and a
-      // diagnosis or retry at the failure it answers.
       let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
       const byStep = new Map();
       model.nodes.forEach((node, row) => {
         const actor = actorOf(node.role);
-        if (!relay.includes(actor) && actor !== 'you') relay.push(actor);
         const at = time(node.at) || t0 + row + 1;
         if (previous && previous !== actor && actor !== 'you') {
           const hand = task.id + ':hand:' + row;
@@ -85,60 +96,71 @@
         };
         add({ id, kind: KIND[node.kind] || 'commit', actor, label: [node.label, words(node.detail)].filter(Boolean).join(' · '), summary: summary || node.state || '',
           running: node.state === 'running', fail: Boolean(node.fail), unverified: node.state === 'replaced', hash: node.stepId || '', at,
-          evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined, step: node.stepId, ...links });
+          evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined, ...links });
+        const lane = stat(actor);
+        if (actor !== 'you') lane.steps += 1;
+        if (node.state === 'running') lane.running = true;
+        if (node.fail) lane.failed = true;
         if (node.stepId) byStep.set(node.stepId, id);
         if (node.fail) lastFail = id;
         if (actor !== 'you') lastWork = id;
         lastEvent = id;
-        const said = words(node.summary);
+        const said = readable(words(node.summary));
         if (said || node.model) details[id] = [{ id: id + ':brief', kind: 'think', label: [memberName(actor), node.model].filter(Boolean).join(' · '),
           duration: '', detail: [said, node.meta].filter(Boolean).join('\n') || '还没有记录' }];
         if (node.stepId && node.summary && ['completed', 'accepted', 'failed'].includes(node.state)) {
-          lane.push({ id: id + ':say', kind: 'assistant', at: at + 1, actor, text: String(node.summary) });
+          rows.push({ lane: laneOf(actor), id: id + ':say', kind: 'assistant', at: at + 1, after: id, actor, text: readable(node.summary), timestampLabel: clockText(at) });
         }
       });
-      if (task.state === 'needs_review' || task.state === 'awaiting_approval' || task.state === 'awaiting_details') relay.push('you');
-      titles[task.id] = { title: memberName(relay.at(-1) || 'lead') + ' · ' + short(task.prompt, 18), branch: '#' + task.id.slice(0, 8) };
-      const running = ['planning', 'running', 'applying', 'testing', 'triaging'].includes(task.state);
-      return { id: task.id, name: short(task.prompt, 6) || '任务', title: String(task.prompt || ''), color: colors[index % colors.length], relay: relay.length ? relay : ['lead'],
-        statusLabel: running ? undefined : task.state === 'completed' ? '已完成' : task.state === 'failed' ? '失败' : task.state === 'cancelled' ? '已取消' : undefined };
-    });
-    // One clock for every task line: events in time order, 0.4 apart, so lines interleave as they happened.
+    }
+    // One clock for every line: events in time order, 0.4 apart, so the members' work interleaves as it happened.
     raw.sort((a, b) => a.at - b.at);
-    const events = raw.map((event, index) => {
-      const { at, step, ...rest } = event;
-      return { index, time: index * 0.4, ...rest };
-    });
+    const clocks = new Map(raw.map((event) => [event.id, clockText(event.at)]));
+    const events = raw.map((event, index) => { const { at, ...rest } = event; return { index, time: index * 0.4, ...rest }; });
     const timeOf = new Map(events.map((event) => [event.id, event.time]));
-    for (const [laneId, list] of Object.entries(messages)) {
-      const laneEvents = events.filter((event) => event.lane === laneId && event.kind !== 'start');
-      for (const event of laneEvents) {
+    // The lead first, then members in the order they first worked.
+    const order = ['ai:lead', ...new Set(events.map((event) => event.lane).filter((lane) => lane !== 'ai:lead'))].filter((lane) => stats.has(lane));
+    const colors = window.LancerProcess?.laneColors || ['#3B82F6', '#8B5CF6', '#10B981', '#DB2777'];
+    const lanes = order.map((laneId, index) => {
+      const { actor, running, failed, steps } = stats.get(laneId);
+      return { id: laneId, name: memberName(actor), title: memberName(actor) + ' 的运行情况', color: MEMBER_COLOR[actor] || colors[index % colors.length], relay: [actor],
+        statusLabel: running ? undefined : failed ? '有失败' : steps ? steps + ' 步' : '空闲' };
+    });
+    const messages = {};
+    const titles = {};
+    for (const laneId of order) {
+      const { actor, steps } = stats.get(laneId);
+      titles[laneId] = { title: memberName(actor) + ' · 运行情况', branch: steps ? steps + ' 步' : '' };
+      const list = rows.filter((row) => row.lane === laneId).map(({ lane, after, at, ...row }) => ({ ...row, time: (timeOf.get(after) ?? 0) + (row.kind === 'user' ? -0.1 : 0.2) }));
+      for (const event of events.filter((item) => item.lane === laneId && item.kind !== 'start')) {
         const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
-          steps: steps.length ? steps : details[event.id] || [] });
+          timestampLabel: clocks.get(event.id) || '', steps: steps.length ? steps : details[event.id] || [] });
       }
-      for (const message of list) if (message.time === undefined) message.time = message.kind === 'user' ? (timeOf.get(laneId + ':start') ?? 0) : (timeOf.get(message.id.replace(/:say$/, '')) ?? 0) + 0.2;
       list.sort((a, b) => a.time - b.time);
-      list.forEach((message) => { delete message.at; });
+      messages[laneId] = list;
     }
     const actorIds = ['you', 'lead', 'codex', 'grok', 'antigravity', 'gemini', 'local'];
     const reel = [...new Set(events.map((event) => event.actor).filter((actor) => actor !== 'you'))];
-    const statusOf = (task) => (['planning', 'running', 'applying', 'testing', 'triaging'].includes(task.state) ? 'run' : task.state === 'failed' ? 'failed' : task.state === 'completed' ? 'done' : 'q');
+    const statusOf = (task) => (['planning', 'running', 'applying', 'testing', 'triaging'].includes(task.state) ? 'run' : task.state === 'failed' ? 'failed'
+      : task.state === 'completed' ? 'done' : task.state === 'needs_review' ? 'review' : task.state === 'cancelled' ? 'cancelled'
+      : String(task.state).startsWith('awaiting') ? 'wait' : 'q');
     const running = shown.filter((task) => statusOf(task) === 'run').length;
     return {
       nodeLabels: true,
       timelineEnd: Math.max(4, events.length * 0.4 + 1),
-      laneSummary: `${lanes.length} 条任务线`,
-      statusLabel: running ? `${running} 条运行中` : '空闲',
+      laneSummary: `${lanes.length} 位成员`,
+      statusLabel: running ? `${running} 个任务运行中` : '空闲',
       clockLabel: new Date().toTimeString().slice(0, 8),
       recentActors: reel.length ? reel : ['lead'],
       actors: actorIds.map((id) => ({ id, name: memberName(id), short: memberName(id), icon: ICON[id] || 'you' })),
       icons: window.LancerProcess?.icons || {},
       lanes,
+      // Kept for upstream parts that read it; the screen's left side is AgentDesk's own menu.
       sidebar: [
         { id: 'tasks', name: projectName + ' · 群聊', count: `${running}/${shown.length}`,
-          sessions: [...shown].reverse().map((task) => ({ id: task.id, actor: lanes.find((lane) => lane.id === task.id)?.relay.at(-1) || 'lead',
-            title: short(task.prompt, 22) || '任务', branch: '#' + task.id.slice(0, 8), status: statusOf(task), selected: task.id === selected })) },
+          sessions: [...shown].reverse().map((task) => ({ id: task.id, actor: 'lead', title: short(task.prompt, 22) || '任务', branch: '#' + task.id.slice(0, 8),
+            status: statusOf(task), selected: task.id === selected })) },
         ...(chats.length ? [{ id: 'chats', name: '单聊', count: String(chats.length),
           sessions: chats.map((chat) => ({ id: 'chat:' + chat.id, actor: chat.agent || 'codex', title: short(chat.title, 22), branch: chat.branch || '', status: 'done' })) }] : []),
       ],
@@ -150,7 +172,7 @@
   }
 
   // ---- mounting ----
-  let host = null, composerHome = null, lastArgs = null;
+  let host = null, composerHome = null, lastArgs = null, laneChoice = 'all';
   const css = () => document.getElementById('lancerProcessCss');
   const composer = () => document.getElementById('groupForm');
 
@@ -243,7 +265,7 @@
     const url = window.AgentDeskAvatarImages?.[PORTRAIT[id] || id];
     return url ? `<img class="adn-av" src="${url}" alt="" width="${size}" height="${size}" draggable="false">` : `<span class="adn-av adn-av-blank" style="width:${size}px;height:${size}px"></span>`;
   };
-  const STATUS = { run: '运行中', done: '完成', failed: '失败', q: '等待' };
+  const STATUS = { run: '运行中', done: '完成', failed: '失败', review: '待审', cancelled: '已取消', wait: '等你', q: '排队' };
   const NAV_ICON = {
     folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
     chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
@@ -359,10 +381,14 @@
       <button type="button" class="adn-row adn-lane${item.selected ? ' adn-on' : ''}" role="listitem" data-act="lane" data-id="${esc(item.id)}" title="${esc(item.title)}" aria-pressed="${Boolean(item.selected)}">
         <span class="adn-lane-color" style="background:${esc(item.color || 'currentColor')}"></span>${portrait(item.actor, 18)}<span class="adn-text">${esc(item.title)}</span>
         <span class="adn-state adn-state-${item.status}">${STATUS[item.status] || ''}</span></button>`).join('') || '<p class="adn-empty">还没有任务</p>'}</div>`;
+    // Under each group chat, the lead's dispatches: one row per member conversation (read-only), opened in the middle.
+    const records = (g) => (g.dispatched || []).length ? `<div class="adn-records" role="list" aria-label="${esc(g.name)} 的派遣记录">${g.dispatched.map((r) => `
+      <div class="adn-row adn-record${r.id === nav.chat ? ' adn-on' : ''}" role="button" tabindex="0" data-act="chat" data-id="${esc(r.id)}" title="${esc(r.title)}（只读记录）" aria-current="${r.id === nav.chat ? 'true' : 'false'}">
+        ${portrait(r.provider, 18)}<span class="adn-dot status-${esc(r.status || 'idle')}"></span><span class="adn-text">${esc(r.title)}</span><span class="adn-badge">派遣</span><span class="adn-time">${esc(r.time || '')}</span></div>`).join('')}</div>` : '';
     const groups = p.groups.map((g) => {
       const open = g.id === nav.group;
       return `<div class="adn-wrap"><button type="button" class="adn-row adn-group${open ? ' adn-on' : ''}" data-act="group" data-id="${esc(g.id)}" aria-current="${open ? 'true' : 'false'}" title="${esc(g.name)}">
-        <span class="adn-hash">#</span><span class="adn-text">${esc(g.name)}</span>${g.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}${g.unread ? `<span class="adn-unread">${g.unread}</span>` : ''}</button><button type="button" class="adn-more adn-delete" data-act="group-delete" data-id="${esc(g.id)}" title="删除「${esc(g.name)}」" aria-label="删除群聊 ${esc(g.name)}">×</button></div>${open ? lanes(navState.lanes) : ''}`;
+        <span class="adn-hash">#</span><span class="adn-text">${esc(g.name)}</span>${g.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}${g.unread ? `<span class="adn-unread">${g.unread}</span>` : ''}</button><button type="button" class="adn-more adn-delete" data-act="group-delete" data-id="${esc(g.id)}" title="删除「${esc(g.name)}」" aria-label="删除群聊 ${esc(g.name)}">×</button></div>${open ? lanes(navState.lanes) : ''}${records(g)}`;
     }).join('');
     const chats = p.chats.map((c) => `
       <div class="adn-row adn-chat${c.id === nav.chat ? ' adn-on' : ''}" role="button" tabindex="0" data-act="chat" data-chat-menu data-id="${esc(c.id)}" title="${esc(c.title)}" aria-current="${c.id === nav.chat ? 'true' : 'false'}">
@@ -399,6 +425,40 @@
   // A single chat inside the surface: the classic centre (breadcrumb, timeline or CLI terminal, its own composer), the
   // right splitter and the workspace panel, side by side as in the classic window, so its layout code keeps working.
   let directBox = null;
+  // Group chats: the right column shows the task tree, or the task detail panel (the classic workspace panel with its
+  // tabs: tasks with patch review and 应用补丁, lanes, changes, output, members). Remembered on this computer.
+  let detailOpen = (() => { try { return localStorage.getItem('agentdesk.lancerDetail') === 'on'; } catch { return false; } })();
+  let toolBox = null, header = null;
+  function toolElement() {
+    if (!toolBox) { toolBox = document.createElement('div'); toolBox.className = 'adn-tool'; }
+    if (!toolBox.isConnected) document.body.appendChild(toolBox);
+    borrow(document.querySelector('#panel'), toolBox, 'direct');
+    if (!toolBox.closeHooked) {
+      toolBox.closeHooked = true;
+      toolBox.addEventListener('click', (event) => { if (event.target.closest('#closePanel')) { event.stopPropagation(); showDetail(null); } }, true);
+    }
+    return toolBox;
+  }
+  function headerElement() {
+    if (header) return header;
+    header = document.createElement('div');
+    header.className = 'agentdesk-lancer-actions';
+    header.innerHTML = '<button type="button" class="adn-detail-toggle"></button>';
+    header.querySelector('button').addEventListener('click', () => showDetail(detailOpen ? null : 'tasks'));
+    return header;
+  }
+  // panel: a classic panel tab ('tasks', 'diff', 'lanes', …) to open the detail on; null goes back to the task tree.
+  function showDetail(panel) {
+    detailOpen = Boolean(panel);
+    try { localStorage.setItem('agentdesk.lancerDetail', detailOpen ? 'on' : 'off'); } catch {}
+    const desk = window.__desk;
+    if (detailOpen && desk) {
+      desk.state.panelOpen = true;
+      desk.applyLayout?.();
+      if (typeof panel === 'string') desk.showPanel?.(panel);
+    }
+    if (lastArgs) show(lastArgs);
+  }
   function directElement() {
     if (!directBox) { directBox = document.createElement('div'); directBox.className = 'adn-direct'; }
     // Until React places the box in its slot (on its next commit) it waits in the page, so the classic code that runs
@@ -459,15 +519,28 @@
     if (form && !composerHome) composerHome = { parent: form.parentElement, next: form.nextSibling };
     // Switching modes: the group composer goes home in a single chat, and the chat's centre goes home in a group.
     if (direct) returnComposer(); else giveBack('direct');
+    const tools = !direct && detailOpen;
+    host.classList.toggle('adn-detail-mode', tools);
+    const toggle = headerElement().querySelector('button');
+    toggle.textContent = tools ? '任务树' : '任务详情';
+    toggle.title = tools ? '右侧换回任务树' : '右侧显示任务详情：补丁审核与应用、改动、步骤输出、成员';
+    toggle.hidden = direct;
     const data = toFixture(args);
-    const lane = data.lanes.some((item) => item.id === args.selected) ? args.selected : data.lanes.at(-1)?.id || 'all';
+    // Lanes are members now: the conversation shows every member's work unless the person picked one lane.
+    const lane = data.lanes.some((item) => item.id === laneChoice) ? laneChoice : 'all';
     window.LancerProcess.render(host, {
       data, lane, time: data.timelineEnd + 1, composer: direct ? emptyComposer() : form,
       ...(direct ? { conversation: directElement() } : {}),
+      ...(tools ? { toolPanel: toolElement() } : {}),
+      headerActions: headerElement(),
       ...(args.nav ? { sidebar: navFor(args.nav, data) } : {}),
       onSelectSession: (id) => args.onSelectSession?.(id),
-      onSelectLane: (id) => args.onSelectLane?.(id),
-      onSelectEvent: (id) => args.onSelectEvent?.(id),
+      onSelectLane: (id) => { laneChoice = id; args.onSelectLane?.(id); },
+      onSelectEvent: (id) => {
+        const event = data.events.find((item) => item.id === id);
+        if (event && laneChoice !== 'all' && laneChoice !== event.lane) { laneChoice = event.lane; show(lastArgs); }
+        args.onSelectEvent?.(id);
+      },
       onToggle: (id, open) => args.onToggle?.(id, open),
       sessionKey: args.sessionKey || 'agentdesk',
     });
@@ -513,5 +586,5 @@
     if (navState.level !== 1) go(1);
     navElement().querySelector('.adn-search input')?.focus();
   }
-  window.AgentDeskLancer = { toFixture, show, showDirect, hide, focusSearch };
+  window.AgentDeskLancer = { toFixture, show, showDirect, hide, focusSearch, showDetail };
 })();
