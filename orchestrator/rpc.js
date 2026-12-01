@@ -3,7 +3,9 @@ const { encode, MAX_FRAME, messageId } = require('./transport');
 
 const messageLifetime = 24 * 60 * 60 * 1000;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const isLiveQuota = (kind, body) => kind === 'task.status' && body.operation === 'quota_status';
+// Replies that are not kept for redelivery: live quota (stale at once), and update chunk reads — read-only, about
+// 170 KB each, hundreds per download; caching them for a day filled VPS2's store with 500+ MB (2026-12-01).
+const isLiveQuota = (kind, body) => kind === 'task.status' && ['quota_status', 'client_update_read'].includes(body.operation);
 
 class Endpoint extends EventEmitter {
   constructor(store, handler) {

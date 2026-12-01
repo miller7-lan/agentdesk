@@ -261,7 +261,10 @@ window.__groupReady = (async () => {
   }
   for (const project of savedProjects) {
     if (typeof project.id === 'string' && /^group-[a-f0-9-]+$/.test(project.id) && typeof project.name === 'string') {
-      A.D.projects.push(project);
+      // The configured project list (projects.js) may already hold it; listing it twice showed the project twice.
+      const listed = A.D.projects.find((item) => item.id === project.id);
+      if (listed) { if (!listed.serverProject && project.serverProject) listed.serverProject = project.serverProject; }
+      else A.D.projects.push(project);
     }
   }
 
