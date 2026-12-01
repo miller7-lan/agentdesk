@@ -9,7 +9,7 @@ Electron 桌面端（Windows、macOS）+ VPS2 上的编排主控（任意组员�
 - 当前定下的方向、未验收项和下一步见 `docs/UPDATE-DIRECTION.md`（2026-12-01 按 0.5.26 更新）；改群聊或单聊行为前先读。
 - CLI 单聊「转交」（额度用完时换 AI 接着做）的架构与实施方案：`docs/CLI-HANDOFF.md`（第一版已实现，后续阶段见文档）。
 - 故障修复助手（转交、CLI 单聊启动、群聊快照出故障且已知修法失败时，VPS2 上的修复 AI 以 agentdesk 用户在受限沙盒里修复并重试，记录只有管理员能看）：`docs/REPAIR-ASSISTANT.md`（0.7.0 已实现，第 0 节是实际做法；服务 `orchestrator/repair.js`，安装 `ops/repair-incidents/install-repair.sh`）。
-- 群聊重新设计（每个项目一个组长、组长自己组班子和建子代理、在你设的上限内给权限、程序接替、组长只看简报、读写查并行、项目记忆、主聊天清理）：`docs/GROUP-REDESIGN.md`（设计，未实现；泳道待讨论）。
+- 群聊重新设计（每个项目一个组长、组长自己组班子和建子代理、在你设的上限内给权限、任务板认领与并行、程序接替、组长只看简报、读写查并行、项目记忆、主聊天清理）：`docs/GROUP-REDESIGN.md`（设计，未实现；泳道待讨论）。
 - 分工和额度规则在 `orchestrator/routing.js`；组长可以是任意组员、任意模型（`groupFeatures.anyLead: true`，VPS2 已开），Claude 也可以干组员的活；关掉这个开关才回到「Claude 只做规划、诊断、验收」。
 - 真实 IP、私钥、令牌、密码只放在各端配置或 GitHub secret 里，仓库只放 `*.example.json`。
 - 用户界面文字和文档用中文。
