@@ -92,6 +92,7 @@ def records(archive, incident=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AgentDesk 管理员故障记录")
+    parser.add_argument("--version", action="version", version="AgentDesk 6.0.0")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("scan")
     sub.add_parser("list")
