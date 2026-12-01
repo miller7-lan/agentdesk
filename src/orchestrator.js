@@ -1505,8 +1505,47 @@ window.__groupReady = (async () => {
     if (projectId) connectProject(projectId).catch((error) => A.toast('连接没有完成：' + error.message));
   });
 
+  // Lancer's 多任务线 interface for the open group chat (src/lancer-shell.js); 经典界面 turns it off.
+  function syncLancer() {
+    const shell = window.AgentDeskLancer;
+    const group = state.group && currentGroup();
+    if (!shell || !group) { shell?.hide(); return; }
+    const project = A.proj(state.group);
+    // What the selected task waits for from you (the lead's questions, the plan to confirm), with its buttons; the
+    // Lancer conversation shows the history, this box above the composer is where you act.
+    const pending = $('#groupPending');
+    if (pending) {
+      const task = group.records.get(group.selected) || [...group.records.values()].filter((item) => !item.redacted && belongs(group, item)).at(-1);
+      const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state);
+      const html = waiting ? planMessages(task).at(-1) || '' : '';
+      if (pending.renderedHtml !== html) { setHtml(pending, html); pending.renderedHtml = html; }
+      pending.hidden = !html;
+    }
+    shell.show({
+      projectName: project?.name || nameOf(state.group),
+      tasks: [...group.records.values()].filter((task) => !task.redacted && belongs(group, task)),
+      chats: (A.D.sessions || []).filter((chat) => chat.project === projectIdOf(state.group)).slice(0, 8),
+      memberName: (id) => (id === 'you' ? '你' : id === 'lead' ? '组长' : memberName(id)),
+      describe: textOf,
+      groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
+      selected: group.selected,
+      onSelectSession: (id) => {
+        if (id.startsWith('chat:')) { A.openSession(id.slice(5)); return; }
+        group.selected = id; setRecipient(group); repaint();
+      },
+      onSelectLane: (id) => { if (id !== 'all' && group.records.has(id)) { group.selected = id; setRecipient(group); } },
+    });
+  }
+
+  const lancerOn = document.getElementById('groupLancerOn');
+  const showLancerToggle = () => { if (lancerOn) lancerOn.hidden = !window.LancerProcess || window.AgentDeskLancer?.enabled !== false; };
+  lancerOn?.addEventListener('click', () => { window.AgentDeskLancer?.setEnabled(true); showLancerToggle(); });
+  document.addEventListener('agentdesk:lancer-shell', showLancerToggle);
+
   function render() {
     drawRoutes();
+    syncLancer();
+    showLancerToggle();
     if (!state.group) return;
     setTimeout(offerChoices, 0);
     const count = taskCount();
@@ -2760,7 +2799,7 @@ window.__groupReady = (async () => {
     if (state.group && event.target.matches('[data-lane-task]')) selectTask(event.target.value, 'lanes');
     if (state.group && event.target.id === 'flowTask') selectTask(event.target.value, 'graph');
   });
-  for (const surface of [timeline, $('#panelBody')]) {
+  for (const surface of [timeline, $('#panelBody'), $('#groupPending')]) {
     surface.addEventListener('click', (event) => {
       if (!state.group) return;
       const group = currentGroup();

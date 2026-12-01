@@ -334,6 +334,7 @@
       G().switchGroup(null);
       state.group = null;
       state.panel = state.directPanel;
+      window.AgentDeskLancer?.hide();
     }
     const prev = state.active;
     if (prev !== id) {

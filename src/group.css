@@ -914,3 +914,46 @@ body.dragging .panel { transition: none; }
 @media (prefers-reduced-motion: reduce) {
   .hovercard, .hovercard.in, .sq-bar i, #groupRoster button, .panel, .panel-body.tab-switch > * { transition: none !important; animation: none !important; }
 }
+
+/* ---- Lancer 多任务线 interface (src/lancer-shell.js). Lancer's own stylesheet is enabled only while it shows. ---- */
+#lancerShell { position: fixed; inset: 0; z-index: 60; background: var(--bg, #fff); }
+#lancerShell[hidden] { display: none; }
+body.lancer-mode { overflow: hidden; }
+#lancerShell .lancer-process { height: 100vh; }
+/* the relay strip of the original prototype: each task line and its members in order */
+#lancerShell .lancer-process .main .strip4 { display: grid; }
+#lancerShell .lancer-process .tbar { -webkit-app-region: drag; }
+#lancerShell .lancer-process .tbar button, #lancerShell .agentdesk-lancer-actions { -webkit-app-region: no-drag; }
+#lancerShell .agentdesk-composer-slot { width: 100%; }
+#lancerShell .agentdesk-composer-slot .group-composer { padding: 0; }
+#lancerShell .agentdesk-composer-slot .group-compose-box, #lancerShell .agentdesk-composer-slot .group-compose-foot { max-width: none; }
+.agentdesk-lancer-classic { height: 26px; padding: 0 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 7px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
+.group-lancer-on { height: 26px; padding: 0 10px; font-size: 12px; }
+
+#lancerShell { z-index: 900; }
+/* AgentDesk's own classes that Lancer also uses: undo AgentDesk's styling inside the Lancer surface */
+#lancerShell .brand { width: auto; gap: 8px; font-size: 13px; font-weight: 600; letter-spacing: 0; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.group-pending { display: none; }
+#lancerShell .group-pending:not([hidden]) { display: block; max-height: 42vh; overflow: auto; margin: 0 0 8px; padding: 10px 12px; border: 1px solid var(--line, #e5e7eb); border-radius: 10px; background: color-mix(in srgb, #f59e0b 6%, transparent); }
+/* Lancer interface in AgentDesk's look: members' own avatars, and on the Aqua skin the same frosted glass over the
+   moving background (Lancer's own .enable-transparency switch, fed with AgentDesk's glass colours). */
+#lancerShell .ic-portrait img { width: 100%; height: 100%; display: block; object-fit: contain; }
+#lancerShell .ic-portrait { overflow: visible; }
+:root[data-skin="aqua"] #lancerShell { background: transparent;
+  --surface-glass: rgba(var(--glass-rgb), .5); --surface-muted-glass: rgba(var(--glass-rgb), .32);
+  --line-glass: var(--glass-card-line); --line-strong-glass: var(--glass-line);
+  --glass-blur: blur(var(--blur)); --glass-saturation: saturate(160%); }
+:root[data-skin="aqua"] #lancerShell .lancer-process { background: transparent; }
+:root[data-skin="aqua"] #lancerShell .lancer-process .sidebar {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 40%), rgba(var(--glass-rgb), calc(var(--frost) - .08));
+  backdrop-filter: blur(var(--blur)) saturate(160%); -webkit-backdrop-filter: blur(var(--blur)) saturate(160%);
+  border-right: 1px solid var(--glass-line); }
+:root[data-skin="aqua"] #lancerShell .lancer-process .main {
+  background: linear-gradient(160deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 38%), rgba(var(--glass-rgb), calc(var(--frost) + .06));
+  backdrop-filter: blur(var(--blur)) saturate(150%); -webkit-backdrop-filter: blur(var(--blur)) saturate(150%); }
+/* The glass lets the moving background through; the classic screen under it is hidden, not shown through. */
+body.lancer-mode > .titlebar, body.lancer-mode > .workbench, body.lancer-mode > .statusbar { visibility: hidden; }
+/* Lancer's surface ships light colours only; in dark mode its text tokens take AgentDesk's dark ones. */
+:root[data-theme="dark"] #lancerShell { --text-strong: var(--text); --muted-strong: var(--muted); --muted-soft: var(--faint);
+  --surface-glass: rgba(var(--glass-rgb), .55); --surface-muted-glass: rgba(255, 255, 255, .05); color: var(--text); }
+:root[data-theme="dark"] #lancerShell .lancer-process { color-scheme: dark; color: var(--text); }
