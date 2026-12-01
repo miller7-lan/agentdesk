@@ -66,7 +66,7 @@ test('a lead reply with text around fenced JSON and long questions still becomes
   assert.ok(round.questions[0].length <= 1200);
   // The lead can read the person's computer while planning, but never run commands there.
   assert.match(prompts[0], /windows_list_locations/);
-  assert.deepEqual(mcps, [{ name: 'claude', runCommands: false, readAnyFolder: true }]);
+  assert.deepEqual(mcps, [{ name: 'claude', runCommands: true, readAnyFolder: true }]);
 });
 
 test('a reply that cannot be used is sent back to the lead, and only after three tries becomes a question', async (t) => {

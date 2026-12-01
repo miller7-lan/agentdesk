@@ -112,6 +112,24 @@
           rows.push({ lane: laneOf(actor), id: id + ':say', kind: 'assistant', at: at + 1, after: id, actor, text: readable(node.summary), timestampLabel: clockText(at) });
         }
       });
+      const roundAnswer = [...(task.plan?.rounds || [])].reverse().find((r) => r?.answer)?.answer;
+      const answerText = task.answer || roundAnswer || (task.state === 'completed' && !rows.some((r) => r.id.startsWith(task.id + ':') && r.kind === 'assistant') ? task.summary : '');
+      if (answerText) {
+        const ansId = task.id + ':answer';
+        const ansAt = time(task.updatedAt) || t0 + model.nodes.length + 2;
+        const cleanAnswer = readable(answerText);
+        add({ id: ansId, kind: 'commit', actor: 'lead', label: '组长答复', summary: cleanAnswer.slice(0, 120), at: ansAt });
+        details[ansId] = [{ id: ansId + ':reply', kind: 'message', label: '组长答复', duration: '', detail: cleanAnswer }];
+        rows.push({ lane: laneOf('lead'), id: ansId + ':say', kind: 'assistant', at: ansAt + 1, after: ansId, actor: 'lead', text: cleanAnswer, timestampLabel: clockText(ansAt) });
+        stat('lead').steps += 1;
+      } else if (task.state === 'failed' && task.error && !rows.some((r) => r.id.startsWith(task.id + ':') && r.kind === 'assistant')) {
+        const errText = words(task.error) || readable(task.error);
+        if (errText) {
+          const errId = task.id + ':err';
+          const errAt = time(task.updatedAt) || t0 + model.nodes.length + 2;
+          rows.push({ lane: laneOf('lead'), id: errId + ':say', kind: 'assistant', at: errAt + 1, after: lastEvent, actor: 'lead', text: errText, timestampLabel: clockText(errAt) });
+        }
+      }
     }
     // One clock for every line: events in time order, 0.4 apart, so the members' work interleaves as it happened.
     raw.sort((a, b) => a.at - b.at);

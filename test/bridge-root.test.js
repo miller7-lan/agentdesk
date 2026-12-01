@@ -68,6 +68,7 @@ test('main.js re-aims the Bridge after a project change and at start; the window
   const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
   assert.ok(pkg.build.files.includes('bridge-root.js'));
   assert.match(main, /const bridgeProblems = operation === 'list' \? \[\] : await syncBridgeRoots\(\);/);
+  assert.match(main, /activeBridgeProblems = targetProjectId \? bridgeProblems\.filter\(\(item\) => item\.project === targetProjectId\) : \[\];/);
   assert.match(main, /pruneOrphanNativeChats\(\);\s*syncBridgeRoots\(\)\.catch/);
   assert.match(main, /launchctl',\s*\['kickstart', '-k', `gui\/\$\{process\.getuid\(\)\}\/local\.agentdesk\.mac-bridge`\]/);
   // Windows updates the running Bridge's settings in place; it is never stopped and restarted for this.

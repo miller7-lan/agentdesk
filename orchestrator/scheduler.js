@@ -2143,8 +2143,14 @@ event(task, state, detail) {
     // Group chat v7 (localStages, writeAnywhere, localCopy, envFix, credentialSandbox): what the step may do on the
     // person's computer; nothing when those switches are off.
     const local = takeover ? {} : this.stepAccess(task, step, grantedTools);
-    const localTools = local.localTools || (task.snapshot ? grantedTools || step.localTools || (leadDuty || (!step.write && !mount) ? 'files' : undefined) : undefined);
+    const leadInspect = leadDuty && !takeover && !readOnlyMode(task.mode);
+    const localTools = local.localTools || (leadInspect ? 'local' : (task.snapshot ? grantedTools || step.localTools || (!step.write && !mount ? 'files' : undefined) : undefined));
     prompt += this.accessNote(local);
+    if (leadInspect && !local.localTools) {
+      const inspectNote = 'You can inspect any folder on the person\u2019s computer (Mac or Windows) with the windows_* read-only file tools (root "computer", absolute paths) and run read-only inspection commands anywhere on it with local_shell_run (zsh/bash on Mac, PowerShell/cmd on Windows) — do not modify files with it.';
+      if (step.id.startsWith('group-planner')) prompt = prompt.replace(/\n([^\n]+)$/, '\n' + inspectNote + '\n$1');
+      else prompt += '\n' + inspectNote;
+    }
     // Without a snapshot (reading on the computer, direct changes) the file tools are how a step reaches the project:
     // the home mount only reads, so every step gets them.
     const mcp = bridgeTools && (task.snapshot ? Boolean(localTools) : task.groupPlan?.live || access.mcp === 'always' || !mount || granted.size > 0)
@@ -2173,7 +2179,7 @@ event(task, state, detail) {
     if (mcp) mcp.capabilities.set(capability, { taskId: task.id, workspace: task.workspace, stepId: step.id, signal: stepSignal,
       recordMcp: () => { if (call) call.bridgeMcpRequests += 1; },
       localTools,
-      anyCommand: Boolean(local.anyCommand), localCopy: Boolean(local.localCopy), envFix: Boolean(local.envFix),
+      anyCommand: Boolean(local.anyCommand) || leadInspect, localCopy: Boolean(local.localCopy), envFix: Boolean(local.envFix),
       credentialSandbox: Boolean(local.credentialSandbox), backupOutside: Boolean(local.backupOutside), liveProject: Boolean(local.liveProject),
       // 直接改: this changing step may write inside the project folder on the computer (the Bridge checks the folder).
       directProject: Boolean(task.groupPlan?.live && task.editMode === 'direct' && step.write && !readOnlyMode(task.mode) && !step.id.startsWith('group-planner')),
@@ -2181,7 +2187,7 @@ event(task, state, detail) {
       fileIntent: step.fileIntent, intentPath: step.intentPath, intentDestination: step.intentDestination,
       currentPlan: () => task.fileRevision === fileRevision && !stepSignal.aborted,
       desktopWrite: !readOnlyMode(task.mode) && (step.localTools === 'desktop' || granted.has('desktop')) && Boolean(step.write),
-      runCommands: Boolean(local.anyCommand) || (granted.has('commands') && !readOnlyMode(task.mode)) ||
+      runCommands: Boolean(local.anyCommand) || leadInspect || (granted.has('commands') && !readOnlyMode(task.mode)) ||
         ((!task.snapshot && (!task.groupPlan?.live || (task.editMode === 'direct' && step.write))) || step.localTools === 'commands') &&
         !step.id.startsWith('group-planner') && (step.role !== 'antigravity' || step.localTools === 'commands') && !readOnlyMode(task.mode) &&
         (step.write || step.capability === 'scout' || (step.localTools === 'commands' && mayCheckLocally(step))),

@@ -510,7 +510,9 @@ for (const operation of ['list', 'add', 'update', 'remove', 'select']) {
       // What binding the folder did to Git (D7/Q3/Q4), so the window can tell the person.
       const init = (operation === 'add' || operation === 'update') ? appConfig.lastInit : undefined;
       const bridgeProblems = operation === 'list' ? [] : await syncBridgeRoots();
-      const bridgeWarning = bridgeProblems.length ? '主控 Bridge 没有切到这个项目的文件夹：' + bridgeProblems.map((item) => item.error).join('；') +
+      const targetProjectId = (operation === 'add' || operation === 'update') ? (id || appConfig.active?.id) : appConfig.active?.id;
+      const activeBridgeProblems = targetProjectId ? bridgeProblems.filter((item) => item.project === targetProjectId) : [];
+      const bridgeWarning = activeBridgeProblems.length ? '主控 Bridge 没有切到这个项目的文件夹：' + activeBridgeProblems.map((item) => item.error).join('；') +
         '。群聊和完全访问单聊暂时不能在这里工作，请在项目「···」里「更改本机文件夹…」换一个子文件夹。' : undefined;
       return { ok: true, ...appConfig.list(), ...(init && { init }), ...(bridgeWarning && { bridgeWarning }) };
     } catch (error) {
