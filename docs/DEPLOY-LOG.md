@@ -6,6 +6,7 @@
 
 - 群聊快照连续两次失败后直接检查 Git 和 Bridge，就绪才重新读取；十分钟内仅一轮。原生 CLI 先以原会话重试，续聊再次快速失败时仅开一次新会话，未确认的交接随新会话发送。管理员归档仅采集群聊事件。
 - 验证：运行 npm test（696 项，687 通过，9 跳过，0 失败）和 Python 采集器测试。发布时核对三个系统的 CI、主控维护状态与服务健康，以及两端更新清单。
+- 实际结果：[主分支三平台 CI](https://github.com/miller7-lan/agentdesk/actions/runs/46565166524) 全部通过。VPS2 排空后更新，doctor 返回正常、维护已关闭、采集器版本为 0.6.0。首次健康检查脚本误读输入触发自动回滚，修正后重新排空并部署成功。在隔离目录运行已安装的 CLI 启动代码，连续注入三次快速失败，验证两次原会话参数一致，第三次带原交接说明和新会话 ID，随后退出。客户端发布使用 [v0.6.0 标签流水线](https://github.com/miller7-lan/agentdesk/actions/runs/46565491620)。
 - 部署按 §1 排空后替换 scheduler.js、snapshot-recovery.js、agentdesk-cli.js 和采集器。回滚时先排空，从 /root/agentdesk-deploy-0.6.0/backup 恢复这四个文件，重启、检查主控再退出维护模式。客户端需要撤回时按 AUTO-UPDATE.md 更新撤回列表。
 
 ## 2026-12-01 · 0.6.0 群聊快照与原生单聊启动恢复
