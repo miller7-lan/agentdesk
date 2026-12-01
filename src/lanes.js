@@ -492,5 +492,47 @@
       ${lane.chain.map((link) => `<span class="lp-chip ${link.state === 'running' ? 'current' : link.state === 'completed' ? 'done' : ''}">${avatar ? avatar(link.role) : ''}${esc(link.role === 'you' ? '你' : memberName?.(link.role) || link.role)}${link.state === 'completed' ? '<em>✓</em>' : ''}</span>`).join('<span class="lp-arrow">→</span>')}</div>`).join('')}</div>`;
   }
 
-  window.AgentDeskLanes = { model, groupModel, tree, groupTree, list, pipeline, KINDS, modelShort };
+  // ---------- Lancer GitTree data ----------
+  // groupModel(...) in the shape Lancer's GitTree draws (src/vendor/lancer-gittree, its live layout: one row per
+  // event, one lane per member). Event ids are `<task>:<step>` for steps, the same key the light flights and the
+  // conversation anchors use, and `<task>:#<n>` for milestones. describe(code) turns internal state codes such
+  // as plan_questions into words, so they never show on a node.
+  const LANCER_KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
+  const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;
+  function gitTreeData(group, { memberName, colour, describe = (code) => code } = {}) {
+    if (!group) return null;
+    const { task, lanes, nodes, checks } = group;
+    const words = (text) => { const value = String(text || '').trim(); return CODE.test(value) ? (describe(value) === value ? '' : describe(value)) : value; };
+    const clock = (at) => { const date = new Date(time(at)); return time(at) ? date.toTimeString().slice(0, 8) : ''; };
+    const dot = (fill) => ({ attributes: { viewBox: '0 0 16 16' }, parts: [{ tag: 'circle', attributes: { cx: '8', cy: '8', r: '6', fill } }] });
+    const used = new Set();
+    const steps = new Map();
+    const events = [...nodes, ...checks.map((check) => ({ ...check, role: 'claude' }))].map((node, row) => {
+      let id = node.stepId ? task.id + ':' + node.stepId : task.id + ':#' + row;
+      if (used.has(id)) id = task.id + ':#' + row;
+      used.add(id);
+      if (node.stepId) steps.set(id, task.id + ':' + node.stepId);
+      const state = STEP_STATE[node.state] || '';
+      return {
+        id, index: row, row, time: row, lane: node.role, actor: node.role,
+        kind: LANCER_KIND[node.kind] || 'activity',
+        label: [node.label, words(node.detail)].filter(Boolean).join(' · '),
+        summary: [state, node.meta, words(node.summary)].filter(Boolean).join(' · ') || '—',
+        running: node.state === 'running', fail: Boolean(node.fail), unverified: node.state === 'replaced' || node.state === 'stopped',
+        hash: node.stepId || '', evidenceModel: node.model ? modelShort(node.model) : undefined,
+        evidenceTimestamp: clock(node.at) || undefined,
+      };
+    });
+    return {
+      nativeLayout: true, centeredTree: true, nodeLabels: false, timelineEnd: Math.max(1, events.length),
+      actors: lanes.map((lane) => ({ id: lane.role, name: [lane.name, lane.model ? modelShort(lane.model) : ''].filter(Boolean).join(' · '), short: lane.name, icon: lane.role })),
+      icons: Object.fromEntries(lanes.map((lane) => [lane.role, dot(lane.colour)])),
+      lanes: lanes.map((lane) => ({ id: lane.role, name: lane.name, color: lane.colour, relay: [lane.role], statusLabel: lane.status === '排队' ? '未开始' : lane.status })),
+      events,
+      // Not part of Lancer's fixture: which ids are steps (for locating and for 换模型).
+      stepKeys: steps,
+    };
+  }
+
+  window.AgentDeskLanes = { model, groupModel, gitTreeData, tree, groupTree, list, pipeline, KINDS, modelShort, STEP_STATE };
 })();

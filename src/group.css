@@ -406,15 +406,24 @@ button.step-row:hover, button.step-row:focus-visible { background: var(--hover);
 [data-member="gemini"] { --ai: var(--ai-gemini); }
 [data-member="local"] { --ai: var(--ai-local); }
 
-/* group: an AI's message sits on a faint wash of its colour with a coloured edge */
-.group-message[data-member]:not([data-member="you"]) .group-message-content {
-  padding: 7px 11px 9px; border-radius: 12px;
-  background: color-mix(in srgb, var(--ai) 9%, transparent);
-  box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ai) 60%, transparent); }
-.group-message[data-member]:not([data-member="you"]) header strong { color: color-mix(in srgb, var(--ai) 70%, var(--text)); }
+/* group: top-down messages (after Lancer). Avatar and name on one line, the text below at full width, no coloured
+   card; the member's colour shows only in its name. Your messages are a bubble on the right. */
+.dispatch-thread { gap: 18px; }
+.group-message { display: block; }
+.group-message > header { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; min-width: 0; }
+.group-message > header .av-tile { border-radius: 50%; }
+.group-message > header strong { font-size: 12.5px; font-weight: 650; white-space: nowrap; }
+.group-message > header span { color: var(--faint); font-size: 11px; overflow-wrap: anywhere; }
+.group-message[data-member]:not([data-member="you"]) > header strong { color: color-mix(in srgb, var(--ai) 75%, var(--text)); }
+.group-message[data-member]:not([data-member="you"]) .group-message-content { line-height: 1.6; }
+.group-message[data-member="you"] { display: flex; flex-direction: column; align-items: flex-end; }
+.group-message[data-member="you"] > header { flex-direction: row-reverse; }
+.group-message[data-member="you"] > header strong { color: var(--muted); font-weight: 600; font-size: 11.5px; }
+.group-message[data-member="you"] .group-message-content { display: flex; flex-direction: column; align-items: flex-end; max-width: 80%; }
+.group-message[data-member="you"] .group-user-text { border-radius: 18px; padding: 8px 14px; line-height: 1.55; }
 .step-row[data-member] { box-shadow: inset 3px 0 0 color-mix(in srgb, var(--ai) 55%, transparent); }
 .step-row[data-member] .step-row-name { color: color-mix(in srgb, var(--ai) 70%, var(--text)); }
-.step-summary { background: color-mix(in srgb, var(--ai, var(--panel)) 7%, var(--raised)); }
+.step-summary { background: color-mix(in srgb, var(--ai, var(--panel)) 4%, var(--raised)); border: 1px solid color-mix(in srgb, var(--ai, var(--border)) 18%, var(--border)); border-radius: 12px; padding: 9px 12px; }
 
 /* a conversation with one AI: its replies and work records carry that AI's colour */
 .timeline[data-member] .msg-assist .msg-body:not(.thinking) {
@@ -800,3 +809,31 @@ button.lane-node { cursor: pointer; }
   color: var(--text); font-size: 13px; line-height: 1.5; }
 .group-example-banner span { flex: 1; }
 .group-example-banner[hidden] { display: none; }
+
+/* ---- Lancer GitTree on the lanes view (src/vendor/lancer-gittree) ---- */
+/* Wider for the lanes, but the conversation keeps about 560px beside it. */
+.panel.panel-wide[data-view="lanes"] { width: max(420px, min(900px, calc(100vw - 820px))) !important; max-width: none; }
+.gittree-panel { display: flex; flex-direction: column; gap: 8px; min-height: 100%; }
+.gittree-panel .member-panel-heading { display: flex; align-items: baseline; gap: 8px; }
+.gittree-panel .member-panel-heading small { flex: 1; min-width: 0; }
+.lanes-wide { margin-left: auto; padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; }
+.lanes-wide[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+/* Lancer reads shadcn-style tokens; map them to AgentDesk's theme (light and dark follow automatically). */
+.gittree-panel { --gt-text: var(--text); --gt-muted-text: var(--muted); --gt-panel: var(--panel); --gt-border: var(--border); --gt-accent: var(--accent); }
+.gittree-host {
+  --background: var(--gt-panel); --foreground: var(--gt-text); --muted: color-mix(in srgb, var(--gt-text) 6%, transparent);
+  --muted-foreground: var(--gt-muted-text); --border: var(--gt-border); --primary: var(--gt-accent); --link: var(--gt-accent);
+  flex: 1; min-height: 360px; height: calc(100vh - 380px); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel);
+}
+.gittree-host .lancer-gittree { font: inherit; font-size: 12.5px; }
+.gittree-host .lancer-tree-toolbar { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-bottom: 1px solid var(--border); }
+.gittree-host .lancer-tree-title { flex: 1; min-width: 0; }
+.gittree-host .lancer-tree-title h2 { margin: 0; font-size: 12.5px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gittree-host .lancer-tree-title p { margin: 2px 0 0; font-size: 11px; color: var(--gt-muted-text); }
+.gittree-host .lancer-tree-toolbar button { padding: 2px 9px; border: 1px solid var(--border); border-radius: 999px; background: transparent; color: var(--gt-muted-text); font-size: 11px; cursor: pointer; }
+.gittree-host .lancer-tree-empty { padding: 14px; color: var(--gt-muted-text); }
+.gittree-hint { margin: 0; font-size: 11px; color: var(--faint); }
+.gittree-detail { display: grid; gap: 4px; padding: 9px 11px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel); }
+.gittree-detail strong { font-size: 12.5px; }
+.gittree-detail p { margin: 0; font-size: 11.5px; color: var(--muted); }
+.gittree-detail-actions { display: flex; gap: 6px; margin-top: 4px; }

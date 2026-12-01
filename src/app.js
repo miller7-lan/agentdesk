@@ -695,6 +695,7 @@
   let panelSession;
   function renderPanel() {
     panelSession = state.group || state.active;
+    $('#panel').dataset.view = state.panel || '';
     $('#panelTitle').textContent = state.group ? '群聊详情' : '检查工作区';
     $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group; });
     $$('[data-direct-panel]').forEach((tab) => { tab.hidden = Boolean(state.group); });   // in a group they live under 任务

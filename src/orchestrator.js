@@ -832,10 +832,13 @@ window.__groupReady = (async () => {
     for (const step of $$('details[data-step]', element)) step.open = openSteps.includes(step.dataset.step);
   }
 
+  // Lancer's top-down layout: a small avatar and the name on one line, the message underneath at full width.
+  // Your own messages sit on the right in a bubble, without an avatar.
   function messageRow(id, metadata, body, kind = 'text') {
-    return `<article class="group-message" data-kind="${kind}" data-member="${id === 'claude' ? 'lead' : id}">${avatars.html(id, { still: true })}<div class="group-message-content">
-      <header><strong>${memberName(id)}</strong>${metadata ? `<span>${esc(metadata)}</span>` : ''}</header>${body}
-    </div></article>`;
+    const face = id === 'you' ? '' : avatars.html(id, { still: true, size: 22 });
+    return `<article class="group-message" data-kind="${kind}" data-member="${id === 'claude' ? 'lead' : id}">
+      <header>${face}<strong>${memberName(id)}</strong>${metadata ? `<span>${esc(metadata)}</span>` : ''}</header>
+      <div class="group-message-content">${body}</div></article>`;
   }
 
   const md = (text) => window.__live?.md ? window.__live.md(text) : `<p>${esc(text).replace(/\n/g, '<br>')}</p>`;
@@ -1394,6 +1397,16 @@ window.__groupReady = (async () => {
   }
 
   function laneClick(event) {
+    const wide = event.target.closest('[data-lanes-wide]');
+    if (wide) {
+      const panel = document.querySelector('#panel');
+      panel.classList.toggle('panel-wide');
+      try { localStorage.setItem('agentdesk.lanesWide', panel.classList.contains('panel-wide') ? '1' : ''); } catch {}
+      A.renderPanel();
+      return true;
+    }
+    const locate = event.target.closest('[data-lane-locate]');
+    if (locate && laneTree?.data) { laneSelect(locate.dataset.laneLocate, laneTree.data.stepKeys.get(locate.dataset.laneLocate)); return true; }
     const card = event.target.closest('[data-lane-event]');
     if (card) { laneSelect(card.dataset.laneEvent, card.dataset.laneStep); return true; }
     const head = event.target.closest('[data-lane-open]');
@@ -1884,6 +1897,8 @@ window.__groupReady = (async () => {
     avatar: (role) => avatars.html(laneRole(role), { size: 16, still: true }),
   };
   let laneFocus = null;     // the task whose nodes are highlighted
+  // 「展开」on the lanes view is remembered on this computer.
+  try { if (localStorage.getItem('agentdesk.lanesWide')) document.querySelector('#panel')?.classList.add('panel-wide'); } catch {}
   // The swimlane panel belongs to one group chat: the selected task is split into its members/models, not into
   // one column per task or per group chat. Nodes show step id, model, state, duration, files and retries.
   function panelLanes() {
@@ -1897,10 +1912,59 @@ window.__groupReady = (async () => {
     const picker = tasks.length > 1 ? `<label class="sg-pick"><span>任务</span><select data-lane-task>${tasks.map((task) =>
       `<option value="${esc(task.id)}" ${task.id === selected.id ? 'selected' : ''}>${taskLabel(task)} · ${esc((task.prompt || '').slice(0, 40))}</option>`).join('')}</select></label>` : '';
     const model = window.AgentDeskLanes.groupModel(selected, laneHelpers);
+    const wideButton = `<button type="button" class="lanes-wide" data-lanes-wide aria-pressed="${lanesWide()}" title="${lanesWide() ? '收回面板宽度' : '加宽面板，泳道多时更好看'}">${lanesWide() ? '收起' : '展开'}</button>`;
+    // Lancer's GitTree (src/vendor/lancer-gittree) draws the lanes when its bundle is loaded; the older HTML
+    // tree stays as the fallback.
+    if (window.LancerGitTree) {
+      laneTree = { task: selected, data: window.AgentDeskLanes.gitTreeData(model, { ...laneHelpers, describe: textOf }) };
+      return `<div class="project-panel-body lanes-panel gittree-panel">
+        <div class="member-panel-heading"><h3>群聊 · 泳道</h3><small>${esc(nameOf(state.group))} · 按成员分道</small>${wideButton}</div>
+        ${picker}<div class="gittree-slot" data-gittree-slot></div>${laneDetail(model)}</div>`;
+    }
     return `<div class="project-panel-body lanes-panel">
-      <div class="member-panel-heading"><h3>群聊 · 泳道</h3><small>${esc(nameOf(state.group))} · 按成员/模型分道</small></div>
+      <div class="member-panel-heading"><h3>群聊 · 泳道</h3><small>${esc(nameOf(state.group))} · 按成员/模型分道</small>${wideButton}</div>
       ${picker}${window.AgentDeskLanes.groupTree(model, { ...laneHelpers, focus: laneFocus, width })}</div>`;
   }
+  // ---- Lancer GitTree mount ----
+  // The panel is re-rendered from HTML on every refresh. The tree keeps one host element and React root, which is
+  // moved into each new slot, so hover, scroll position and the tooltip survive a refresh.
+  let laneTree = null;          // { task, data } of the last render
+  let laneSelected = null;      // event id selected on the tree
+  let gittreeHost = null;
+  function mountLanes(body) {
+    const slot = body?.querySelector('[data-gittree-slot]');
+    if (!slot || !laneTree?.data || !window.LancerGitTree) return;
+    if (!gittreeHost) { gittreeHost = document.createElement('div'); gittreeHost.className = 'gittree-host'; }
+    slot.replaceWith(gittreeHost);
+    const { task, data } = laneTree;
+    const focus = data.lanes.some((lane) => lane.id === laneLaneFocus) ? laneLaneFocus : null;
+    const done = data.events.filter((event) => !event.running && !event.fail).length;
+    window.LancerGitTree.render(gittreeHost, {
+      data, focus, selected: laneSelected,
+      title: taskLabel(task) + ' · ' + String(task.prompt || '任务').replace(/\s+/g, ' ').slice(0, 40),
+      subtitle: `${data.lanes.length} 个成员 · ${data.events.length} 个节点 · ${done} 个已完成 · 点节点定位对话`,
+      onSelectLane: (lane) => { laneLaneFocus = lane; mountLanes(body.isConnected ? body : document.querySelector('#panelBody')); },
+      onSelectEvent: (id) => {
+        laneSelected = id;
+        if (!id) { A.renderPanel(); return; }
+        laneSelect(id, data.stepKeys.get(id));
+      },
+    });
+  }
+  let laneLaneFocus = null;     // lane (member) the tree shows in full; the others dim
+  // What the selected node is, under the tree, with the actions Lancer offers there (show in the conversation)
+  // and ours (换模型 for a step that has not started).
+  function laneDetail(model) {
+    const event = laneTree?.data?.events.find((item) => item.id === laneSelected);
+    if (!event) return '<p class="gittree-hint">把鼠标停在节点上看详情，点节点定位到对话。</p>';
+    const stepKey = laneTree.data.stepKeys.get(event.id);
+    const node = stepKey && model.nodes.find((item) => item.stepId && model.task.id + ':' + item.stepId === stepKey);
+    const adjustable = node && node.role !== 'claude' && ['queued', 'proposed', 'waiting_choice'].includes(node.state);
+    return `<div class="gittree-detail"><strong>${esc(event.label)}</strong><p>${esc(event.summary)}</p>
+      <div class="gittree-detail-actions"><button type="button" class="btn" data-lane-locate="${esc(event.id)}">在对话中显示</button>
+      ${adjustable ? `<button type="button" class="btn" data-step-adjust="${esc(stepKey)}" title="换成别的成员、模型或思考程度">换模型</button>` : ''}</div></div>`;
+  }
+  const lanesWide = () => document.querySelector('#panel')?.classList.contains('panel-wide') || false;
   // Clicking a node on the lane tree focuses its lane and finds the conversation it belongs to: a group task
   // scrolls into view in the conversation and a guide line stays until the node is clicked again; a single chat opens.
   const selectorOfMessage = (element) => {
@@ -1956,7 +2020,9 @@ window.__groupReady = (async () => {
     A.renderPanel();
     const run = ++laneLocateRun;
     requestAnimationFrame(() => {
-      const nodeSelector = `[data-lane-event="${CSS.escape(key)}"]`;
+      // Lancer's tree marks its nodes with data-event-id; the older HTML tree with data-lane-event.
+      const nodeSelector = document.querySelector(`.lancer-gittree [data-event-id="${CSS.escape(key)}"]`)
+        ? `.lancer-gittree [data-event-id="${CSS.escape(key)}"]` : `[data-lane-event="${CSS.escape(key)}"]`;
       const node = document.querySelector(nodeSelector);
       // A node that names a step lands on that step's closing summary, else on its row in the progress
       // board; only the task as a whole when neither is shown (e.g. a filter hides it).
@@ -1997,7 +2063,7 @@ window.__groupReady = (async () => {
     else if (panel === 'members') put(panelMembers());
     else if (panel === 'tasks') put(panelTasks());
     else if (panel === 'graph') put(panelGraph());
-    else if (panel === 'lanes') put(panelLanes());
+    else if (panel === 'lanes') { put(panelLanes()); mountLanes(body); }
     else if (panel === 'diff') {
       const paths = pathsOf(task);
       put(task ? `<div class="project-panel-body"><h3>任务 ${taskLabel(task)} · 改动文件</h3>
