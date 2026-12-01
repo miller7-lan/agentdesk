@@ -269,8 +269,14 @@ const run = (file, args, options = {}) => new Promise((resolve) => {
 });
 
 class RepairService {
-  constructor({ config = loadConfig(), archive = ARCHIVE, state = STATE, admin, log = console.error } = {}) {
+  // runUnit(args, { work }) starts the sandbox and resolves with its exit code (systemd-run; a stand-in in tests).
+  constructor({ config = loadConfig(), archive = ARCHIVE, state = STATE, admin, log = console.error, runUnit } = {}) {
     Object.assign(this, { config, archive, state, log });
+    this.runUnit = runUnit || ((args) => new Promise((resolve) => {
+      const child = spawn('systemd-run', args, { stdio: 'ignore' });
+      child.on('exit', (code) => resolve(code));
+      child.on('error', () => resolve(-1));
+    }));
     this.admin = admin || ((frame, timeout = 30000) => require('./mcp').request(path.join(state, 'admin.sock'), frame, timeout));
     this.running = null;
   }
@@ -294,7 +300,11 @@ class RepairService {
       for (const item of skip) db.prepare("UPDATE incidents SET status='skipped_recent' WHERE id=?").run(item.id);
       if (!pick) return;
       db.prepare("UPDATE incidents SET status='repairing' WHERE id=? AND status='recorded'").run(pick.id);
-      this.running = this.repair(pick).catch((error) => this.log('repair failed:', error.message)).finally(() => { this.running = null; });
+      // A repair that broke on its own side ends as not fixed (never stays "repairing"), and the person is told.
+      this.running = this.repair(pick).catch(async (error) => {
+        this.log('repair failed:', error.message);
+        try { this.setStatus(pick.id, { status: 'unfixed', repaired_at: stamp() }); await this.publish(pick, 'unfixed'); } catch {}
+      }).finally(() => { this.running = null; });
     } finally { db.close(); }
   }
 
@@ -377,7 +387,7 @@ class RepairService {
     const actions = path.join(dir, 'actions.jsonl');
     const act = (entry) => fs.appendFileSync(actions, JSON.stringify({ at: stamp(), ...entry }) + '\n', { mode: 0o600 });
     const record = { id, incident: incident.id, reason: incident.reason, source: incident.source, device: incident.device,
-      task: incident.task || null, chat: incident.chat || null, fields: incident.fields || null, startedAt: stamp(started) };
+      task: incident.task || null, chat: incident.chat || null, fields: incident.fields || null, startedAt: stamp(new Date(started)) };
     const writeRecord = () => fs.writeFileSync(path.join(dir, 'incident.json'), JSON.stringify(record, null, 2), { mode: 0o600 });
     writeRecord();
     this.setStatus(incident.id, { repair_dir: dir });
@@ -410,11 +420,7 @@ class RepairService {
       hidden: hiddenPaths({ state: this.state, device: incident.device, provider }) });
     act({ start: provider, unit: `agentdesk-repair-${id}` });
     this.unitName = `agentdesk-repair-${id}`;
-    const exit = await new Promise((resolve) => {
-      const child = spawn('systemd-run', args, { stdio: 'ignore' });
-      child.on('exit', (code) => resolve(code));
-      child.on('error', () => resolve(-1));
-    });
+    const exit = await this.runUnit(args, { work, controlDir });
     this.unitName = null;
     proxy.close();
     control.close();
