@@ -10,8 +10,9 @@ from pathlib import Path
 
 DATABASE = Path("/var/lib/agentdesk-orchestrator/orchestrator.sqlite")
 ARCHIVE = Path("/var/lib/agentdesk-repairs")
-REASONS = {"project_snapshot_failed", "review_snapshot_failed", "cli_project_mismatch",
-           "local_operation_unknown", "bridge_offline", "mount_failed", "handoff_missing"}
+# 只采集群聊主控的 state 事件。原生单聊启动和转交经 SSH，需要另行接入上报。
+REASONS = {"project_snapshot_failed", "project_sync_failed", "git_timeout", "command_timeout",
+           "review_snapshot_failed", "local_operation_unknown", "bridge_offline"}
 DEVICE = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 ID = re.compile(r"[a-f0-9-]{36}")
 KEEP = timedelta(days=90)
@@ -92,7 +93,7 @@ def records(archive, incident=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AgentDesk 管理员故障记录")
-    parser.add_argument("--version", action="version", version="AgentDesk 6.0.0")
+    parser.add_argument("--version", action="version", version="AgentDesk 0.6.0")
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("scan")
     sub.add_parser("list")

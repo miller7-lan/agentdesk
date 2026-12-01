@@ -41,8 +41,7 @@ window.__groupReady = (async () => {
   const details = {
     direct_edit_not_written: '「直接改」模式下这一步没有在你电脑上写入任何文件，没完成要做的修改。',
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
-    snapshot_recovery_diagnosing: '快照重试后仍未成功，AI 正在判断能否恢复。',
-    snapshot_recovery_model_unavailable: '诊断服务暂时不可用，正在检查项目连接。',
+    snapshot_recovery_checking: '快照重试后仍未成功，正在检查项目连接。',
     snapshot_recovery_retry: '项目已就绪，正在为原任务重新读取快照。',
     planning_started: '开始制定计划',
     plan_questions: '组长正在等待你的回答。',

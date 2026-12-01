@@ -99,17 +99,15 @@ test('a CLI error while planning is tried again, and explained to the person onl
 });
 
 test('a transient snapshot failure resumes the original plan and a persistent failure stays replyable', async (t) => {
-  for (const [failures, modelOffline] of [[1, false], [2, false], [2, true], [3, false]]) {
+  for (const [failures, ready] of [[1, true], [2, true], [2, false], [3, true]]) {
     const { scheduler, task, head, prompts } = setup(t, [JSON.stringify({
       summary: '更新说明', steps: [{ id: 'edit', capability: 'implement', prompt: '更新 README' }],
     })]);
     delete task.groupPlan.base;
-    scheduler.projectReadiness = async () => ({ ready: true });
-    let decisions = 0;
-    scheduler.snapshotRecovery = async () => {
-      decisions++;
-      if (modelOffline) throw new Error('cli_quota_exhausted');
-      return 'recheck';
+    let checks = 0;
+    scheduler.projectReadiness = async (_task, _signal, fresh) => {
+      if (fresh) checks++;
+      return { ready: fresh ? ready : true };
     };
     let reads = 0;
     scheduler.captureProject = async () => {
@@ -119,16 +117,16 @@ test('a transient snapshot failure resumes the original plan and a persistent fa
       task.snapshot = { base: head, head };
     };
     await scheduler.run(task, new AbortController().signal);
-    assert.equal(reads, Math.min(failures + 1, 3));
-    assert.equal(decisions, failures > 1 ? 1 : 0);
+    assert.equal(reads, ready ? Math.min(failures + 1, 3) : 2);
+    assert.equal(checks, failures > 1 ? 1 : 0);
     assert.equal(prompts.length, 1);
-    assert.equal(task.state, failures === 3 ? 'awaiting_details' : 'awaiting_approval');
+    assert.equal(task.state, failures === 3 || !ready ? 'awaiting_details' : 'awaiting_approval');
     if (failures === 3) {
       scheduler.captureProject = async () => { reads++; throw new Error('project_snapshot_failed'); };
       scheduler.updatePlan(task, { operation: 'plan_reply', revision: task.groupPlan.rounds.at(-1).revision, reply: '好了' });
       await scheduler.run(task, new AbortController().signal);
       assert.equal(reads, 4);
-      assert.equal(decisions, 1);
+      assert.equal(checks, 1);
       assert.equal(task.state, 'awaiting_details');
     }
   }

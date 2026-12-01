@@ -520,6 +520,22 @@ async function mountCommand(original, env = process.env) {
   process.exit(0);
 }
 
+// One retry of the original launch, then one fresh launch only for a broken resumed session.
+function startupRecovery() {
+  let attempts = 0;
+  return (resuming, stopping) => {
+    if (stopping) return null;
+    if (++attempts === 1) return 'retry';
+    return attempts === 2 && resuming ? 'fresh' : null;
+  };
+}
+
+function resetConversation(root, request, record, handoff) {
+  record.session = ['claude', 'grok'].includes(request.provider) ? randomUUID() : null;
+  record.started = false;
+  if (handoff && continuity.target(root, request)?.id === handoff.id) continuity.target(root, request, 'resend');
+}
+
 async function main() {
   const original = String(process.env.SSH_ORIGINAL_COMMAND || '');
   if (original.startsWith('mount ')) { await mountCommand(original); return; }
@@ -592,8 +608,8 @@ async function main() {
   let child;
   let stopping = false;
   let remember = null;
-  let retriedStart = false;
-  const run = () => {
+  const nextAttempt = startupRecovery();
+  const run = (fresh = false) => {
     const started = Date.now();
     clearInterval(remember);
     // Saved while the CLI runs, not only when it ends: a CLI that is killed still has its conversation continued.
@@ -609,13 +625,14 @@ async function main() {
       } else clearInterval(remember);
     }, 5000);
     remember.unref?.();
-    const launch = plan(request, { record,
+    const launch = plan(request, { record, fresh,
       notice: (text) => process.stdout.write(`\x1b[2mAgentDesk：${text}\x1b[0m\r\n`) });
     if (record.cwd !== launch.cwd) { record.cwd = launch.cwd; save(); }
     // After plan: it drops a remembered conversation the CLI does not have.
+    const resuming = !fresh && (['claude', 'grok'].includes(request.provider) ? record.started : Boolean(record.session));
     const retryStart = () => {
-      if (stopping || retriedStart) return false;
-      retriedStart = true;
+      const action = nextAttempt(resuming, stopping);
+      if (!action) return false;
       clearInterval(remember);
       const session = record.session && sessionExists(request.provider, launch.home, record.session)
         ? record.session : findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started });
@@ -629,6 +646,16 @@ async function main() {
         if (continuity.target(root, request)?.id === launch.handoff.id) continuity.target(root, request, 'resend');
       }
       fs.rmSync(launch.runtime, { recursive: true, force: true });
+      if (action === 'fresh') {
+        process.stderr.write('AgentDesk：上次的对话无法继续，正在开始新对话…\r\n');
+        setTimeout(() => {
+          if (stopping) process.exit(1);
+          resetConversation(path.join(STATE, 'cli-chats', request.device), request, record, launch.handoff);
+          save();
+          run(true);
+        }, 1000);
+        return true;
+      }
       process.stderr.write('AgentDesk：启动遇到问题，正在重连原对话…\r\n');
       setTimeout(() => { if (stopping) process.exit(1); else run(); }, 1000);
       return true;
@@ -679,4 +706,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
+module.exports = { startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };

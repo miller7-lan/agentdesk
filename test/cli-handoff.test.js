@@ -56,3 +56,33 @@ test('native-cli handoff dialog keeps Enter bound to confirm and uses per-chat o
   assert.match(src,/dialog\.querySelectorAll\('#toast, \.upload-panel'\)/);
   assert.match(src,/if \(event\.state === 'ready'\) \{ watchReceipt\(conversation\(\)\); flushUploads\(\); \}/);
 });
+
+test('a broken resumed CLI retries once then starts fresh with the unacknowledged handoff', t => {
+  const { startupRecovery, resetConversation } = require('../orchestrator/agentdesk-cli');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'handoff-recovery-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const dest = { provider: 'codex', chatId: 'new', projectId: 'project' };
+  h.prepare(root, req, { projectId: 'project' });
+  const transfer = h.target(root, dest, 'launch');
+  const material = fs.readFileSync(path.join(transfer.dir, 'HANDOFF.md'), 'utf8');
+  const next = startupRecovery();
+  assert.equal(next(true, false), 'retry');
+  assert.equal(next(true, false), 'fresh');
+  const record = { session: 'broken', started: true };
+  resetConversation(root, dest, record, transfer);
+  assert.deepEqual(record, { session: null, started: false });
+  const pending = h.target(root, dest);
+  assert.equal(pending.state, 'preparing');
+  assert.equal(fs.readFileSync(path.join(pending.dir, 'HANDOFF.md'), 'utf8'), material);
+  assert.equal(next(false, false), null);
+  assert.equal(next(true, false), null);
+  const unopened = startupRecovery();
+  assert.equal(unopened(false, false), 'retry');
+  assert.equal(unopened(false, false), null);
+  assert.equal(startupRecovery()(true, true), null);
+  for (const provider of ['claude', 'grok', 'antigravity']) {
+    resetConversation(root, { ...dest, provider }, record, null);
+    if (provider === 'antigravity') assert.equal(record.session, null);
+    else assert.match(record.session, /^[a-f0-9-]{36}$/);
+  }
+});

@@ -19,7 +19,8 @@ class IncidentTest(unittest.TestCase):
             with sqlite3.connect(db) as conn:
                 conn.execute("CREATE TABLE events(sequence INTEGER PRIMARY KEY,task_id TEXT,document TEXT)")
                 for minutes, detail in [(12, "project_snapshot_failed:PRIVATE"), (11, "project_snapshot_failed"),
-                                        (1, "project_snapshot_failed"), (0, "unknown")]:
+                                        (1, "project_snapshot_failed"), (0, "unknown"), (0, "cli_project_mismatch"),
+                                        (0, "mount_failed"), (0, "handoff_missing")]:
                     event = dict(owner="mac", kind="state", detail=detail, prompt="PRIVATE", time=stamp(now-timedelta(minutes=minutes)))
                     conn.execute("INSERT INTO events(task_id,document) VALUES(?,?)", (task, json.dumps(event)))
             scan(db, archive, now)
