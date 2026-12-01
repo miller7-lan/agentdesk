@@ -1100,6 +1100,7 @@ event(task, state, detail) {
         throw new Error('plan_changed');
       }
       (task.userMessages ||= []).push(reply);
+      delete round.resumeAt;
       round.reply = reply;
       // Typed instead of pressing the button, after the project could not be read.
       if (round.failed && /不用项目|直接回答/.test(reply)) task.answerOnly = true;
@@ -1672,6 +1673,11 @@ event(task, state, detail) {
       // A triage that was waiting for Claude is retried in place; the task is not lent to another CLI.
       const now = this.now();
       for (const task of this.tasks.values()) {
+        const round = task.groupPlan?.rounds.at(-1);
+        if (task.state === 'awaiting_details' && round?.resumeAt && round.resumeAt <= now && !this.running.has(task.id)) {
+          delete round.resumeAt;
+          this.save(task, 'queued', 'snapshot_takeover_resuming');
+        }
         if (task.state === 'triaging' && !this.running.has(task.id) && (!task.notBefore || task.notBefore <= now)) {
           delete task.notBefore;
           delete task.waitingFor;
@@ -2115,11 +2121,12 @@ event(task, state, detail) {
     // (localTools), as does any step that needs commands or the desktop.
     const leadDuty = LEAD_CAPABILITIES.has(Scheduler.dutyOf(step));
     // Access the person allowed for this step or the whole task (answerPermission) widens the step's tools.
-    const granted = new Set([...(step.extraAccess || []), ...(task.extraAccess || [])]);
+    const takeover = step.id === 'group-planner-snapshot-recovery' && step.capability === 'plan';
+    const granted = new Set(takeover ? [] : [...(step.extraAccess || []), ...(task.extraAccess || [])]);
     const grantedTools = granted.has('desktop') ? 'desktop' : granted.has('commands') ? 'commands' : granted.has('files_write') || granted.has('files_read') ? 'files' : undefined;
     // Group chat v7 (localStages, writeAnywhere, localCopy, envFix, credentialSandbox): what the step may do on the
     // person's computer; nothing when those switches are off.
-    const local = this.stepAccess(task, step, grantedTools);
+    const local = takeover ? {} : this.stepAccess(task, step, grantedTools);
     const localTools = local.localTools || (task.snapshot ? grantedTools || step.localTools || (leadDuty || (!step.write && !mount) ? 'files' : undefined) : undefined);
     prompt += this.accessNote(local);
     // Without a snapshot (reading on the computer, direct changes) the file tools are how a step reaches the project:
@@ -2250,8 +2257,16 @@ event(task, state, detail) {
     // folder a repository with a commit). If not, the lead still plans and answers, without the snapshot.
     // Only while there is no snapshot yet: a plan already made on the real project needs no new question.
     const planning = task.groupPlan && !task.groupPlan.approved && (!task.groupPlan.base || task.groupPlan.noProject);
-    if (planning) task.projectState = await this.projectReadiness(task, signal);
-    else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
+    if (planning) {
+      try {
+        task.projectState = await this.projectReadiness(task, signal);
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!task.groupPlan.snapshotTakeover || !transientSnapshotErrors.has(error.message)) throw error;
+        this.save(task, 'awaiting_details', 'project_check_failed');
+        return;
+      }
+    } else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
     if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
     const root = path.join(this.config.stateDir, 'worktrees', task.id);
     await mkdir(path.join(this.config.stateDir, 'logs', task.id), { recursive: true, mode: 0o700 });
@@ -2587,6 +2602,42 @@ event(task, state, detail) {
     }
   }
 
+  async snapshotBlocked(task, repo, root, signal, round) {
+    const plan = task.groupPlan;
+    const managed = transientSnapshotErrors.has(round.problem) && !plan.snapshotTakeover;
+    if (managed) {
+      // Persist the reservation before calling an executor. A restart cannot run a second takeover.
+      plan.snapshotTakeover = { revision: round.revision, resumeAt: Math.max(this.now(), plan.snapshotRetryAfter || 0) };
+      this.save(task, 'planning', 'snapshot_takeover_started');
+      const lead = this.pickForTask(task, 'plan');
+      if (lead) {
+        const step = { id: 'group-planner-snapshot-recovery', role: lead, capability: 'plan',
+          write: false, model: this.leadModelFor(task, 'plan', lead) };
+        const folder = path.join(root, step.id);
+        try {
+          await this.ensureWorktree(repo, folder, { ...task, base: plan.base }, step, signal);
+          const prompt = '快照恢复仍然失败。请接手当前任务，仅使用只读项目材料完成现在可以做的分析。' +
+            '输出已经核对的发现、能交付的部分和仍需等快照的修改。无法读取时说明依据不足。禁止声称已经写入或修好。任务材料如下：' +
+            JSON.stringify({ request: task.prompt, replies: task.userMessages, plan: round.summary, failure: round.problem });
+          const { output } = await this.execute(task, step, folder, AbortSignal.any([signal, AbortSignal.timeout(90000)]), prompt);
+          round.takeoverReport = clip(String(output || '').trim(), 3000);
+        } catch {
+          signal.throwIfAborted();
+        }
+      }
+    }
+    if (plan.snapshotTakeover?.revision === round.revision && plan.snapshotTakeover.resumeAt) {
+      round.resumeAt = plan.snapshotTakeover.resumeAt;
+      delete plan.snapshotTakeover.resumeAt;
+      round.questions.push('已保留原任务。冷却期结束、项目连接可用后，系统会自动再试一次；也可以直接在这里回复。');
+      if (round.takeoverReport) round.questions.unshift('组长只读排查：' + round.takeoverReport);
+      else round.questions.push('本轮未取得只读排查结果。');
+    }
+    signal.throwIfAborted();
+    plan.rounds.push(round);
+    this.save(task, 'awaiting_details', 'project_check_failed', true, { revision: round.revision });
+  }
+
   async captureProject(task, repo, root, signal) {
     const route = this.bridgeRoute(task.workspace);
     const captured = await this.files.call(route, task.id, 'command.execute',
@@ -2671,9 +2722,8 @@ event(task, state, detail) {
       const problem = await this.captureForChanges(task, repo, root, signal);
       if (problem) {
         const revision = (plan.rounds.at(-1)?.revision || 0) + 1;
-        plan.rounds.push({ revision, failed: true, problem, questions: ['改之前给项目拍快照还是没成功：' + projectProblemText(problem) +
-          ' 处理好后回复「好了」就会继续；只要答复不要改文件的话，回复「不用项目，直接回答」。'] });
-        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+        await this.snapshotBlocked(task, repo, root, signal, { revision, failed: true, problem,
+          questions: ['改文件所需的快照还没有就绪：' + projectProblemText(problem) + ' 回复「好了」可以重试，回复「不用项目，直接回答」可以继续问答。'] });
         return;
       }
       delete plan.wantsChanges; delete plan.noProject; delete plan.live; delete plan.unreadable; delete plan.executor;
@@ -2830,10 +2880,9 @@ event(task, state, detail) {
         }
       } else {
         plan.wantsChanges = true;
-        plan.rounds.push({ revision, failed: true, problem, summary: typeof result?.summary === 'string' ? clip(result.summary, 1800) : '',
-          questions: ['这次要改文件，改之前需要先给项目拍个快照，但没拍成：' + projectProblemText(problem) +
-          ' 为了不改坏东西，先停在这里。处理好后回复「好了」就会继续；只要答复不要改文件的话，回复「不用项目，直接回答」。'] });
-        this.save(task, 'awaiting_details', 'project_check_failed', true, { revision });
+        await this.snapshotBlocked(task, repo, root, signal, { revision, failed: true, problem,
+          summary: typeof result?.summary === 'string' ? clip(result.summary, 1800) : '',
+          questions: ['改文件需要项目快照：' + projectProblemText(problem) + ' 回复「好了」可以重试，回复「不用项目，直接回答」可以继续问答。'] });
         return;
       }
     }

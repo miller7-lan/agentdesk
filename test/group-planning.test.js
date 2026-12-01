@@ -104,6 +104,12 @@ test('a transient snapshot failure resumes the original plan and a persistent fa
       summary: '更新说明', steps: [{ id: 'edit', capability: 'implement', prompt: '更新 README' }],
     })]);
     delete task.groupPlan.base;
+    const blocked = failures === 3 || !ready;
+    const original = scheduler.adapter;
+    scheduler.adapter = async (args) => args.prompt.includes('仅使用只读项目材料') ? (() => {
+      assert.equal(args.readonly, true);
+      return { output: '待写入 README，现在可以核对格式。' };
+    })() : original(args);
     let checks = 0;
     scheduler.projectReadiness = async (_task, _signal, fresh) => {
       if (fresh) checks++;
@@ -121,6 +127,11 @@ test('a transient snapshot failure resumes the original plan and a persistent fa
     assert.equal(checks, failures > 1 ? 1 : 0);
     assert.equal(prompts.length, 1);
     assert.equal(task.state, failures === 3 || !ready ? 'awaiting_details' : 'awaiting_approval');
+    if (blocked) {
+      const round = task.groupPlan.rounds.at(-1);
+      assert.match(round.takeoverReport, /README/);
+      assert.ok(round.resumeAt >= task.groupPlan.snapshotRetryAfter);
+    }
     if (failures === 3) {
       scheduler.captureProject = async () => { reads++; throw new Error('project_snapshot_failed'); };
       scheduler.updatePlan(task, { operation: 'plan_reply', revision: task.groupPlan.rounds.at(-1).revision, reply: '好了' });
@@ -130,6 +141,41 @@ test('a transient snapshot failure resumes the original plan and a persistent fa
       assert.equal(task.state, 'awaiting_details');
     }
   }
+});
+
+test('a managed group resumes on its own after cooldown and retains the read-only findings', async t => {
+  const plan = JSON.stringify({ summary: '更新 README', steps: [{ id: 'edit', capability: 'implement', prompt: '更新 README' }] });
+  const { scheduler, task, head } = setup(t, [plan, ({ readonly }) => {
+    assert.equal(readonly, true);
+    return { output: '已完成只读核对，待写入。' };
+  }, plan]);
+  let now = Date.now();
+  scheduler.now = () => now;
+  scheduler.projectReadiness = async () => ({ ready: true });
+  let online = false;
+  scheduler.captureProject = async () => {
+    if (!online) throw new Error('project_snapshot_failed');
+    task.groupPlan.base = head;
+    task.snapshot = { base: head, head };
+  };
+  delete task.groupPlan.base;
+  const signal = new AbortController().signal;
+  await scheduler.run(task, signal);
+  const round = task.groupPlan.rounds.at(-1);
+  assert.match(round.takeoverReport, /只读核对/);
+  scheduler.lastCleanupAt = now;
+  scheduler.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(task.state, 'awaiting_details');
+  now = round.resumeAt + 1;
+  online = true;
+  scheduler.tick();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(task.state, 'queued');
+  assert.equal(round.resumeAt, undefined);
+  await scheduler.run(task, signal);
+  assert.equal(task.state, 'awaiting_approval');
+  assert.equal(task.groupPlan.rounds[0].takeoverReport, '已完成只读核对，待写入。');
 });
 
 test('a new group pins the working project, resumes a stalled writer and checks the version on apply', async (t) => {
