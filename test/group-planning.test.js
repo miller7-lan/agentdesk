@@ -496,3 +496,25 @@ test('a single lead turn records a quoted source and a resolved destination in t
   assert.ok(round.summary.includes(path.win32.normalize('C:/Users/test/Desktop/周报（终稿）.md')));
   assert.equal(round.steps[0].fileIntent.quote, '搁我平常放快捷方式的地方');
 });
+
+test('a step the lead gave to a member out of quota moves to another member without the model meant for the first', async (t) => {
+  const { scheduler, task } = setup(t, [JSON.stringify({ summary: '读文件，再写总结', steps: [
+    { id: 'read', capability: 'scout', role: 'grok', model: 'not-a-grok-model', prompt: 'read the files', dependsOn: [] },
+    { id: 'write', capability: 'implement', role: 'codex', model: 'gpt-6.2-sol', effort: 'low', prompt: 'write the summary', dependsOn: ['read'] },
+  ] })]);
+  scheduler.config.adapters.codex.profiles = { defaultModel: 'gpt-6.2-sol', models: { 'gpt-6.2-sol': { label: 'GPT-6.2-Sol', strengths: 'x', billing: 'subscription' } } };
+  // Codex is out of quota (2026-12-02: 96 % of five hours), so the scheduler hands its step to someone else.
+  const allows = scheduler.router.quotaAllows.bind(scheduler.router);
+  scheduler.router.quotaAllows = (role, ...rest) => role !== 'codex' && allows(role, ...rest);
+  await scheduler.run(task, new AbortController().signal);
+  assert.equal(task.state, 'awaiting_approval', task.detail);
+  const planned = task.groupPlan.rounds.at(-1).steps;
+  const write = planned.find((step) => step.id === 'write');
+  assert.notEqual(write.role, 'codex');
+  assert.notEqual(write.model, 'gpt-6.2-sol');
+  assert.equal(write.effort, undefined);
+  // A model the named member does not have is dropped instead of failing the plan.
+  const read = planned.find((step) => step.id === 'read');
+  assert.equal(read.role, 'grok');
+  assert.notEqual(read.model, 'not-a-grok-model');
+});

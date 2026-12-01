@@ -1025,8 +1025,12 @@ event(task, state, detail) {
   previousAttempt(parent) {
     const failed = (parent.steps || []).filter((step) => step.error || step.state === 'failed').slice(-3);
     const done = (parent.steps || []).filter((step) => step.state === 'completed').slice(-6);
+    // A system error before any step ran ("spawn git ENOENT", "EACCES: …") came from VPS2 itself; without saying so the
+    // lead told the person their computer had no Git (2026-12-02, after a project delete removed the VPS2 mirror).
+    const systemError = !failed.length && /^(spawn \S+ )?E[A-Z]{2,}\b/.test(String(parent.detail || ''));
     return {
       state: parent.state, detail: clip(String(parent.detail || ''), 300),
+      ...(systemError && { where: 'This error happened on VPS2 (the AgentDesk orchestrator) before any member ran, not on the person\u2019s computer. Do not tell the person to install or fix anything on their computer because of it; plan the request again as usual.' }),
       ...(parent.detail && { meaning: projectProblemText(String(parent.detail).split(':')[0]) }),
       ...(failed.length && { failedSteps: failed.map((step) => ({ id: step.id, role: step.role, error: clip(String(step.error || ''), 300),
         output: clip(String(step.output || ''), 1200) })) }),
@@ -2950,12 +2954,23 @@ event(task, state, detail) {
       steps[0].write = task.provider !== 'gemini';
     }
     for (const [index, step] of steps.entries()) {
-      const selected = (index === 0 ? task.model : undefined) || result.steps[index]?.model;
       const { models } = context.models[step.role];
-      if (selected !== undefined && (typeof selected !== 'string' || !Object.hasOwn(models, selected))) throw new Error('invalid_plan');
+      // The person's own model choice must fit. The lead's choices only apply to the member it named: a step moved to
+      // someone else (quota, login, owner cap) keeps no model or effort meant for another CLI, and a model the member
+      // does not have is dropped. Either used to fail the whole plan with invalid_plan (2026-12-02: Codex at 96 %,
+      // the summary step went to another member with gpt-6.2-sol).
+      const own = index === 0 ? task.model : undefined;
+      if (own !== undefined && (typeof own !== 'string' || !Object.hasOwn(models, own))) throw new Error('invalid_plan');
+      const asked = result.steps.find((item) => item?.id === step.id);
+      const moved = typeof asked?.role === 'string' && asked.role !== step.role;
+      // Same reading of the lead's model names as for revisions (exact id, label, or shorthand like "4hy").
+      const resolved = !moved && typeof asked?.model === 'string' ? (this.resolveModel ? this.resolveModel(step.role, asked.model) : asked.model) : null;
+      const leadModel = resolved && Object.hasOwn(models, resolved) ? resolved : undefined;
+      if (asked?.model !== undefined && !leadModel) step.modelDropped = String(asked.model).slice(0, 80);
+      const selected = own || leadModel;
       step.model = selected || this.orderModels(task, step.capability, step.role)[0] || this.defaultModelFor(step.role);
       // The lead picks each member's reasoning effort too; an unknown level is dropped, not an error.
-      const effort = result.steps[index]?.effort;
+      const effort = moved ? undefined : asked?.effort;
       if (typeof effort === 'string' && effortsFor(step.role, this.config.adapters[step.role], step.model).includes(effort)) step.effort = effort;
     }
     const deliveries = steps.filter((item) => item.intentPath || item.fileIntent?.action === 'chat').map((item) => {
