@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 23:05（北京时间）· VPS2 主控：删除项目内存溢出修复（store.js、rpc.js，已随 0.8.1 合入 main）
+
+- 现象：Windows（18133）删除「种子」失败（remote_cleanup_failed），主控 22:47、22:50 两次 JavaScript heap out of memory 崩溃，与两次删除请求时间对应；删除计划残留在客户端，导致「连接主控」被拒。
+- 原因：project-delete 最后一步 store.deleteTaskMessages 把 sent/received/streams/grants 整表读进内存再筛选；received 里缓存了 24 小时内的更新包分块回复（client_update_read，约 3.3 万条、533 MB），任何项目删除都会撑爆堆。
+- 修复：deleteTaskMessages 改为一条 SQL（json_each 匹配 taskId），空列表直接返回；client_update_read 与额度查询一样不缓存回复（两端都不再存分块数据）。测试：npm test 新增用例；真实数据库副本上旧代码在 300 MB 堆限制下崩溃，新代码堆占用约 5 MB（扫表约 10 秒，旧缓存 24 小时内自然过期后变快）。
+- 部署：维护模式排空（无运行任务）→ 备份 *.bak-20261201-oom → 复制 store.js、rpc.js → 重启主控 → doctor 正常 → 解除维护；重启后手动启动 agentdesk-home-mount。
+- 回滚：拷回 /opt/agentdesk-orchestrator/{store,rpc}.js.bak-20261201-oom 并重启主控。
+
 ## 2026-12-01 23:25（北京时间）· 0.8.0 Windows 真机验证 + 0.8.1 修复项目重复（只发客户端）
 
 - 0.8.0：首次上传在 60 秒时被断开（GitHub 到 VPS2 网络临时不通，fail2ban 未封 GitHub 地址），重跑 upload-vps2 成功；VPS2 四个文件 sha512 一致。
