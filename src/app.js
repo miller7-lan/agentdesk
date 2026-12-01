@@ -678,9 +678,13 @@
   $('#attachList').addEventListener('click', (e) => { const p = e.target.closest('.attach-pill'); if (p) { state.attachments.splice(+p.dataset.i, 1); renderAttach(); } });
 
   /* ---------- 右侧面板 ---------- */
+  let tabSwitchTimer = 0;
   function showPanel(name) {
+    const changed = state.panel !== name || !state.panelOpen;
     state.panel = name; state.panelOpen = true; store.set('panelOpen', true);
     applyLayout(); renderPanel();
+    // The new tab's content settles in once; later live refreshes of the same tab do not animate.
+    if (changed) { const body = $('#panelBody'); body?.classList.add('tab-switch'); clearTimeout(tabSwitchTimer); tabSwitchTimer = setTimeout(() => body?.classList.remove('tab-switch'), 450); }
   }
   $$('.ptab').forEach((b) => b.addEventListener('click', () => showPanel(b.dataset.panel)));
   $('#closePanel').addEventListener('click', togglePanel);
@@ -697,7 +701,7 @@
     panelSession = state.group || state.active;
     $('#panel').dataset.view = state.panel || '';
     $('#panelTitle').textContent = state.group ? '群聊详情' : '检查工作区';
-    $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group; });
+    $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group || tab.hasAttribute('data-retired'); });
     $$('[data-direct-panel]').forEach((tab) => { tab.hidden = Boolean(state.group); });   // in a group they live under 任务
     const shownTab = state.group && ['graph', 'diff', 'terminal'].includes(state.panel) ? 'tasks' : state.panel;
     $$('.ptab').forEach((b) => {
@@ -881,7 +885,7 @@
       $(selector).hidden = !!state.group;
     }
     $('#projectGroup').hidden = $('#groupBreadcrumb').hidden = !state.group;
-    $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group; });
+    $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group || tab.hasAttribute('data-retired'); });
     $('#conversationHead').hidden = !!state.group || !s;
 
     if (state.group) {

@@ -837,3 +837,80 @@ button.lane-node { cursor: pointer; }
 .gittree-detail strong { font-size: 12.5px; }
 .gittree-detail p { margin: 0; font-size: 11.5px; color: var(--muted); }
 .gittree-detail-actions { display: flex; gap: 6px; margin-top: 4px; }
+
+/* ======================================================================================================
+   Motion and material (2026-12 rework). Material: liquid glass, like the aqua skin — frosted, a bright rim,
+   a shadow that deepens as it lifts. Motion follows physical things: what appears grows from where it came
+   from with a soft spring (a drop settling), what leaves goes quicker and without bounce. Nothing moves when
+   the system asks for reduced motion.
+   ====================================================================================================== */
+:root {
+  --spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.4%, 1.067, 1.089 24.7%,
+    1.092 26.9%, 1.08 29.6%, 1.024 38.3%, 1.005 43.4%, 0.996 51.8%, 1 75.3%);
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --ease-in: cubic-bezier(.4, 0, 1, 1);
+}
+
+/* ---- hover cards ---- */
+.hovercard {
+  position: fixed; z-index: 1000; max-width: 300px; min-width: 180px; padding: 10px 12px;
+  border-radius: 14px; color: var(--text); font-size: 12px; line-height: 1.5;
+  background: color-mix(in srgb, var(--raised, #fff) 78%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+  border: 1px solid color-mix(in srgb, #fff 55%, transparent);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, #fff 70%, transparent), 0 1px 2px rgba(15, 30, 55, .08), 0 10px 28px rgba(15, 30, 55, .16);
+  opacity: 0; transform: translateY(var(--hc-from, 6px)) scale(.96); transform-origin: var(--hc-origin, top center);
+  transition: opacity .1s var(--ease-in), transform .12s var(--ease-in);
+  pointer-events: auto;
+}
+.hovercard[data-side="top"] { --hc-from: -6px; --hc-origin: bottom center; }
+.hovercard[data-side="right"] { --hc-from: 0; --hc-origin: left center; }
+.hovercard[data-side="left"] { --hc-from: 0; --hc-origin: right center; }
+.hovercard.in { opacity: 1; transform: none; transition: opacity .18s var(--ease-out), transform .42s var(--spring); }
+:root[data-theme="dark"] .hovercard { background: color-mix(in srgb, var(--raised, #22262c) 82%, transparent); border-color: rgba(255, 255, 255, .1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .08), 0 10px 30px rgba(0, 0, 0, .45); }
+.hovercard b { font-weight: 650; }
+.hovercard p { margin: 4px 0 0; color: var(--muted); }
+.hc-rows { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 0; }
+.hc-rows dt { color: var(--faint); }
+.hc-rows dd { margin: 0; overflow-wrap: anywhere; }
+.hc-member { display: flex; align-items: center; gap: 9px; }
+.hc-member > div { flex: 1; min-width: 0; display: grid; }
+.hc-member small { color: var(--muted); font-size: 11px; }
+.hc-member .av-tile { border-radius: 50%; }
+.hc-state { padding: 1px 8px; border-radius: 999px; font-size: 11px; color: var(--muted); background: color-mix(in srgb, var(--text) 7%, transparent); }
+.hc-state:not([data-activity="idle"]) { color: var(--accent); background: var(--accent-soft); }
+.hc-quota { margin-top: 9px; }
+.hc-quota .qv-card { margin: 0; box-shadow: none; background: color-mix(in srgb, var(--text) 4%, transparent); }
+.hc-hint { font-size: 11px; color: var(--faint) !important; }
+
+/* ---- sidebar quota meters ---- */
+.side-quota { display: grid; gap: 3px; padding: 8px 12px 4px; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent); }
+.side-quota:empty { display: none; }
+.sq { display: grid; grid-template-columns: 74px minmax(0, 1fr) 34px; align-items: center; gap: 7px; padding: 3px 4px; border: 0; border-radius: 7px;
+  background: transparent; color: var(--muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; transition: background .2s var(--ease-out); }
+.sq:hover, .sq:focus-visible { background: color-mix(in srgb, var(--text) 6%, transparent); }
+.sq-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sq-bar { height: 5px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--text) 9%, transparent); }
+.sq-bar i { display: block; height: 100%; border-radius: inherit; background: var(--ok, #2a9d6a); transition: width .8s var(--spring); }
+.sq[data-tone="warn"] .sq-bar i { background: var(--warn, #c98a1b); }
+.sq[data-tone="bad"] .sq-bar i { background: var(--danger, #d9534f); }
+.sq-pct { text-align: right; font-variant-numeric: tabular-nums; }
+.sq-off { font-size: 11px; color: var(--faint); padding: 2px 4px; }
+
+/* ---- roster: avatars lift a little under the pointer, like a key being touched ---- */
+#groupRoster button { transition: transform .35s var(--spring); }
+#groupRoster button:hover, #groupRoster button:focus-visible { transform: translateY(-2px); }
+
+/* ---- the right panel: content settles in when a tab changes ---- */
+/* only when the tab changes (live refreshes re-render the panel every few seconds and must not replay it) */
+.panel-body.tab-switch > * { animation: settle-in .32s var(--ease-out) both; }
+@keyframes settle-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.panel { transition: width .45s var(--spring); }
+body.dragging .panel { transition: none; }
+.lanes-wide, .gittree-detail .btn { transition: background .2s var(--ease-out), color .2s var(--ease-out), transform .3s var(--spring); }
+.lanes-wide:active, .gittree-detail .btn:active { transform: scale(.96); }
+
+@media (prefers-reduced-motion: reduce) {
+  .hovercard, .hovercard.in, .sq-bar i, #groupRoster button, .panel, .panel-body.tab-switch > * { transition: none !important; animation: none !important; }
+}

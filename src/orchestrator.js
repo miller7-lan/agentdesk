@@ -834,6 +834,26 @@ window.__groupReady = (async () => {
 
   // Lancer's top-down layout: a small avatar and the name on one line, the message underneath at full width.
   // Your own messages sit on the right in a bubble, without an avatar.
+  // Hover card for a member in the roster: what it is doing now, on which model, for how long, and its quota.
+  window.AgentDeskHover?.register('member', (element) => {
+    const id = element.dataset.memberId;
+    if (!members[id] || !state.group || !currentGroup()) return '';
+    const { state: activity, task } = memberActivity(id);
+    const step = task?.steps?.find((item) => item.role === id && item.state === 'running');
+    const since = step?.startedAt ? Math.max(0, Math.round((Date.now() - Date.parse(step.startedAt)) / 60000)) : null;
+    const role = id === 'lead' ? 'claude' : id;
+    const quota = window.__quotaView?.card?.(role) || '';
+    const label = activity ? avatars.states[activity]?.label : '空闲';
+    return `<div class="hc-member">${avatars.html(id, { size: 30, still: true })}<div><b>${esc(memberName(id))}</b><small>${esc(members[id].role)}</small></div>
+      <span class="hc-state" data-activity="${esc(activity || 'idle')}">${esc(label || '空闲')}</span></div>
+      ${window.AgentDeskHover.rows([
+        ['在做', task ? String(task.prompt || '').replace(/\s+/g, ' ').slice(0, 40) : ''],
+        ['步骤', step ? (step.id + (step.model ? ' · ' + step.model : '')) : ''],
+        ['已用时', since === null ? '' : since + ' 分钟'],
+        ['本任务', task ? [taskStats(task, id), usageText(task, id)].flat().filter(Boolean).join(' · ') : ''],
+      ])}${quota ? `<div class="hc-quota">${quota}</div>` : ''}`;
+  });
+
   function messageRow(id, metadata, body, kind = 'text') {
     const face = id === 'you' ? '' : avatars.html(id, { still: true, size: 22 });
     return `<article class="group-message" data-kind="${kind}" data-member="${id === 'claude' ? 'lead' : id}">
@@ -871,7 +891,7 @@ window.__groupReady = (async () => {
       if (show('lead')) messages.push(messageRow('lead', round.questions ? '待确认的细节' : '方案', `<div class="group-plan">
         ${round.questions ? `${round.summary ? `<p>组长的打算：${esc(round.summary)}</p>` : ''}${round.questions.length === 1 ? `<p>${esc(round.questions[0])}</p>` : `<ol>${round.questions.map((question) => `<li>${esc(question)}</li>`).join('')}</ol>`}`
           : `<p>${esc(round.summary)}</p>${steps ? `<ol>${steps}</ol>` : ''}`}
-        ${steps ? `<button type="button" class="task-text-link" data-task-id="${esc(task.id)}" data-task-view="graph">查看方案调度图 ${svg('chev')}</button>` : ''}
+        ${steps ? `<button type="button" class="task-text-link" data-task-id="${esc(task.id)}" data-task-view="lanes">在泳道里查看 ${svg('chev')}</button>` : ''}
         ${review}
       </div>`, round.questions ? 'question' : 'steps'));
       if (round.reply && show('you')) messages.push(messageRow('you', '回复组长', `<p class="group-user-text">${esc(round.reply)}</p>`));
@@ -1144,7 +1164,7 @@ window.__groupReady = (async () => {
         task.container?.memPeak ? '容器峰值 ' + Math.ceil(task.container.memPeak / 1024 ** 2) + ' MB' : '',
       ].filter(Boolean);
       const cardDetail = task.detail === 'patches_ready' ? textOf(task.detail)
-        : [steps.length ? steps.length + ' 个步骤' : '', pathsOf(task).length ? pathsOf(task).length + ' 个文件' : '', elapsed(task)].filter(Boolean).join(' · ') || '查看调度图';
+        : [steps.length ? steps.length + ' 个步骤' : '', pathsOf(task).length ? pathsOf(task).length + ' 个文件' : '', elapsed(task)].filter(Boolean).join(' · ') || '在泳道里查看';
       const card = `<button class="dispatch-card" type="button" data-task-id="${esc(task.id)}" data-task-view="graph">
         <span class="dispatch-top"><span class="dispatch-icon">${svg('term')}</span><strong>任务 <span class="mono">${taskLabel(task)}</span></strong>${pill(task.state)}</span>
         <span class="dispatch-detail">${esc([
@@ -1501,7 +1521,7 @@ window.__groupReady = (async () => {
     }
     const recipientReady = canUse(provider.value);
     setHtml($('#groupRoster'), shownMembers().filter((id) => id !== 'you').map((id) =>
-      `<button type="button" data-roster="${id}" title="${memberName(id)} · ${members[id].role}">${memberAvatar(id, 30, 'roster')}<span>${memberName(id)}</span></button>`).join(''));
+      `<button type="button" data-roster="${id}" data-hover="member" data-member-id="${id}" aria-label="${memberName(id)} · ${members[id].role}">${memberAvatar(id, 30, 'roster')}<span>${memberName(id)}</span></button>`).join(''));
     setHtml($('#sbGroupMembers'), recipients.slice(1).flatMap((id) => {
       const { state: activity, task } = memberActivity(id);
       if (!activity) return [];
@@ -1849,7 +1869,7 @@ window.__groupReady = (async () => {
         ].filter(Boolean).join(' · '))}</p>` : ''}
         ${statusError ? `<p class="task-status-error" role="status">${esc(statusError)}</p>` : ''}
         <div class="task-actions">
-          <button class="btn" type="button" data-task-id="${esc(task.id)}" data-task-view="graph">查看调度图</button>
+          <button class="btn" type="button" data-task-id="${esc(task.id)}" data-task-view="lanes">在泳道里查看</button>
           <button class="btn" type="button" data-task-operation="status" ${busy || !online ? 'disabled' : ''}>刷新</button>
           ${!task.redacted && task.detail === 'patches_ready' ? `<button class="btn primary" type="button" data-task-operation="apply" ${busy || !online ? 'disabled' : ''}>应用补丁</button>` : ''}
           ${!task.redacted && task.detail === 'patches_ready' && routeState.groupFeatures?.patchDownload ? `<button class="btn" type="button" data-task-operation="patch_download" ${busy || !online ? 'disabled' : ''} title="把云端补丁下载到这台电脑并校验（断网后重新连上时也可以用）">下载补丁</button>` : ''}
@@ -1884,7 +1904,7 @@ window.__groupReady = (async () => {
 
   // The group panel has three tabs: 成员, 任务, 文件. Inside 任务 a switch picks the task's details,
   // its dispatch graph, its changed files or its output, so related views share one tab.
-  const TASK_VIEWS = [['tasks', '详情'], ['graph', '调度图'], ['diff', '改动'], ['terminal', '输出']];
+  const TASK_VIEWS = [['tasks', '详情'], ['diff', '改动'], ['terminal', '输出']];
 
   // Project lanes after Lancer's "工作树 · 泳道" (src/lanes.js): each group task and each single chat of this
   // project is a lane; events of every lane are interleaved by time. The right panel shows the tree; the
@@ -1962,6 +1982,8 @@ window.__groupReady = (async () => {
     const adjustable = node && node.role !== 'claude' && ['queued', 'proposed', 'waiting_choice'].includes(node.state);
     return `<div class="gittree-detail"><strong>${esc(event.label)}</strong><p>${esc(event.summary)}</p>
       <div class="gittree-detail-actions"><button type="button" class="btn" data-lane-locate="${esc(event.id)}">在对话中显示</button>
+      <button type="button" class="btn" data-task-id="${esc(model.task.id)}" data-task-view="tasks">任务详情</button>
+      <button type="button" class="btn" data-task-id="${esc(model.task.id)}" data-task-view="diff">改动</button>
       ${adjustable ? `<button type="button" class="btn" data-step-adjust="${esc(stepKey)}" title="换成别的成员、模型或思考程度">换模型</button>` : ''}</div></div>`;
   }
   const lanesWide = () => document.querySelector('#panel')?.classList.contains('panel-wide') || false;
@@ -2218,6 +2240,8 @@ window.__groupReady = (async () => {
   }
 
   function selectTask(id, panel = 'tasks') {
+    // The dispatch graph is retired: Lancer's lane tree shows the same steps.
+    if (panel === 'graph') panel = 'lanes';
     const group = currentGroup();
     if (!group.records.has(id)) return;
     if (group.selected !== id) group.statusError = '';

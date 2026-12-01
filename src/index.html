@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="vendor/light-ui/running-border.css" />
   <link rel="stylesheet" href="vendor/lancer-gittree/gittree.css" />
   <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+  <script src="hovercard.js"></script>
   <script src="platform.js"></script>
   <script src="boot-init.js"></script>
 </head>
@@ -69,6 +70,7 @@
       </label>
       <div class="side-title">项目 <button type="button" class="task-text-link" id="newGroupProject" hidden>新建项目</button></div>
       <div class="side-list" id="sessionList"></div>
+      <div class="side-quota" id="sideQuota" aria-label="额度"></div>
       <div class="side-footer">
         <button class="side-action" id="workspaceSettings" type="button" hidden>工作区</button>
         <button class="side-action" id="diagnosticsOpen" type="button" hidden>诊断</button>
@@ -260,8 +262,8 @@
       </div>
       <div class="panel-tabs">
         <button class="ptab" data-panel="lanes" data-group-panel hidden>泳道</button>
-        <button class="ptab" data-panel="members" data-group-panel hidden>成员</button>
-        <button class="ptab" data-panel="tasks" data-group-panel hidden>任务<span class="badge" id="taskBadge"></span></button>
+        <button class="ptab" data-panel="members" data-group-panel hidden>班子</button>
+        <button class="ptab" data-panel="tasks" data-group-panel data-retired hidden>任务<span class="badge" id="taskBadge"></span></button>
         <button class="ptab active" data-panel="diff" data-direct-panel><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v16m8-16v16M4 8h8m0 8h8"/></svg>改动<span class="badge" id="diffBadge"></span></button>
         <button class="ptab" data-panel="terminal" data-direct-panel><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 6 6 6-6 6m9 0h7"/></svg>终端</button>
         <button class="ptab" data-panel="files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg>文件</button>

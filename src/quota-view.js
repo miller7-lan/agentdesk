@@ -121,6 +121,7 @@
       loading = false;
       loadedAt = Date.now();
       render();
+      renderMini();
     }
   }
 
@@ -364,5 +365,31 @@
     open(item.dataset.statusMember || (item.id === 'sbUsage' ? 'codex' : null));
   }, true);
 
-  window.__quotaView = { open, snapshot: () => data, async latest() { if (!data || Date.now() - loadedAt > LIVE_MS) await load(); return data; } };
+  // ---- Sidebar meters: one short bar per member at the bottom of the project list; details on hover ----
+  function usedOf(role) {
+    const found = data?.quotas?.find((item) => item.provider === role) || (role === 'codex' ? codexFromLive() : null);
+    if (!found || found.source === 'snapshot' || found.usedSource === 'snapshot') return null;
+    const five = windowOf(found, 'fiveHour'), week = windowOf(found, 'weekly');
+    const used = found.used ?? Math.max(five?.usedPercent ?? -1, week?.usedPercent ?? -1);
+    return used >= 0 ? Math.min(100, used) : null;
+  }
+  function renderMini() {
+    const box = $('#sideQuota');
+    if (!box) return;
+    if (!data || data.offline) { box.innerHTML = '<span class="sq-off" data-hover="quota-offline">额度 · 离线</span>'; return; }
+    const roles = ROLES.filter((role) => data.team.configured.includes(role) || data.quotas.some((q) => q.provider === role));
+    box.innerHTML = roles.map((role) => {
+      const used = usedOf(role);
+      const tone = used === null ? 'unknown' : used >= 90 ? 'bad' : used >= 70 ? 'warn' : 'ok';
+      return `<button type="button" class="sq" data-hover="quota" data-hover-side="right" data-quota-role="${role}" data-tone="${tone}" aria-label="${names[role]} 额度">
+        <span class="sq-name">${names[role]}</span><span class="sq-bar"><i style="width:${used ?? 0}%"></i></span><span class="sq-pct">${used === null ? '—' : Math.round(used) + '%'}</span></button>`;
+    }).join('');
+  }
+  $('#sideQuota')?.addEventListener('click', (event) => { const item = event.target.closest('[data-quota-role]'); if (item) open(item.dataset.quotaRole); });
+  // Refresh in the background once a minute while the window is visible.
+  setTimeout(() => { load(); setInterval(() => { if (!document.hidden && !loading) load(); }, LIVE_MS); }, 1500);
+  window.AgentDeskHover?.register('quota', (element) => data && !data.offline ? `<div class="hc-quota">${card(element.dataset.quotaRole)}</div><p class="hc-hint">点击打开额度与分工</p>` : '');
+  window.AgentDeskHover?.register('quota-offline', () => '<b>额度读不到</b><p>主控还没连上。连上后这里每分钟自动刷新。</p>');
+
+  window.__quotaView = { open, card: (role) => data && !data.offline ? card(role) : '', snapshot: () => data, async latest() { if (!data || Date.now() - loadedAt > LIVE_MS) await load(); return data; } };
 })();
