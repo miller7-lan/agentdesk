@@ -1,11 +1,12 @@
-// The group chat in Lancer's "多任务线 · 会话过程" interface (src/vendor/lancer-process, Lancer up to 2026-11-17).
-// While a group chat is open the Lancer surface covers the window; AgentDesk's own group composer is moved into
-// the surface's composer slot, and moved back when the group closes or the person picks 经典界面.
+// AgentDesk's window: Lancer's "多任务线 · 会话过程" interface (src/vendor/lancer-process, Lancer up to 2026-11-17) is the
+// only interface (0.8.2 removed the classic one). The left side is AgentDesk's two-level menu (all projects › one
+// project's group and single chats). A group chat shows its task lines, conversation and task tree, with AgentDesk's
+// group composer moved into the surface's composer slot; a single chat (or nothing open) shows the classic centre and
+// workspace panel in the middle instead (showDirect). Classic elements are borrowed and put back on hide.
 //
 // toFixture(...) turns AgentDesk's group records into Lancer's ProcessFixture:
 //   task line (lane)   one group task; its relay is the members in the order they worked on it
-//   sidebar            one group of task lines (the project's group tasks) and one of single chats; the surface shows
-//                      AgentDesk's own two-level menu instead (all projects › a project's group and single chats)
+//   sidebar            kept in the data (upstream reads it); the screen shows the two-level menu instead
 //   events             every step, handoff, test, wait and acceptance, interleaved by time across task lines
 //   messages           per task line: your request, the lead's plan, each member's report, and one row per event
 (() => {
@@ -149,21 +150,9 @@
   }
 
   // ---- mounting ----
-  let host = null, composerHome = null, enabled = true, lastArgs = null;
+  let host = null, composerHome = null, lastArgs = null;
   const css = () => document.getElementById('lancerProcessCss');
   const composer = () => document.getElementById('groupForm');
-  function preferred() { try { return localStorage.getItem('agentdesk.lancerShell') !== 'off'; } catch { return true; } }
-  enabled = preferred();
-
-  let header = null;    // one element for the title bar's right side, kept across renders
-  function headerActions(onClassic) {
-    if (header) return header;
-    const box = header = document.createElement('div');
-    box.className = 'agentdesk-lancer-actions';
-    box.innerHTML = '<button type="button" class="agentdesk-lancer-classic" title="回到原来的群聊界面">经典界面</button>';
-    box.querySelector('button').addEventListener('click', onClassic);
-    return box;
-  }
 
   // Members' avatars as still images (window.AgentDeskAvatarImages, read by the bundle wherever Lancer drew a brand
   // mark or a portrait): each AgentDesk avatar is drawn once off screen and its canvas copied out.
@@ -205,7 +194,7 @@
       images.brand = images.lead;
       lightImages = { ...images };
       themedPortraits();
-      if (lastArgs && enabled) show(lastArgs);
+      if (lastArgs) show(lastArgs);
     });
     return portraits;
   }
@@ -262,7 +251,7 @@
     search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
   };
   const navState = { level: 1, project: '', group: '', query: '', nav: null, lanes: [] };
-  let navEl = null;
+  let navEl = null, navBox = null;   // navBox holds the menu (navEl) and the footer below it
   const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
 
   function navElement() {
@@ -272,7 +261,7 @@
     el.dataset.level = '1';
     el.innerHTML = `
       <section class="adn-level adn-l1" aria-label="全部项目">
-        <header class="adn-head"><span class="adn-brand"><img class="adn-brand-mark" alt="">AgentDesk</span></header>
+        <header class="adn-head"><span class="adn-brand"><img class="adn-brand-mark" alt="">AgentDesk</span><span class="adn-head-actions"></span></header>
         <label class="adn-search">${NAV_ICON.search}<input type="search" placeholder="搜索项目、群聊、单聊" aria-label="搜索项目、群聊、单聊"></label>
         <div class="adn-list" role="list"></div>
       </section>
@@ -282,9 +271,17 @@
         <div class="adn-list"></div>
         <div class="adn-members" role="group" aria-label="成员"></div>
       </section>`;
+    // Below both levels: the classic sidebar's quota meters and its footer buttons (工作区、诊断、更新、主控线路、外观、
+    // 深浅色), borrowed while the surface shows and put back on hide (borrow/giveBack below).
+    const foot = document.createElement('div');
+    foot.className = 'adn-foot';
+    navBox = document.createElement('div');
+    navBox.className = 'adn-box';
+    navBox.append(el, foot);
     el.querySelector('.adn-search input').addEventListener('input', (event) => { navState.query = event.target.value.trim().toLowerCase(); drawL1(); });
     el.querySelector('.adn-back').addEventListener('click', () => go(1));
     el.addEventListener('click', (event) => {
+      if (event.target.closest('.rename-input')) return;
       const t = event.target.closest('[data-act]');
       if (!t || !navState.nav) return;
       const nav = navState.nav, id = t.dataset.id;
@@ -292,13 +289,18 @@
         case 'project': navState.project = id; go(2); break;
         case 'group': if (id !== navState.group) nav.openGroup(id); break;
         case 'lane': lastArgs?.onSelectSession?.(id); break;
-        case 'chat': nav.openChat(id); break;
+        case 'chat': if (id !== nav.chat) nav.openChat(id); break;
         case 'new-group': nav.newGroup(navState.project); break;
         case 'new-chat': nav.newChat(navState.project); break;
+        case 'project-menu': event.stopPropagation(); window.__projectMenu?.open(id, t); break;
+        case 'group-delete': window.__group?.deleteGroup(id); break;
       }
     });
     el.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape' && navState.level === 2 && !event.target.closest('input')) { event.preventDefault(); go(1); }
+      if (['Enter', ' '].includes(event.key) && event.target.matches('div[data-act]')) { event.preventDefault(); event.target.click(); return; }
+      // Esc goes back a level, unless it is closing an open menu (project ··· or a chat's right-click menu).
+      const menuOpen = [...document.querySelectorAll('.ctx-menu')].some((menu) => !menu.hidden);
+      if (event.key === 'Escape' && navState.level === 2 && !menuOpen && !event.target.closest('input')) { event.preventDefault(); go(1); }
     });
     return el;
   }
@@ -335,11 +337,12 @@
     const rows = nav.projects.filter((p) => !q || hit(p.name) || p.groups.some((g) => hit(g.name)) || p.chats.some((c) => hit(c.title))).map((p) => {
       const tasks = p.groups.reduce((sum, g) => sum + g.tasks, 0);
       const unread = p.groups.reduce((sum, g) => sum + g.unread, 0);
-      return `<button type="button" class="adn-row adn-project${p.id === nav.project ? ' adn-current' : ''}" role="listitem" data-act="project" data-id="${esc(p.id)}" title="${esc(p.name)}">
+      const more = window.__projectMenu?.has(p.id) ? `<button type="button" class="adn-more" data-act="project-menu" data-id="${esc(p.id)}" title="更多操作" aria-label="${esc(p.name)}：更多操作" aria-haspopup="menu">···</button>` : '';
+      return `<div class="adn-wrap" role="listitem"><button type="button" class="adn-row adn-project${p.id === nav.project ? ' adn-current' : ''}" data-act="project" data-id="${esc(p.id)}" data-project-row="${esc(p.id)}" title="${esc(p.name)}">
         <span class="adn-ico">${NAV_ICON.folder}</span>
         <span class="adn-main"><span class="adn-name">${esc(p.name)}${p.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}</span>
         <span class="adn-sub">群聊任务 ${tasks} · 单聊 ${p.chats.length}</span></span>
-        ${unread ? `<span class="adn-unread" aria-label="${unread} 条未读">${unread}</span>` : ''}<span class="adn-chev">${NAV_ICON.chev}</span></button>`;
+        ${unread ? `<span class="adn-unread" aria-label="${unread} 条未读">${unread}</span>` : ''}<span class="adn-chev">${NAV_ICON.chev}</span></button>${more}</div>`;
     }).join('');
     el.querySelector('.adn-l1 .adn-list').innerHTML = rowIndex(rows) || '<p class="adn-empty">没有匹配的项目</p>';
   }
@@ -347,21 +350,23 @@
   function drawL2() {
     const el = navElement(), nav = navState.nav;
     if (!nav) return;
+    if (el.querySelector('.adn-l2 .rename-input')) return;   // a chat is being renamed: redraw after it is done
     const p = nav.projects.find((item) => item.id === navState.project) || nav.projects.find((item) => item.id === nav.project);
     if (!p) return;
-    el.querySelector('.adn-title').innerHTML = `<span class="adn-ico">${NAV_ICON.folder}</span><span class="adn-name" title="${esc(p.name)}">${esc(p.name)}</span>`;
+    el.querySelector('.adn-title').innerHTML = `<span class="adn-ico">${NAV_ICON.folder}</span><span class="adn-name" title="${esc(p.name)}">${esc(p.name)}</span>` +
+      (window.__projectMenu?.has(p.id) ? `<button type="button" class="adn-more" data-act="project-menu" data-id="${esc(p.id)}" title="更多操作" aria-label="${esc(p.name)}：更多操作" aria-haspopup="menu">···</button>` : '');
     const lanes = (lane) => `<div class="adn-lanes" role="list" aria-label="任务线">${lane.map((item) => `
       <button type="button" class="adn-row adn-lane${item.selected ? ' adn-on' : ''}" role="listitem" data-act="lane" data-id="${esc(item.id)}" title="${esc(item.title)}" aria-pressed="${Boolean(item.selected)}">
         <span class="adn-lane-color" style="background:${esc(item.color || 'currentColor')}"></span>${portrait(item.actor, 18)}<span class="adn-text">${esc(item.title)}</span>
         <span class="adn-state adn-state-${item.status}">${STATUS[item.status] || ''}</span></button>`).join('') || '<p class="adn-empty">还没有任务</p>'}</div>`;
     const groups = p.groups.map((g) => {
       const open = g.id === nav.group;
-      return `<button type="button" class="adn-row adn-group${open ? ' adn-on' : ''}" data-act="group" data-id="${esc(g.id)}" aria-current="${open ? 'true' : 'false'}" title="${esc(g.name)}">
-        <span class="adn-hash">#</span><span class="adn-text">${esc(g.name)}</span>${g.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}${g.unread ? `<span class="adn-unread">${g.unread}</span>` : ''}</button>${open ? lanes(navState.lanes) : ''}`;
+      return `<div class="adn-wrap"><button type="button" class="adn-row adn-group${open ? ' adn-on' : ''}" data-act="group" data-id="${esc(g.id)}" aria-current="${open ? 'true' : 'false'}" title="${esc(g.name)}">
+        <span class="adn-hash">#</span><span class="adn-text">${esc(g.name)}</span>${g.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}${g.unread ? `<span class="adn-unread">${g.unread}</span>` : ''}</button><button type="button" class="adn-more adn-delete" data-act="group-delete" data-id="${esc(g.id)}" title="删除「${esc(g.name)}」" aria-label="删除群聊 ${esc(g.name)}">×</button></div>${open ? lanes(navState.lanes) : ''}`;
     }).join('');
     const chats = p.chats.map((c) => `
-      <button type="button" class="adn-row adn-chat" data-act="chat" data-id="${esc(c.id)}" title="${esc(c.title)}">
-        ${portrait(c.provider, 20)}<span class="adn-dot status-${esc(c.status || 'idle')}"></span><span class="adn-text">${esc(c.title)}</span>${c.cli ? '<span class="adn-badge">CLI</span>' : ''}<span class="adn-time">${esc(c.time || '')}</span></button>`).join('');
+      <div class="adn-row adn-chat${c.id === nav.chat ? ' adn-on' : ''}" role="button" tabindex="0" data-act="chat" data-chat-menu data-id="${esc(c.id)}" title="${esc(c.title)}" aria-current="${c.id === nav.chat ? 'true' : 'false'}">
+        ${portrait(c.provider, 20)}<span class="adn-dot status-${esc(c.status || 'idle')}"></span><span class="adn-text s-title">${esc(c.title)}</span>${c.cli ? '<span class="adn-badge">CLI</span>' : ''}<span class="adn-time">${esc(c.time || '')}</span></div>`).join('');
     const html = `<div class="adn-block"><div class="adn-caption">群聊</div>${groups || '<p class="adn-empty">还没有群聊</p>'}
         <button type="button" class="adn-row adn-new" data-act="new-group">＋ 新建群聊</button></div>
       <div class="adn-block"><div class="adn-caption">单聊</div>${chats || '<p class="adn-empty">还没有单聊</p>'}
@@ -374,24 +379,62 @@
       `<button type="button" class="adn-member" data-hover="member" data-member-id="${esc(id)}" aria-label="${esc(lastArgs?.memberName?.(id) || id)}">${portrait(id, 24)}</button>`).join('');
   }
 
+  // Elements of the classic window shown inside the surface while it is up; each goes back where it was on hide.
+  // Two sets: the sidebar parts (kept for both modes) and a single chat's centre and workspace panel (direct mode only).
+  const borrowed = { chrome: new Map(), direct: new Map() };   // element -> { parent, next }
+  function borrow(element, into, set = 'chrome') {
+    if (!element || !into || element.parentElement === into) return;
+    if (!borrowed[set].has(element)) borrowed[set].set(element, { parent: element.parentElement, next: element.nextSibling });
+    into.appendChild(element);
+  }
+  function giveBack(set) {
+    for (const name of set ? [set] : Object.keys(borrowed)) {
+      // Reverse order, so an element goes back before the sibling it was placed in front of.
+      for (const [element, home] of [...borrowed[name]].reverse()) {
+        if (home.parent && element.parentElement !== home.parent) home.parent.insertBefore(element, home.next?.parentElement === home.parent ? home.next : null);
+      }
+      borrowed[name].clear();
+    }
+  }
+  // A single chat inside the surface: the classic centre (breadcrumb, timeline or CLI terminal, its own composer), the
+  // right splitter and the workspace panel, side by side as in the classic window, so its layout code keeps working.
+  let directBox = null;
+  function directElement() {
+    if (!directBox) { directBox = document.createElement('div'); directBox.className = 'adn-direct'; }
+    // Until React places the box in its slot (on its next commit) it waits in the page, so the classic code that runs
+    // in the same turn still finds the chat's elements (document.querySelector misses detached nodes).
+    if (!directBox.isConnected) document.body.appendChild(directBox);
+    for (const selector of ['.workbench > main.center, .adn-direct > main.center', '#rightSplit', '#panel']) borrow(document.querySelector(selector), directBox, 'direct');
+    return directBox;
+  }
+  function borrowChrome() {
+    const el = navElement();
+    borrow(document.getElementById('newGroupProject'), el.querySelector('.adn-head-actions'));
+    const foot = el.nextElementSibling;
+    borrow(document.getElementById('sideQuota'), foot);
+    borrow(document.querySelector('#navParts .side-footer'), foot);
+  }
+
   // Called on every group render. Opening a group (or switching to another one) lands on that group's project.
   function navFor(nav, data) {
     navState.nav = nav;
+    const key = nav.group || (nav.chat ? 'chat:' + nav.chat : '');
     navState.lanes = (data.sidebar.find((item) => item.id === 'tasks')?.sessions || []).map((session) => ({
       ...session, color: data.lanes.find((lane) => lane.id === session.id)?.color }));
     const el = navElement();
-    if (nav.group !== navState.group) {
+    if (key !== navState.group) {
       const first = !navState.group;
-      navState.group = nav.group;
+      navState.group = key;
       navState.project = nav.project;
-      if (first || navState.level !== 2) go(2, { animate: !first && navState.level === 1 });
+      if (!key) go(1, { animate: !first });
+      else if (first || navState.level !== 2) go(2, { animate: !first && navState.level === 1 });
       else drawL2();
       drawL1();
-      return el;
+      return navBox;
     }
     drawL1();
     if (navState.level === 2) drawL2();
-    return el;
+    return navBox;
   }
 
   function show(args) {
@@ -400,7 +443,7 @@
     window.AgentDeskSidebarTitle = args.projectName || 'AgentDesk';
     document.documentElement.classList.toggle('dark', document.documentElement.dataset.theme === 'dark');
     themedPortraits();
-    if (!enabled || !window.LancerProcess) { hide(); return; }
+    if (!window.LancerProcess) { hide(); return; }
     if (!host) {
       host = document.createElement('div');
       host.id = 'lancerShell';
@@ -410,13 +453,17 @@
     if (css()) css().disabled = false;
     document.body.classList.add('lancer-mode');
     host.hidden = false;
+    const direct = Boolean(args.direct);
+    host.classList.toggle('adn-direct-mode', direct);
     const form = composer();
     if (form && !composerHome) composerHome = { parent: form.parentElement, next: form.nextSibling };
+    // Switching modes: the group composer goes home in a single chat, and the chat's centre goes home in a group.
+    if (direct) returnComposer(); else giveBack('direct');
     const data = toFixture(args);
     const lane = data.lanes.some((item) => item.id === args.selected) ? args.selected : data.lanes.at(-1)?.id || 'all';
     window.LancerProcess.render(host, {
-      data, lane, time: data.timelineEnd + 1, composer: form,
-      headerActions: headerActions(() => { setEnabled(false); }),
+      data, lane, time: data.timelineEnd + 1, composer: direct ? emptyComposer() : form,
+      ...(direct ? { conversation: directElement() } : {}),
       ...(args.nav ? { sidebar: navFor(args.nav, data) } : {}),
       onSelectSession: (id) => args.onSelectSession?.(id),
       onSelectLane: (id) => args.onSelectLane?.(id),
@@ -425,10 +472,11 @@
       sessionKey: args.sessionKey || 'agentdesk',
     });
     // React renders on its own schedule; the composer goes into its slot once the slot exists (again after a
-    // switch back from 经典界面, when the slot itself did not change).
+    // single chat, when the slot itself did not change).
     requestAnimationFrame(() => {
       const slot = host.querySelector('.agentdesk-composer-slot');
-      if (form && slot && form.parentElement !== slot) slot.appendChild(form);
+      if (!direct && form && slot && form.parentElement !== slot) slot.appendChild(form);
+      if (args.nav && navEl?.isConnected) borrowChrome();
     });
   }
 
@@ -439,19 +487,31 @@
     document.body.classList.remove('lancer-mode');
     if (css()) css().disabled = true;
     const form = composer();
+    giveBack('direct');
+    returnComposer();
+    giveBack();
+  }
+  function returnComposer() {
+    const form = composer();
     if (form && composerHome?.parent && form.parentElement !== composerHome.parent) composerHome.parent.insertBefore(form, composerHome.next?.parentElement === composerHome.parent ? composerHome.next : null);
   }
-
-  function setEnabled(value) {
-    enabled = value;
-    try { localStorage.setItem('agentdesk.lancerShell', value ? 'on' : 'off'); } catch {}
-    if (value && lastArgs) show(lastArgs); else hide();
-    document.dispatchEvent(new CustomEvent('agentdesk:lancer-shell', { detail: { enabled: value } }));
+  // Lancer draws its own demo composer when given none; a single chat has its composer in the borrowed centre.
+  let blank = null;
+  const emptyComposer = () => blank || (blank = document.createElement('div'));
+  // A single chat: no task lines, the chat's own centre in the middle, the same menu on the left.
+  function showDirect(args) {
+    show({ ...args, direct: true, tasks: [], chats: [], selected: null, groupModel: () => null, describe: (code) => code, sessionKey: 'chat:' + (args.nav?.chat || '') });
   }
+
 
   // A theme switch repaints the surface: Lancer's dark class, and the avatars that have a dark-theme copy.
   new MutationObserver(() => { if (host && !host.hidden && lastArgs) show(lastArgs); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-  window.AgentDeskLancer = { toFixture, show, hide, setEnabled, get enabled() { return enabled; } };
+  // Ctrl+K: the search box of the first level.
+  function focusSearch() {
+    if (navState.level !== 1) go(1);
+    navElement().querySelector('.adn-search input')?.focus();
+  }
+  window.AgentDeskLancer = { toFixture, show, showDirect, hide, focusSearch };
 })();

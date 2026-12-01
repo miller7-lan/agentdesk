@@ -53,24 +53,10 @@
   </div>
   <canvas id="fluid" aria-hidden="true"></canvas>
   <div id="wall" aria-hidden="true"></div>
-  <header class="titlebar">
-    <div class="brand">
-      <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m8 0h6"/></svg></span>
-      AgentDesk
-    </div>
-    <div class="title-center"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"/></svg><span id="titleProject"></span></div>
-    <div class="title-spacer"></div>
-  </header>
-
   <div class="workbench">
-    <aside class="sidebar" id="sidebar" aria-label="项目与对话">
-      <label class="side-search">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/></svg>
-        <input id="sessionSearch" aria-label="搜索项目与对话" placeholder="搜索项目与对话" />
-        <kbd data-shortcut="K">Ctrl K</kbd>
-      </label>
-      <div class="side-title">项目 <button type="button" class="task-text-link" id="newGroupProject" hidden>新建项目</button></div>
-      <div class="side-list" id="sessionList"></div>
+    <!-- Parts the two-level menu (lancer-shell.js) shows: new project, quota meters, the footer buttons. -->
+    <div id="navParts" hidden>
+      <button type="button" class="task-text-link" id="newGroupProject" hidden>新建项目</button>
       <div class="side-quota" id="sideQuota" aria-label="额度"></div>
       <div class="side-footer">
         <button class="side-action" id="workspaceSettings" type="button" hidden>工作区</button>
@@ -87,14 +73,10 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></svg><span class="visually-hidden">深色模式</span>
         </button>
       </div>
-    </aside>
-    <div class="splitter" id="leftSplit"></div>
+    </div>
 
     <main class="center">
       <div class="session-strip">
-        <button class="icon-btn strip-toggle" id="toggleSidebar" type="button" title="切换侧栏" data-shortcut-title="切换侧栏|B" aria-label="会话侧栏" aria-controls="sidebar">
-          <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M9 5v14"/></svg>
-        </button>
         <div class="group-breadcrumb" id="directBreadcrumb"></div>
         <div id="groupBreadcrumb" class="group-breadcrumb" hidden></div>
         <button class="icon-btn strip-toggle" id="sbPanel" type="button" title="切换工作区面板" data-shortcut-title="切换工作区面板|J" aria-label="工作区面板" aria-controls="panel">
@@ -181,7 +163,6 @@
           </div>
           <div class="group-head-actions">
             <div class="group-roster" id="groupRoster" aria-label="群成员"></div>
-            <button type="button" class="btn group-lancer-on" id="groupLancerOn" title="换成多任务线界面" hidden>多任务线界面</button>
             <button type="button" class="icon-btn group-clear" id="groupClearRecords" title="清空这个群聊的记录（群聊本身和其他群聊保留）" aria-label="清空这个群聊的记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
           </div>
         </header>

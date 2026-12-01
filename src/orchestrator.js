@@ -1508,7 +1508,7 @@ window.__groupReady = (async () => {
     if (projectId) connectProject(projectId).catch((error) => A.toast('连接没有完成：' + error.message));
   });
 
-  // Lancer's 多任务线 interface for the open group chat (src/lancer-shell.js); 经典界面 turns it off.
+  // The window's Lancer interface (src/lancer-shell.js): the open group chat, or a single chat in the same window.
   // Step details in the Lancer conversation: a row's activity record is fetched when the row is opened, and again
   // every few seconds while an open row's step is still running. Lead rows without a step are the plan rounds.
   const lancerActivity = new Map();   // event id -> { activity, at, loading }
@@ -1544,7 +1544,7 @@ window.__groupReady = (async () => {
   // The data for the surface's left side (lancer-shell.js navFor): every project with its group chats and the person's
   // own single chats (the lead's read-only dispatch records stay in the group's task lines), and what to do on a click.
   const LANCER_RUNNING = new Set(['planning', 'running', 'applying', 'testing', 'triaging']);
-  function lancerNav() {
+  function lancerNav({ project = projectIdOf(state.group), chat = null } = {}) {
     const sessions = A.D.sessions || [];
     const projects = (A.D.projects || []).map((project) => {
       const list = groupsOf(project.id).map(({ id, name }) => {
@@ -1556,7 +1556,7 @@ window.__groupReady = (async () => {
       return { id: project.id, name: project.name, groups: list, chats, running: list.some((group) => group.running) };
     });
     return {
-      projects, project: projectIdOf(state.group), group: state.group,
+      projects, project, group: state.group, chat,
       members: shownMembers().filter((id) => id !== 'you' && id !== 'local'),
       openGroup: (id) => A.openGroup(id),
       openChat: (id) => A.openSession(id),
@@ -1573,7 +1573,18 @@ window.__groupReady = (async () => {
   function syncLancer() {
     const shell = window.AgentDeskLancer;
     const group = state.group && currentGroup();
-    if (!shell || !group) { shell?.hide(); return; }
+    if (!shell) return;
+    if (!group) {
+      // A single chat stays in the same window: the menu on the left, the chat in the middle.
+      // With nothing open the menu shows all projects and the middle the classic empty state.
+      const chat = !state.group && state.active && A.sess(state.active);
+      shell.showDirect({
+        projectName: A.proj(chat?.project)?.name || '',
+        memberName: (id) => (id === 'you' ? '你' : id === 'lead' ? '组长' : memberName(id)),
+        nav: lancerNav({ project: chat?.project || '', chat: chat?.id || null }),
+      });
+      return;
+    }
     const project = A.proj(state.group);
     // What the selected task waits for from you (the lead's questions, the plan to confirm), with its buttons; the
     // Lancer conversation shows the history, this box above the composer is where you act.
@@ -1617,15 +1628,10 @@ window.__groupReady = (async () => {
     }
   }
 
-  const lancerOn = document.getElementById('groupLancerOn');
-  const showLancerToggle = () => { if (lancerOn) lancerOn.hidden = !window.LancerProcess || window.AgentDeskLancer?.enabled !== false; };
-  lancerOn?.addEventListener('click', () => { window.AgentDeskLancer?.setEnabled(true); showLancerToggle(); });
-  document.addEventListener('agentdesk:lancer-shell', showLancerToggle);
 
   function render() {
     drawRoutes();
     syncLancer();
-    showLancerToggle();
     if (!state.group) return;
     setTimeout(offerChoices, 0);
     const count = taskCount();
@@ -3426,7 +3432,7 @@ window.__groupReady = (async () => {
     group.panel = panel;
     saveWorkbench(group);
   }
-  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
+  window.__group = { syncLancer: () => syncLancer(), removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
     projects: () => [...groups.keys()], isExample, groupsOf, nameOf, projectOf: projectIdOf,
     // Full status fetched for members' conversations also feeds the group's summaries.
     merge(project, task) {

@@ -20,11 +20,11 @@
 .project-rail { flex: none; width: 43px; padding: 10px 0; display: flex; align-items: center; flex-direction: column; gap: 5px; background: var(--bg); border-right: 1px solid var(--border); }
 .project-rail .icon-btn { width: 32px; height: 32px; }
 .project-rail #railProjects { background: var(--accent-soft); color: var(--accent); }
-.side-title { padding-top: 17px; }
-.sess .channel-mark { flex: none; width: 13px; color: var(--faint); font-weight: 680; }
-.sess .channel-mark + .status-dot { width: 5px; height: 5px; }
-.group-link { width: 100%; text-align: left; color: var(--muted); }
-.group-link .channel-mark, .group-link.active { color: var(--accent); }
+
+
+
+
+
 .group-breadcrumb { flex: 1; min-width: 0; padding: 0 5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .panel-tabs { overflow-x: auto; scrollbar-width: thin; }
 .panel-tabs .ptab { flex: none; }
@@ -151,7 +151,7 @@
 .avatar-picker button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .avatar-sheet { display: grid; grid-template-columns: repeat(auto-fit, minmax(75px, 1fr)); gap: 6px; }
 .avatar-sheet > div { display: grid; justify-items: center; border: 1px solid var(--border); background: var(--raised); border-radius: 8px; padding: 2px 0 6px; font-size: 11px; }
-.sess > .member-avatar { margin-left: -5px; }
+
 [data-theme="dark"] { --member-antigravity: #91bafa; --member-local: #7cccdd; }
 [data-theme="light"] { --member-antigravity: #3469b5; --member-local: #2a6876; }
 
@@ -210,7 +210,7 @@
 .group-project-folder-pick { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .group-project-folder-pick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; opacity: .85; }
 .group-unread { background: var(--accent); color: white; border-radius: 9px; padding: 1px 6px; font-size: 11px; }
-.side-title:has(#newGroupProject) { display: flex; justify-content: space-between; align-items: center; }
+
 #workspaceList { max-height: 175px; overflow: auto; margin-bottom: 10px; }
 .workspace-row { display: grid; grid-template-columns: 1fr auto auto; gap: 4px 8px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--border); }
 .workspace-row small { grid-column: 1; grid-row: 2; color: var(--muted); overflow-wrap: anywhere; }
@@ -272,9 +272,9 @@ button.step-row:hover, button.step-row:focus-visible { background: var(--hover);
 .step-summary-text.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 
 /* Sidebar: lead-dispatched records sit under the group, the person's own conversations after them. */
-.sess-section.dispatched { margin: 0 0 4px 14px; padding-left: 6px; border-left: 1px solid var(--border); }
-.sess.sess-dispatched { min-height: 30px; font-size: 12.5px; }
-.sess .s-badge { margin-left: auto; padding: 0 6px; border-radius: 8px; background: var(--hover); color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+
+
+
 .sess-label { margin: 6px 0 2px 10px; color: var(--faint); font-size: 11px; }
 
 /* A dispatched record is read-only. */
@@ -321,6 +321,7 @@ button.step-row:hover, button.step-row:focus-visible { background: var(--hover);
 @media (prefers-reduced-motion: reduce) { .act-dot { animation: none; } }
 
 /* 额度与分工 (src/quota-view.js): white liquid glass sheet over the app */
+.hovercard { --qv-ok: #2fb59c; --qv-reserved: #d08a1c; --qv-stopped: #d4485e; --qv-auth: #9aa6b6; --qv-track: rgba(19, 34, 58, .08); }
 .quota-dialog { --qv-ok: #2fb59c; --qv-reserved: #d08a1c; --qv-stopped: #d4485e; --qv-auth: #9aa6b6; --qv-track: rgba(19, 34, 58, .08);
   width: min(1080px, calc(100vw - 48px)); max-height: calc(100vh - 48px); padding: 0; border: 0; border-radius: 22px; color: var(--text);
   background: rgba(255, 255, 255, .62); -webkit-backdrop-filter: blur(22px) saturate(180%); backdrop-filter: blur(22px) saturate(180%);
@@ -461,11 +462,11 @@ button.step-row:hover, button.step-row:focus-visible { background: var(--hover);
 .lead-live { padding: 0 7px; border-radius: 8px; background: color-mix(in srgb, var(--ai-lead) 18%, transparent); color: color-mix(in srgb, var(--ai-lead) 75%, var(--text)); font-size: 11px; }
 
 /* Several group chats per project; each can be deleted (with its dispatched records) after a warning */
-.group-link-row { display: flex; align-items: center; gap: 2px; }
-.group-link-row .group-link { flex: 1; min-width: 0; }
+
+
 .group-delete { flex: none; width: 24px; height: 24px; border: 0; border-radius: 7px; background: transparent; color: var(--faint);
   font-size: 15px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; }
-.group-link-row:hover .group-delete, .group-delete:focus-visible { opacity: 1; }
+ .group-delete:focus-visible{ opacity: 1; }
 .group-delete:hover { background: var(--danger-soft); color: var(--danger); }
 .step-row[data-state="replaced"] { opacity: .6; }
 .step-row[data-state="replaced"] .step-row-name { text-decoration: line-through; }
@@ -494,7 +495,7 @@ button.step-row:hover, button.step-row:focus-visible { background: var(--hover);
 .lanes-panel h4 { margin: 12px 0 4px; font-size: 11px; color: var(--faint); font-weight: 600; }
 .lane { display: grid; grid-template-columns: 112px minmax(0, 1fr); align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px dashed var(--border); }
 .lane-head { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 12px; color: var(--text); text-align: left; }
-.lane-head span:not(.channel-mark) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .lane-head small { color: var(--faint); font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lane-head:hover { color: var(--accent); }
 .lane-track { display: flex; align-items: center; flex-wrap: wrap; row-gap: 6px; min-width: 0; }
@@ -927,8 +928,6 @@ body.lancer-mode { overflow: hidden; }
 #lancerShell .agentdesk-composer-slot { width: 100%; }
 #lancerShell .agentdesk-composer-slot .group-composer { padding: 0; }
 #lancerShell .agentdesk-composer-slot .group-compose-box, #lancerShell .agentdesk-composer-slot .group-compose-foot { max-width: none; }
-.agentdesk-lancer-classic { height: 26px; padding: 0 10px; border: 1px solid var(--line, #e5e7eb); border-radius: 7px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; }
-.group-lancer-on { height: 26px; padding: 0 10px; font-size: 12px; }
 
 #lancerShell { z-index: 900; }
 /* AgentDesk's own classes that Lancer also uses: undo AgentDesk's styling inside the Lancer surface */
@@ -945,7 +944,7 @@ body.lancer-mode { overflow: hidden; }
   --glass-blur: blur(var(--blur)); --glass-saturation: saturate(160%); }
 :root[data-skin="aqua"] #lancerShell .lancer-process { background: transparent; }
 /* The glass lets the moving background through; the classic screen under it is hidden, not shown through. */
-body.lancer-mode > .titlebar, body.lancer-mode > .workbench, body.lancer-mode > .statusbar { visibility: hidden; }
+ body.lancer-mode > .workbench, body.lancer-mode > .statusbar{ visibility: hidden; }
 /* Lancer's surface ships light colours only; in dark mode its text tokens take AgentDesk's dark ones. */
 :root[data-theme="dark"] #lancerShell { --text-strong: var(--text); --muted-strong: var(--muted); --muted-soft: var(--faint);
   --surface-glass: rgba(var(--glass-rgb), .55); --surface-muted-glass: rgba(255, 255, 255, .05); color: var(--text); }
@@ -1046,3 +1045,42 @@ body.lancer-mode > .titlebar, body.lancer-mode > .workbench, body.lancer-mode > 
   #lancerShell .adn-level, #lancerShell .adn-back { transition: none !important; }
   #lancerShell .adn-rise .adn-row, #lancerShell .adn-rise .adn-caption, #lancerShell .adn-rise .adn-title { animation: none; }
 }
+
+/* Classic window parts kept with the surface: the status bar stays visible under it, the project menu and dialogs
+   opened from the menu sit above it, and the sidebar's quota meters and footer buttons live at the menu's bottom. */
+body.lancer-mode > .statusbar { visibility: visible; position: fixed; left: 0; right: 0; bottom: 0; z-index: 901; }
+body.lancer-mode #lancerShell { bottom: 31px; }
+body.lancer-mode #lancerShell .lancer-process { height: calc(100vh - 31px); }
+body.lancer-mode .ctx-menu { z-index: 1001; }
+#lancerShell .adn-box { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#lancerShell .adn-foot { flex: none; border-top: 1px solid var(--card-line, var(--line)); }
+#lancerShell .adn-foot:empty { display: none; }
+#lancerShell .adn-foot .side-quota { padding: 6px 10px 2px; }
+#lancerShell .adn-foot .side-footer { border-top: 0; padding: 4px 8px 8px; }
+#lancerShell .adn-head-actions { margin-left: auto; display: flex; gap: 4px; }
+#lancerShell .adn-head-actions .task-text-link { font-size: 12px; }
+#lancerShell .adn-wrap { position: relative; display: flex; align-items: center; }
+#lancerShell .adn-wrap > .adn-row { flex: 1; min-width: 0; }
+#lancerShell .adn-more { flex: none; width: 24px; height: 24px; margin-left: 2px; padding: 0; border: 0; border-radius: 7px; background: transparent;
+  color: var(--muted, #6b7280); font: inherit; font-size: 13px; line-height: 1; cursor: pointer; opacity: .55; }
+#lancerShell .adn-wrap:hover .adn-more, #lancerShell .adn-more:focus-visible, #lancerShell .adn-title .adn-more { opacity: 1; }
+#lancerShell .adn-more:hover { background: color-mix(in srgb, var(--text, #111) 8%, transparent); color: var(--text-strong, var(--text)); }
+#lancerShell .adn-delete:hover { color: #dc2626; }
+#lancerShell .adn-title .adn-name { flex: 1; }
+body.lancer-mode #lancerShell .lancer-process .foot { display: none; }
+
+/* A single chat (and nothing open) inside the surface: the classic centre and workspace panel fill the middle;
+   no task lines, task tree or Lancer composer. */
+#lancerShell.adn-direct-mode .lancer-process .body.ml { grid-template-columns: var(--lancer-sidebar-default, 264px) minmax(0, 1fr); }
+#lancerShell.adn-direct-mode .lancer-process .body > .rp2,
+#lancerShell.adn-direct-mode .lancer-process .main .strip4,
+#lancerShell.adn-direct-mode .lancer-process .process-surface-composer,
+#lancerShell.adn-direct-mode .process-conversation-surface > :not(.agentdesk-conversation-slot) { display: none !important; }
+#lancerShell .agentdesk-conversation-slot { flex: 1; min-height: 0; display: flex; }
+#lancerShell .adn-direct { flex: 1; min-width: 0; min-height: 0; display: flex; }
+#lancerShell .adn-direct > main.center { flex: 1; min-width: 0; min-height: 0; }
+#lancerShell .adn-direct > .panel { min-height: 0; border-left: 1px solid var(--card-line, var(--line)); }
+#lancerShell .adn-direct .session-strip { -webkit-app-region: no-drag; }
+#lancerShell div.adn-row[role="button"] { cursor: pointer; }
+#lancerShell .adn-chat .rename-input { flex: 1; min-width: 0; font: inherit; padding: 2px 6px; border: 1px solid var(--accent, #3b82f6); border-radius: 6px; background: var(--card-bg, #fff); color: inherit; }
+#lancerShell.adn-direct-mode .lancer-process .tbar .reel { visibility: hidden; }

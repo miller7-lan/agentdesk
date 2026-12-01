@@ -118,16 +118,15 @@
 :root[data-skin="aqua"][data-wall="on"] #fluid { display: none; }
 :root[data-skin="aqua"][data-wall="on"] #wall { display: block; }
 
-.titlebar, .workbench, .statusbar { position: relative; z-index: 1; }
+ .workbench, .statusbar{ position: relative; z-index: 1; }
 
 /* ---------- glass surfaces ---------- */
-:root[data-skin="aqua"] .titlebar,
+
 :root[data-skin="aqua"] .project-rail,
-:root[data-skin="aqua"] .sidebar,
 :root[data-skin="aqua"] .panel,
 :root[data-skin="aqua"] .center,
 :root[data-skin="aqua"] .statusbar,
-:root[data-skin="aqua"] .session-strip {
+:root[data-skin="aqua"] .session-strip{
   background: rgba(var(--glass-rgb), var(--frost));
   -webkit-backdrop-filter: blur(var(--blur)) saturate(1.5);
   backdrop-filter: blur(var(--blur)) saturate(1.5);
@@ -183,26 +182,24 @@
 
 /* ---------- floating layout ---------- */
 :root[data-skin="aqua"][data-layout="float"] .workbench { gap: 6px; padding: 10px; }
-:root[data-skin="aqua"][data-layout="float"] .titlebar,
-:root[data-skin="aqua"][data-layout="float"] .statusbar {
+
+:root[data-skin="aqua"][data-layout="float"] .statusbar{
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   border-color: transparent;
 }
 :root[data-skin="aqua"][data-layout="float"] .project-rail,
-:root[data-skin="aqua"][data-layout="float"] .sidebar,
 :root[data-skin="aqua"][data-layout="float"] .center,
-:root[data-skin="aqua"][data-layout="float"] .panel {
+:root[data-skin="aqua"][data-layout="float"] .panel{
   border: 1px solid var(--glass-line);
   border-radius: 14px;
   overflow: hidden;
   box-shadow: 0 10px 30px rgba(20, 40, 70, .14);
 }
 :root[data-skin="aqua"][data-theme="dark"][data-layout="float"] .project-rail,
-:root[data-skin="aqua"][data-theme="dark"][data-layout="float"] .sidebar,
 :root[data-skin="aqua"][data-theme="dark"][data-layout="float"] .center,
-:root[data-skin="aqua"][data-theme="dark"][data-layout="float"] .panel {
+:root[data-skin="aqua"][data-theme="dark"][data-layout="float"] .panel{
   box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
 }
 :root[data-skin="aqua"][data-layout="float"] .splitter { background: transparent; }
@@ -210,9 +207,8 @@
 
 /* Flat layout keeps the same colours but squares the corners and removes the outer padding. */
 :root[data-skin="aqua"][data-layout="flat"] .project-rail,
-:root[data-skin="aqua"][data-layout="flat"] .sidebar,
 :root[data-skin="aqua"][data-layout="flat"] .center,
-:root[data-skin="aqua"][data-layout="flat"] .panel { border-radius: 0; }
+:root[data-skin="aqua"][data-layout="flat"] .panel{ border-radius: 0; }
 
 @media (prefers-reduced-motion: reduce) {
   #fluid { display: none !important; }

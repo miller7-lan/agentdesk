@@ -206,10 +206,10 @@
     changeFolder.hidden = snapshot?.projects.find(project => project.id === id)?.kind !== 'local';
   }
   document.body.append(menu);
-  $('#sessionList').addEventListener('contextmenu', (event) => {
-    menu.hidden = true;
-    const id = event.target.closest('.group-head')?.closest('[data-proj]')?.dataset.proj;
-    if (!snapshot?.projects.some(project => project.id === id) && !groupOnly(id)) return;
+  // Right click on a project row of the two-level menu (lancer-shell.js: data-project-row) opens the same menu.
+  document.addEventListener('contextmenu', (event) => {
+    const id = event.target.closest('[data-project-row]')?.dataset.projectRow;
+    if (!id || !(snapshot?.projects.some(project => project.id === id) || groupOnly(id))) return;
     event.preventDefault();
     prepareMenu(id);
     menu.hidden = false;
@@ -217,18 +217,19 @@
     menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight)) + 'px';
     remove.focus();
   });
-  // The ··· button on a project row opens the same menu, so deleting a project does not depend on a right click.
-  $('#sessionList').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-project-menu]');
-    if (!button || !(snapshot?.projects.some(project => project.id === button.dataset.projectMenu) || groupOnly(button.dataset.projectMenu))) return;
-    event.stopPropagation();
-    prepareMenu(button.dataset.projectMenu);
+  function openMenu(id, button) {
+    prepareMenu(id);
     menu.hidden = false;
     const box = button.getBoundingClientRect();
     menu.style.left = Math.max(0, Math.min(box.left, innerWidth - menu.offsetWidth)) + 'px';
     menu.style.top = Math.max(0, Math.min(box.bottom + 4, innerHeight - menu.offsetHeight)) + 'px';
     remove.focus();
-  }, true);
+  }
+  // The group chat's multi-task-line menu (lancer-shell.js) opens the same menu from its own ··· buttons.
+  window.__projectMenu = {
+    has: (id) => Boolean(snapshot?.projects.some(project => project.id === id) || groupOnly(id)),
+    open(id, button) { if (this.has(id)) openMenu(id, button); },
+  };
   changeFolder.addEventListener('click', () => {
     menu.hidden = true;
     const project = snapshot?.projects.find(item => item.id === menu.dataset.project);
