@@ -1,6 +1,6 @@
 # 群聊的多任务线界面（Lancer 风格）
 
-2026-12-01，分支 `claude/sharp-brown-0fzzdv`，**未合并到 main，等验收**。
+2026-12-01，分支 `claude/sharp-brown-0fzzdv`，0.8.0 合入 main 并发布。
 
 群聊打开时，整个窗口换成旧版 Lancer（提交 `0ccc458`，2026-11-17）的「多任务线 · 会话过程」界面：左边是任务线和会话，中间是自上而下、不带气泡的对话，右边是 GitTree 任务树。界面右上角「经典界面」切回原来的群聊，群聊头部「多任务线界面」再切回来，选择记在本机（`localStorage` 的 `agentdesk.lancerShell`）。第三方代码和打包方法见 [src/vendor/lancer-process/README.md](../src/vendor/lancer-process/README.md)。
 
@@ -22,7 +22,7 @@
 | 接力条（relay） | 这个任务里成员干活的先后顺序；等你确认时最后是「你」 |
 | 事件（event） | `lanes.js` 的 `groupModel` 节点：规划、步骤、验收、测试、等你；成员换人时补一个「交接 → 某某」事件 |
 | 对话（messages） | 你的需求、各成员完成时的汇报、每个事件一行 |
-| 侧栏 | 「项目 · 群聊」一组（任务线），「单聊」一组（点了打开单聊） |
+| 侧栏 | 数据里仍有「项目 · 群聊」「单聊」两组（上游的接力条等会读），界面上显示的是 AgentDesk 自己的两层菜单（见下文） |
 | 时间轴 | 所有任务线的事件按发生时间排在同一条时钟上，间隔 0.4 |
 
 ## 已做
@@ -43,9 +43,8 @@
 - 真实任务的活动记录只在本地示例里看过「摘要」这一层，真机上要看一次完整记录的样子。
 - 失败后重试的红色虚线，本地示例里没有失败任务，还没实际看到。
 - 单聊仍然打开原来的单聊界面，没有放进这个界面。
-- 左侧的一级、二级菜单，见下一节。
 
-## 下一步：左侧改成一级、二级菜单（已定，未实现）
+## 左侧的一级、二级菜单（0.8.0 已实现）
 
 现在左侧是上游的侧栏（项目名、模块、成员、会话混在一页）。改成两层，像手机设置那样进出：
 
@@ -68,7 +67,7 @@
 - 进入二级后，各行依次浮现（每行晚 20–30 毫秒，从下方 4 像素升起并淡入）；数据刷新时不重播，只在换层时播一次。
 - 返回键按下时有轻微缩放回弹；开了「减少动态效果」时一律不播放，直接切换。
 
-**做法**：上游界面留了侧栏插槽，用它换掉上游侧栏。`entry.tsx` 加 `sidebar` 参数，像输入框一样把 AgentDesk 自己的元素放进去；`src/lancer-shell.js` 生成两层菜单并记住当前层和项目，两个面板常驻、只换列表内容，所以刷新不会打断动画；`src/orchestrator.js` 的 `syncLancer` 传入项目列表（`D.projects`、`groupsOf`、`unreadCount`、`taskCount`、`D.sessions`）和打开、新建群聊或单聊的操作（`A.openGroup`、`A.openSession`、`createGroup`、`__providerDirect.choose`）。
+**做法**（已按此实现）：上游界面留了侧栏插槽，用它换掉上游侧栏。`entry.tsx` 加 `sidebar` 参数，像输入框一样把 AgentDesk 自己的元素放进去；`src/lancer-shell.js` 生成两层菜单并记住当前层和项目，两个面板常驻、只换列表内容，所以刷新不会打断动画；`src/orchestrator.js` 的 `syncLancer` 传入项目列表（`D.projects`、`groupsOf`、`unreadCount`、`taskCount`、`D.sessions`）和打开、新建群聊或单聊的操作（`A.openGroup`、`A.openSession`、`createGroup`、`__providerDirect.choose`）。实际代码：`orchestrator.js` 的 `lancerNav()` 汇总数据，`lancer-shell.js` 的 `navFor`/`go`/`drawL1`/`drawL2` 画两层，样式在 `group.css` 末尾的 `.adn-*`。在二级菜单按 Esc 也返回一级。数据只在群聊重画时刷新，单聊列表变化要等下一次群聊重画才出现。
 
 ## 验证
 

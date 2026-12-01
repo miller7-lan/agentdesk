@@ -4,7 +4,8 @@
 //
 // toFixture(...) turns AgentDesk's group records into Lancer's ProcessFixture:
 //   task line (lane)   one group task; its relay is the members in the order they worked on it
-//   sidebar            one group of task lines (the project's group tasks) and one of single chats
+//   sidebar            one group of task lines (the project's group tasks) and one of single chats; the surface shows
+//                      AgentDesk's own two-level menu instead (all projects › a project's group and single chats)
 //   events             every step, handoff, test, wait and acceptance, interleaved by time across task lines
 //   messages           per task line: your request, the lead's plan, each member's report, and one row per event
 (() => {
@@ -236,6 +237,163 @@
     return out.toDataURL('image/png');
   }
 
+
+  // ---- the left side: a two-level menu (all projects › one project's group chats and single chats) ----
+  // One element kept across renders; both levels stay mounted and only their lists are rewritten, so a data refresh
+  // never interrupts a slide. Entering or leaving a level slides the two panels and lets the rows rise one after
+  // another once; nothing plays when the system asks for reduced motion (CSS).
+  //
+  // nav (from orchestrator.js syncLancer):
+  //   projects  [{ id, name, running, groups: [{ id, name, unread, tasks, running }], chats: [{ id, title, provider, status, time, cli }] }]
+  //   project, group   the open group chat and its project
+  //   members   member ids for the avatar row (hover cards via data-hover="member")
+  //   openGroup(id) openChat(id) newGroup(project) newChat(project)
+  const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const PORTRAIT = { claude: 'lead', lead: 'lead', codex: 'codex', grok: 'grok', antigravity: 'antigravity', gemini: 'antigravity' };
+  const portrait = (id, size = 22) => {
+    const url = window.AgentDeskAvatarImages?.[PORTRAIT[id] || id];
+    return url ? `<img class="adn-av" src="${url}" alt="" width="${size}" height="${size}" draggable="false">` : `<span class="adn-av adn-av-blank" style="width:${size}px;height:${size}px"></span>`;
+  };
+  const STATUS = { run: '运行中', done: '完成', failed: '失败', q: '等待' };
+  const NAV_ICON = {
+    folder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+    chev: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
+    back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg>',
+    search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/></svg>',
+  };
+  const navState = { level: 1, project: '', group: '', query: '', nav: null, lanes: [] };
+  let navEl = null;
+  const reduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+
+  function navElement() {
+    if (navEl) return navEl;
+    const el = navEl = document.createElement('div');
+    el.className = 'adn';
+    el.dataset.level = '1';
+    el.innerHTML = `
+      <section class="adn-level adn-l1" aria-label="全部项目">
+        <header class="adn-head"><span class="adn-brand"><img class="adn-brand-mark" alt="">AgentDesk</span></header>
+        <label class="adn-search">${NAV_ICON.search}<input type="search" placeholder="搜索项目、群聊、单聊" aria-label="搜索项目、群聊、单聊"></label>
+        <div class="adn-list" role="list"></div>
+      </section>
+      <section class="adn-level adn-l2" aria-label="项目">
+        <header class="adn-head"><button type="button" class="adn-back" aria-label="返回全部项目">${NAV_ICON.back}<span>全部项目</span></button></header>
+        <div class="adn-title"></div>
+        <div class="adn-list"></div>
+        <div class="adn-members" role="group" aria-label="成员"></div>
+      </section>`;
+    el.querySelector('.adn-search input').addEventListener('input', (event) => { navState.query = event.target.value.trim().toLowerCase(); drawL1(); });
+    el.querySelector('.adn-back').addEventListener('click', () => go(1));
+    el.addEventListener('click', (event) => {
+      const t = event.target.closest('[data-act]');
+      if (!t || !navState.nav) return;
+      const nav = navState.nav, id = t.dataset.id;
+      switch (t.dataset.act) {
+        case 'project': navState.project = id; go(2); break;
+        case 'group': if (id !== navState.group) nav.openGroup(id); break;
+        case 'lane': lastArgs?.onSelectSession?.(id); break;
+        case 'chat': nav.openChat(id); break;
+        case 'new-group': nav.newGroup(navState.project); break;
+        case 'new-chat': nav.newChat(navState.project); break;
+      }
+    });
+    el.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && navState.level === 2 && !event.target.closest('input')) { event.preventDefault(); go(1); }
+    });
+    return el;
+  }
+
+  // Slides to a level; rows of the level coming in rise one after another (once, not on data refreshes).
+  function go(level, { animate = true } = {}) {
+    const el = navElement();
+    navState.level = level;
+    if (level === 2) drawL2(); else drawL1();
+    el.classList.toggle('adn-still', !animate || reduced());
+    el.dataset.level = String(level);
+    const panel = el.querySelector(level === 2 ? '.adn-l2' : '.adn-l1');
+    if (animate && !reduced()) {
+      panel.classList.remove('adn-rise');
+      void panel.offsetWidth;
+      panel.classList.add('adn-rise');
+      clearTimeout(panel.riseTimer);
+      panel.riseTimer = setTimeout(() => panel.classList.remove('adn-rise'), 900);
+    }
+    (level === 2 ? panel.querySelector('.adn-back') : null)?.focus({ preventScroll: true });
+  }
+
+  const rowIndex = (html, start = 0) => { let i = start; return html.replace(/<(div|button) class="adn-row/g, (m) => m.replace('class="adn-row', `style="--i:${i++}" class="adn-row`)); };
+
+  function drawL1() {
+    const el = navElement(), nav = navState.nav;
+    const mark = el.querySelector('.adn-brand-mark');
+    const brand = window.AgentDeskAvatarImages?.brand;
+    if (brand && mark.getAttribute('src') !== brand) mark.src = brand;
+    mark.hidden = !brand;
+    if (!nav) return;
+    const q = navState.query;
+    const hit = (text) => String(text || '').toLowerCase().includes(q);
+    const rows = nav.projects.filter((p) => !q || hit(p.name) || p.groups.some((g) => hit(g.name)) || p.chats.some((c) => hit(c.title))).map((p) => {
+      const tasks = p.groups.reduce((sum, g) => sum + g.tasks, 0);
+      const unread = p.groups.reduce((sum, g) => sum + g.unread, 0);
+      return `<button type="button" class="adn-row adn-project${p.id === nav.project ? ' adn-current' : ''}" role="listitem" data-act="project" data-id="${esc(p.id)}" title="${esc(p.name)}">
+        <span class="adn-ico">${NAV_ICON.folder}</span>
+        <span class="adn-main"><span class="adn-name">${esc(p.name)}${p.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}</span>
+        <span class="adn-sub">群聊任务 ${tasks} · 单聊 ${p.chats.length}</span></span>
+        ${unread ? `<span class="adn-unread" aria-label="${unread} 条未读">${unread}</span>` : ''}<span class="adn-chev">${NAV_ICON.chev}</span></button>`;
+    }).join('');
+    el.querySelector('.adn-l1 .adn-list').innerHTML = rowIndex(rows) || '<p class="adn-empty">没有匹配的项目</p>';
+  }
+
+  function drawL2() {
+    const el = navElement(), nav = navState.nav;
+    if (!nav) return;
+    const p = nav.projects.find((item) => item.id === navState.project) || nav.projects.find((item) => item.id === nav.project);
+    if (!p) return;
+    el.querySelector('.adn-title').innerHTML = `<span class="adn-ico">${NAV_ICON.folder}</span><span class="adn-name" title="${esc(p.name)}">${esc(p.name)}</span>`;
+    const lanes = (lane) => `<div class="adn-lanes" role="list" aria-label="任务线">${lane.map((item) => `
+      <button type="button" class="adn-row adn-lane${item.selected ? ' adn-on' : ''}" role="listitem" data-act="lane" data-id="${esc(item.id)}" title="${esc(item.title)}" aria-pressed="${Boolean(item.selected)}">
+        <span class="adn-lane-color" style="background:${esc(item.color || 'currentColor')}"></span>${portrait(item.actor, 18)}<span class="adn-text">${esc(item.title)}</span>
+        <span class="adn-state adn-state-${item.status}">${STATUS[item.status] || ''}</span></button>`).join('') || '<p class="adn-empty">还没有任务</p>'}</div>`;
+    const groups = p.groups.map((g) => {
+      const open = g.id === nav.group;
+      return `<button type="button" class="adn-row adn-group${open ? ' adn-on' : ''}" data-act="group" data-id="${esc(g.id)}" aria-current="${open ? 'true' : 'false'}" title="${esc(g.name)}">
+        <span class="adn-hash">#</span><span class="adn-text">${esc(g.name)}</span>${g.running ? '<i class="adn-live" title="有任务在跑"></i>' : ''}${g.unread ? `<span class="adn-unread">${g.unread}</span>` : ''}</button>${open ? lanes(navState.lanes) : ''}`;
+    }).join('');
+    const chats = p.chats.map((c) => `
+      <button type="button" class="adn-row adn-chat" data-act="chat" data-id="${esc(c.id)}" title="${esc(c.title)}">
+        ${portrait(c.provider, 20)}<span class="adn-dot status-${esc(c.status || 'idle')}"></span><span class="adn-text">${esc(c.title)}</span>${c.cli ? '<span class="adn-badge">CLI</span>' : ''}<span class="adn-time">${esc(c.time || '')}</span></button>`).join('');
+    const html = `<div class="adn-block"><div class="adn-caption">群聊</div>${groups || '<p class="adn-empty">还没有群聊</p>'}
+        <button type="button" class="adn-row adn-new" data-act="new-group">＋ 新建群聊</button></div>
+      <div class="adn-block"><div class="adn-caption">单聊</div>${chats || '<p class="adn-empty">还没有单聊</p>'}
+        <button type="button" class="adn-row adn-new" data-act="new-chat">＋ 新建单聊</button></div>`;
+    const list = el.querySelector('.adn-l2 .adn-list');
+    const scroll = list.scrollTop;
+    list.innerHTML = rowIndex(html);
+    list.scrollTop = scroll;
+    el.querySelector('.adn-members').innerHTML = (nav.members || []).map((id) =>
+      `<button type="button" class="adn-member" data-hover="member" data-member-id="${esc(id)}" aria-label="${esc(lastArgs?.memberName?.(id) || id)}">${portrait(id, 24)}</button>`).join('');
+  }
+
+  // Called on every group render. Opening a group (or switching to another one) lands on that group's project.
+  function navFor(nav, data) {
+    navState.nav = nav;
+    navState.lanes = (data.sidebar.find((item) => item.id === 'tasks')?.sessions || []).map((session) => ({
+      ...session, color: data.lanes.find((lane) => lane.id === session.id)?.color }));
+    const el = navElement();
+    if (nav.group !== navState.group) {
+      const first = !navState.group;
+      navState.group = nav.group;
+      navState.project = nav.project;
+      if (first || navState.level !== 2) go(2, { animate: !first && navState.level === 1 });
+      else drawL2();
+      drawL1();
+      return el;
+    }
+    drawL1();
+    if (navState.level === 2) drawL2();
+    return el;
+  }
+
   function show(args) {
     lastArgs = args;
     makePortraits();
@@ -259,6 +417,7 @@
     window.LancerProcess.render(host, {
       data, lane, time: data.timelineEnd + 1, composer: form,
       headerActions: headerActions(() => { setEnabled(false); }),
+      ...(args.nav ? { sidebar: navFor(args.nav, data) } : {}),
       onSelectSession: (id) => args.onSelectSession?.(id),
       onSelectLane: (id) => args.onSelectLane?.(id),
       onSelectEvent: (id) => args.onSelectEvent?.(id),

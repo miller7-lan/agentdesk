@@ -1538,6 +1538,35 @@ window.__groupReady = (async () => {
     return step ? step.state === 'running' : target.task.state === 'planning';
   };
 
+  // The data for the surface's left side (lancer-shell.js navFor): every project with its group chats and the person's
+  // own single chats (the lead's read-only dispatch records stay in the group's task lines), and what to do on a click.
+  const LANCER_RUNNING = new Set(['planning', 'running', 'applying', 'testing', 'triaging']);
+  function lancerNav() {
+    const sessions = A.D.sessions || [];
+    const projects = (A.D.projects || []).map((project) => {
+      const list = groupsOf(project.id).map(({ id, name }) => {
+        const records = [...(groups.get(id)?.records.values() || [])].filter((task) => !task.redacted);
+        return { id, name, unread: unreadCount(id), tasks: records.length, running: records.some((task) => LANCER_RUNNING.has(task.state)) };
+      });
+      const chats = sessions.filter((chat) => chat.project === project.id && !chat.agentThread).map((chat) => ({
+        id: chat.id, title: chat.title || '单聊', provider: chat.provider || chat.agent || 'codex', status: chat.status, time: chat.time, cli: chat.surface === 'cli' }));
+      return { id: project.id, name: project.name, groups: list, chats, running: list.some((group) => group.running) };
+    });
+    return {
+      projects, project: projectIdOf(state.group), group: state.group,
+      members: shownMembers().filter((id) => id !== 'you' && id !== 'local'),
+      openGroup: (id) => A.openGroup(id),
+      openChat: (id) => A.openSession(id),
+      newGroup: (project) => {
+        const id = createGroup(project, { another: true });
+        if (!id) return;
+        A.openGroup(id);
+        $('#groupInput')?.focus();
+      },
+      newChat: (project) => (window.__providerDirect ? window.__providerDirect.choose(project) : A.newDirect(project)),
+    };
+  }
+
   function syncLancer() {
     const shell = window.AgentDeskLancer;
     const group = state.group && currentGroup();
@@ -1562,6 +1591,7 @@ window.__groupReady = (async () => {
       groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
       selected: group.selected,
       sessionKey: 'group:' + state.group,
+      nav: lancerNav(),
       activities: Object.fromEntries([...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
       onToggle: (id, open) => {
         if (open) { lancerOpen.add(id); if (!lancerActivity.get(id)?.activity || lancerRunning(group, id)) loadLancerActivity(group, id); }

@@ -977,3 +977,72 @@ body.lancer-mode > .titlebar, body.lancer-mode > .workbench, body.lancer-mode > 
 #lancerShell .lancer-process .foot { background: transparent; border-top: 0; }
 @keyframes lancer-card-rise { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) { #lancerShell .lancer-process .body > * { animation: none; } }
+
+/* ---- The surface's left side: two-level menu (lancer-shell.js navFor). All projects › one project. ---- */
+#lancerShell .agentdesk-sidebar-slot { width: var(--lancer-sidebar-default, 264px); display: flex; flex-direction: column; padding: 0; position: relative; }
+#lancerShell .adn { --adn-ease: cubic-bezier(.2, .8, .2, 1); position: relative; flex: 1; min-height: 0; overflow: hidden; font-size: 13px; color: var(--text-strong, var(--text)); }
+#lancerShell .adn-level { position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0;
+  transition: transform .32s var(--adn-ease), opacity .32s var(--adn-ease); will-change: transform, opacity; }
+#lancerShell .adn[data-level="1"] .adn-l2 { transform: translateX(100%); opacity: 0; pointer-events: none; visibility: hidden;
+  transition: transform .32s var(--adn-ease), opacity .32s var(--adn-ease), visibility 0s .32s; }
+#lancerShell .adn[data-level="2"] .adn-l1 { transform: translateX(-33%); opacity: 0; pointer-events: none; visibility: hidden;
+  transition: transform .32s var(--adn-ease), opacity .32s var(--adn-ease), visibility 0s .32s; }
+#lancerShell .adn.adn-still .adn-level { transition: none !important; }
+#lancerShell .adn-head { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 12px; flex: none; }
+#lancerShell .adn-brand { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+#lancerShell .adn-brand-mark { width: 20px; height: 20px; border-radius: 6px; }
+#lancerShell .adn-search { display: flex; align-items: center; gap: 6px; margin: 0 10px 8px; padding: 0 9px; height: 30px; flex: none;
+  border: 1px solid var(--card-line, var(--line)); border-radius: 9px; background: color-mix(in srgb, var(--text, #111) 3%, transparent); color: var(--muted, #6b7280); }
+#lancerShell .adn-search svg, #lancerShell .adn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+#lancerShell .adn-search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--text-strong, var(--text)); font: inherit; font-size: 12.5px; }
+#lancerShell .adn-list { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 10px; }
+#lancerShell .adn-row { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 5px 8px; border: 0; border-radius: 9px;
+  background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background .15s; }
+#lancerShell .adn-row:hover { background: color-mix(in srgb, var(--text, #111) 6%, transparent); }
+#lancerShell .adn-row:focus-visible, #lancerShell .adn-back:focus-visible, #lancerShell .adn-member:focus-visible { outline: 2px solid var(--accent, #3b82f6); outline-offset: -2px; }
+#lancerShell .adn-row.adn-on, #lancerShell .adn-row.adn-current { background: color-mix(in srgb, var(--accent, #3b82f6) 13%, transparent); }
+#lancerShell .adn-project { min-height: 46px; }
+#lancerShell .adn-ico { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; flex: none; color: var(--muted, #6b7280);
+  background: color-mix(in srgb, var(--text, #111) 5%, transparent); }
+#lancerShell .adn-main { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 1px; }
+#lancerShell .adn-name, #lancerShell .adn-text { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#lancerShell .adn-text { flex: 1; display: block; }
+#lancerShell .adn-name { font-weight: 600; }
+#lancerShell .adn-sub, #lancerShell .adn-time, #lancerShell .adn-caption { font-size: 11px; color: var(--muted, #6b7280); }
+#lancerShell .adn-time { flex: none; }
+#lancerShell .adn-live { width: 7px; height: 7px; border-radius: 50%; background: #10b981; flex: none; box-shadow: 0 0 0 3px color-mix(in srgb, #10b981 22%, transparent); }
+#lancerShell .adn-unread { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: #ef4444; color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; flex: none; }
+#lancerShell .adn-chev { color: var(--faint, #9ca3af); display: flex; }
+#lancerShell .adn-back { display: inline-flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px 0 4px; margin-left: -4px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--accent, #3b82f6); font: inherit; font-size: 13px; cursor: pointer; transition: transform .25s cubic-bezier(.34, 1.56, .64, 1), background .15s; }
+#lancerShell .adn-back:hover { background: color-mix(in srgb, var(--accent, #3b82f6) 10%, transparent); }
+#lancerShell .adn-back:active { transform: scale(.92); transition-duration: .08s; }
+#lancerShell .adn-title { display: flex; align-items: center; gap: 8px; padding: 0 14px 8px; font-size: 14px; flex: none; min-width: 0; }
+#lancerShell .adn-block + .adn-block { margin-top: 10px; }
+#lancerShell .adn-caption { padding: 6px 8px 4px; font-weight: 600; letter-spacing: .02em; }
+#lancerShell .adn-hash { width: 18px; text-align: center; color: var(--muted, #6b7280); font-weight: 650; flex: none; }
+#lancerShell .adn-lanes { margin: 2px 0 4px 17px; padding-left: 6px; border-left: 1px solid var(--card-line, var(--line)); }
+#lancerShell .adn-lane { min-height: 28px; font-size: 12.5px; }
+#lancerShell .adn-lane-color { width: 3px; height: 14px; border-radius: 2px; flex: none; }
+#lancerShell .adn-state { font-size: 11px; flex: none; color: var(--muted, #6b7280); }
+#lancerShell .adn-state-run { color: #2563eb; } #lancerShell .adn-state-failed { color: #dc2626; } #lancerShell .adn-state-done { color: #059669; }
+#lancerShell .adn-av { width: 22px; height: 22px; flex: none; border-radius: 50%; object-fit: contain; }
+#lancerShell .adn-lane .adn-av { width: 18px; height: 18px; }
+#lancerShell .adn-chat .adn-av { width: 20px; height: 20px; }
+#lancerShell .adn-av-blank { display: inline-block; background: color-mix(in srgb, var(--text, #111) 8%, transparent); }
+#lancerShell .adn-dot { width: 7px; height: 7px; margin-left: -12px; margin-top: 12px; border-radius: 50%; flex: none; background: var(--faint, #9ca3af); border: 1.5px solid var(--card-bg, #fff); }
+#lancerShell .adn-dot.status-running { background: #10b981; } #lancerShell .adn-dot.status-waiting { background: #f59e0b; } #lancerShell .adn-dot.status-error, #lancerShell .adn-dot.status-failed { background: #ef4444; }
+#lancerShell .adn-badge { font-size: 10px; padding: 0 5px; border-radius: 5px; border: 1px solid var(--card-line, var(--line)); color: var(--muted, #6b7280); flex: none; }
+#lancerShell .adn-new { color: var(--muted, #6b7280); font-size: 12.5px; min-height: 28px; }
+#lancerShell .adn-new:hover { color: var(--text-strong, var(--text)); }
+#lancerShell .adn-empty { margin: 4px 8px; font-size: 12px; color: var(--faint, #9ca3af); }
+#lancerShell .adn-members { display: flex; flex-wrap: wrap; gap: 4px; padding: 8px 10px; flex: none; border-top: 1px solid var(--card-line, var(--line)); }
+#lancerShell .adn-member { padding: 2px; border: 0; border-radius: 50%; background: transparent; cursor: default; display: grid; }
+#lancerShell .adn-member .adn-av { width: 26px; height: 26px; }
+/* Rows of the level coming in rise one after another, once per level change. */
+#lancerShell .adn-rise .adn-row, #lancerShell .adn-rise .adn-caption, #lancerShell .adn-rise .adn-title { animation: adn-row-rise .34s var(--adn-ease) both; animation-delay: calc(var(--i, 0) * 25ms + 60ms); }
+@keyframes adn-row-rise { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  #lancerShell .adn-level, #lancerShell .adn-back { transition: none !important; }
+  #lancerShell .adn-rise .adn-row, #lancerShell .adn-rise .adn-caption, #lancerShell .adn-rise .adn-title { animation: none; }
+}

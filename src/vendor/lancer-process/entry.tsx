@@ -9,6 +9,7 @@
 //   composer    an HTMLElement (AgentDesk's own composer) placed where Lancer's composer goes
 //   conversation an HTMLElement placed instead of Lancer's conversation (single chats: the terminal)
 //   headerActions an HTMLElement for the title bar's right side
+//   sidebar     an HTMLElement placed instead of Lancer's sidebar (AgentDesk's two-level project menu)
 //   on*         onSelectSession(id), onSelectLane(id), onSelectEvent(id), onToggle(id, open), onLaunch(), onNewThread(zone)
 // New events (and an event whose state changes) fly to their node as in upstream's live sessions: the events present
 // at the first render, and whenever sessionKey changes, are the baseline and do not fly.
@@ -35,6 +36,7 @@ interface Props {
   readonly composer?: HTMLElement | null;
   readonly conversation?: HTMLElement | null;
   readonly headerActions?: HTMLElement | null;
+  readonly sidebar?: HTMLElement | null;
   readonly onSelectSession?: (id: string) => void;
   readonly onSelectLane?: (id: string) => void;
   readonly onSelectEvent?: (id: string) => void;
@@ -110,6 +112,7 @@ function View(props: Props) {
       composer={props.composer ? <Slot node={props.composer} className="agentdesk-composer-slot" /> : undefined}
       conversation={props.conversation ? <Slot node={props.conversation} className="agentdesk-conversation-slot" /> : undefined}
       headerActions={props.headerActions ? <Slot node={props.headerActions} className="agentdesk-header-slot" /> : undefined}
+      sidebar={props.sidebar ? <Slot node={props.sidebar} className="side agentdesk-sidebar-slot" /> : undefined}
     />
   );
 }
