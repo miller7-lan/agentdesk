@@ -131,14 +131,18 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     entry.term = term;
     entry.output = '';
     let ready = false;
+    let readyAt = 0;
+    let tail = '';
     term.onData((text) => {
       const data = Buffer.from(text, 'utf8');
+      tail = (tail + text).slice(-2000);
       if (!ready) {
         entry.output = (entry.output + text).slice(-2000);
         // ssh's own refusal arrives on the terminal too: this computer's key is not opened on VPS2 yet.
         if (/Permission denied \(publickey/.test(entry.output)) { entry.notEnabled = true; return; }
         if (/^\s*$/.test(entry.output) || /^(ssh|kex_exchange|Connection |Host key|Warning:)/m.test(entry.output.trim())) return;
         ready = true;
+        readyAt = Date.now();
         entry.attempt = 0;
         call.route.noteSuccess(call.choice.route);
         setState(key, entry, 'ready');
@@ -164,7 +168,11 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         setState(key, entry, 'disconnected', { error: entry.output.trim().split('\n').pop()?.slice(0, 200) || 'ssh_failed' });
         return;
       }
-      setState(key, entry, ready ? 'exited' : 'failed', { exitCode, ...(ready ? {} : { error: entry.output.trim().split('\n').pop()?.slice(0, 200) || null }) });
+      // An error within seconds of the first output is the CLI not starting (VPS2 printed why, then gave up), not the
+      // CLI ending: it is shown, and reported, as a failed start.
+      const failedStart = !ready || (exitCode !== 0 && Date.now() - readyAt < 10000);
+      const lastLine = (ready ? tail : entry.output).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').trim().split('\n').pop()?.slice(0, 200) || null;
+      setState(key, entry, failedStart ? 'failed' : 'exited', { exitCode, ...(failedStart && { error: lastLine }) });
     });
   }
 

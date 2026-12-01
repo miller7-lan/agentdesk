@@ -119,6 +119,15 @@ test('client: a terminal ssh (-tt) to agentdesk@vps2, reconnects after a drop, r
   pty.spawned[1].emit('exit', { exitCode: 0 });                // the CLI itself ended
   assert.equal(states.at(-1), 'exited');
 
+  // VPS2 printed why it could not start, then gave up: a failed start (reported to the repair assistant), not an end.
+  await cli.call('open', { provider: 'claude', chatId: 'C3', projectId: 'p1', name: 'x' });
+  const broken = pty.spawned.at(-1);
+  broken.emit('data', '\x1b[2mAgentDesk：cli_project_mismatch\x1b[0m\r\n');
+  assert.equal(states.at(-1), 'ready');
+  broken.emit('exit', { exitCode: 1 });
+  assert.equal(states.at(-1), 'failed');
+  assert.equal((await cli.call('status', { provider: 'claude', chatId: 'C3', projectId: 'p1' })).error, 'AgentDesk：cli_project_mismatch');
+
   await cli.call('open', { provider: 'claude', chatId: 'C2', projectId: 'p1', name: 'x' });
   const refused = pty.spawned.at(-1);
   refused.emit('data', 'agentdesk@vps2.example: Permission denied (publickey).\r\n');

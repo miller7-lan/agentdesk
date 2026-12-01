@@ -724,7 +724,8 @@
       if (event.state === 'exited' && was === 'ready') term?.write('\r\n\x1b[2m[CLI 已退出]\x1b[0m\r\n');
       render();
       if (event.state === 'ready') { watchReceipt(conversation()); flushUploads(); }
-      if (['failed', 'disconnected'].includes(event.state) && was !== 'ready') openFailed(conversation());
+      // A failed start (also right after a first line of output), or a connection that never came back.
+      if (event.state === 'failed' || (event.state === 'disconnected' && was !== 'ready')) openFailed(conversation());
       if (event.state !== 'ready' && was === 'ready' && document.hidden) {
         window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
       }
