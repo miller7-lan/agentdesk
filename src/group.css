@@ -944,16 +944,36 @@ body.lancer-mode { overflow: hidden; }
   --line-glass: var(--glass-card-line); --line-strong-glass: var(--glass-line);
   --glass-blur: blur(var(--blur)); --glass-saturation: saturate(160%); }
 :root[data-skin="aqua"] #lancerShell .lancer-process { background: transparent; }
-:root[data-skin="aqua"] #lancerShell .lancer-process .sidebar {
-  background: linear-gradient(160deg, rgba(255, 255, 255, .10), rgba(255, 255, 255, 0) 40%), rgba(var(--glass-rgb), calc(var(--frost) - .08));
-  backdrop-filter: blur(var(--blur)) saturate(160%); -webkit-backdrop-filter: blur(var(--blur)) saturate(160%);
-  border-right: 1px solid var(--glass-line); }
-:root[data-skin="aqua"] #lancerShell .lancer-process .main {
-  background: linear-gradient(160deg, rgba(255, 255, 255, .08), rgba(255, 255, 255, 0) 38%), rgba(var(--glass-rgb), calc(var(--frost) + .06));
-  backdrop-filter: blur(var(--blur)) saturate(150%); -webkit-backdrop-filter: blur(var(--blur)) saturate(150%); }
 /* The glass lets the moving background through; the classic screen under it is hidden, not shown through. */
 body.lancer-mode > .titlebar, body.lancer-mode > .workbench, body.lancer-mode > .statusbar { visibility: hidden; }
 /* Lancer's surface ships light colours only; in dark mode its text tokens take AgentDesk's dark ones. */
 :root[data-theme="dark"] #lancerShell { --text-strong: var(--text); --muted-strong: var(--muted); --muted-soft: var(--faint);
   --surface-glass: rgba(var(--glass-rgb), .55); --surface-muted-glass: rgba(255, 255, 255, .05); color: var(--text); }
 :root[data-theme="dark"] #lancerShell .lancer-process { color-scheme: dark; color: var(--text); }
+/* Floating cards: the sidebar, the conversation and the tree sit apart on the background as rounded cards with a soft
+   two-layer shadow (a near contact shadow and a wide ambient one), like sheets of frosted glass held a little off the
+   wall. They rise into place once when the interface opens; nothing moves on hover. */
+#lancerShell { --card-radius: 14px; --card-gap: 10px;
+  --card-bg: var(--raised, #fff); --card-line: var(--border, #e5e7eb);
+  --card-shadow: 0 1px 2px rgba(24, 39, 75, .06), 0 10px 30px -10px rgba(24, 39, 75, .22); }
+:root[data-theme="dark"] #lancerShell { --card-shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 34px -12px rgba(0, 0, 0, .6); }
+:root[data-skin="aqua"] #lancerShell { --card-line: var(--glass-line);
+  --card-bg: linear-gradient(165deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, 0) 42%), rgba(var(--glass-rgb), var(--frost)); }
+:root[data-skin="aqua"][data-theme="dark"] #lancerShell { --card-line: rgba(255, 255, 255, .1);
+  --card-bg: linear-gradient(165deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 42%), rgba(var(--glass-rgb), calc(var(--frost) + .06)); }
+#lancerShell .lancer-process .body.ml, #lancerShell .lancer-process .body.mlh { gap: var(--card-gap); padding: 2px var(--card-gap) 0; }
+#lancerShell .lancer-process .body > .side, #lancerShell .lancer-process .body > .main, #lancerShell .lancer-process .body > .rp2 {
+  border: 1px solid var(--card-line); border-radius: var(--card-radius); overflow: hidden; min-height: 0;
+  background: var(--card-bg); box-shadow: var(--card-shadow);
+  backdrop-filter: blur(var(--blur, 18px)) saturate(160%); -webkit-backdrop-filter: blur(var(--blur, 18px)) saturate(160%);
+  animation: lancer-card-rise .42s cubic-bezier(.2, .8, .2, 1) both; }
+#lancerShell .lancer-process .body > .main { animation-delay: .04s; }
+#lancerShell .lancer-process .body > .rp2 { animation-delay: .08s; }
+#lancerShell .lancer-process .body > .side .sidebar__resize-handle { display: none; }
+#lancerShell .lancer-process .rp2 .rh, #lancerShell .lancer-process .rp2 .lgd { background: transparent; }
+#lancerShell .lancer-process .cmp.process-surface-composer { background: transparent; border-top-color: var(--card-line); }
+#lancerShell .agentdesk-composer-slot .group-compose-box { border-radius: 12px; }
+#lancerShell .group-pending:not([hidden]) { border-radius: 12px; }
+#lancerShell .lancer-process .foot { background: transparent; border-top: 0; }
+@keyframes lancer-card-rise { from { opacity: 0; transform: translateY(8px) scale(.995); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { #lancerShell .lancer-process .body > * { animation: none; } }

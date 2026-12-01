@@ -1506,6 +1506,38 @@ window.__groupReady = (async () => {
   });
 
   // Lancer's 多任务线 interface for the open group chat (src/lancer-shell.js); 经典界面 turns it off.
+  // Step details in the Lancer conversation: a row's activity record is fetched when the row is opened, and again
+  // every few seconds while an open row's step is still running. Lead rows without a step are the plan rounds.
+  const lancerActivity = new Map();   // event id -> { activity, at, loading }
+  const lancerOpen = new Set();
+  function lancerStepOf(group, eventId) {
+    const task = [...group.records.values()].find((item) => eventId.startsWith(item.id + ':'));
+    if (!task) return null;
+    const rest = eventId.slice(task.id.length + 1);
+    if (rest === 'start' || rest.startsWith('hand:')) return null;
+    return { task, stepId: rest.startsWith('#') ? '' : rest };
+  }
+  async function loadLancerActivity(group, eventId) {
+    const target = lancerStepOf(group, eventId);
+    if (!target || target.task.redacted || isExample(state.group)) return;
+    const entry = lancerActivity.get(eventId) || {};
+    if (entry.loading) return;
+    lancerActivity.set(eventId, { ...entry, loading: true });
+    try {
+      const { task, stepId } = target;
+      const activity = stepId ? await control('task_activity', { taskId: task.id, stepId })
+        : await control('task_activity', { taskId: task.id, stepId: 'group-planner' }).catch(() => control('task_activity', { taskId: task.id, stepId: 'planner' }));
+      lancerActivity.set(eventId, { activity, at: Date.now(), loading: false });
+      repaint();
+    } catch { lancerActivity.set(eventId, { ...entry, at: Date.now(), loading: false }); }
+  }
+  const lancerRunning = (group, eventId) => {
+    const target = lancerStepOf(group, eventId);
+    if (!target) return false;
+    const step = target.stepId && target.task.steps?.find((item) => item.id === target.stepId);
+    return step ? step.state === 'running' : target.task.state === 'planning';
+  };
+
   function syncLancer() {
     const shell = window.AgentDeskLancer;
     const group = state.group && currentGroup();
@@ -1529,12 +1561,27 @@ window.__groupReady = (async () => {
       describe: textOf,
       groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
       selected: group.selected,
+      sessionKey: 'group:' + state.group,
+      activities: Object.fromEntries([...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
+      onToggle: (id, open) => {
+        if (open) { lancerOpen.add(id); if (!lancerActivity.get(id)?.activity || lancerRunning(group, id)) loadLancerActivity(group, id); }
+        else lancerOpen.delete(id);
+      },
       onSelectSession: (id) => {
         if (id.startsWith('chat:')) { A.openSession(id.slice(5)); return; }
         group.selected = id; setRecipient(group); repaint();
       },
       onSelectLane: (id) => { if (id !== 'all' && group.records.has(id)) { group.selected = id; setRecipient(group); } },
+      // A node on another task line switches the conversation to that line, so its guide line has a row to reach.
+      onSelectEvent: (id) => {
+        const task = lancerStepOf(group, id)?.task || [...group.records.values()].find((item) => id.startsWith(item.id + ':'));
+        if (task && task.id !== group.selected) { group.selected = task.id; setRecipient(group); repaint(); }
+      },
     });
+    for (const id of lancerOpen) {
+      const entry = lancerActivity.get(id);
+      if (lancerRunning(group, id) && !entry?.loading && Date.now() - (entry?.at || 0) > 3000) loadLancerActivity(group, id);
+    }
   }
 
   const lancerOn = document.getElementById('groupLancerOn');

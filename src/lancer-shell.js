@@ -16,13 +16,39 @@
   const actorOf = (role) => (role === 'claude' ? 'lead' : role || 'lead');
   const clockText = (at) => (at ? new Date(at).toTimeString().slice(0, 8) : '');
 
-  function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected }) {
+  // A step's activity record (task_activity: thinking, commands, edits, tools, searches, replies) as Lancer's step rows.
+  const VERB = { thinking: 'think', message: 'think', plan: 'think', command: 'run', tool: 'run', edit: 'edit', search: 'search', error: 'run' };
+  function stepsOf(eventId, activity) {
+    return (activity?.items || []).flatMap((item, index) => {
+      const kind = VERB[item.kind];
+      if (!kind) return [];
+      const id = eventId + ':s' + index;
+      const failed = item.status === 'failed' || (Number.isFinite(item.exitCode) && item.exitCode !== 0);
+      const status = item.status === 'running' ? '运行中' : failed ? '失败' : '';
+      switch (item.kind) {
+        case 'thinking': return [{ id, kind, label: '思考 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
+        case 'message': return [{ id, kind, label: '回复 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
+        case 'plan': return [{ id, kind, label: '计划 · ' + (item.steps || []).length + ' 项', duration: '',
+          detail: (item.steps || []).map((step) => (step.done ? '✓ ' : '· ') + step.text).join('\n') }];
+        case 'command': return [{ id, kind, label: String(item.command || ''), duration: status, detail: [item.cwd ? '# ' + item.cwd : '', item.output || '没有输出'].filter(Boolean).join('\n') }];
+        case 'tool': return [{ id, kind, label: [item.name, short(item.input, 60)].filter(Boolean).join(' · '), duration: status, detail: String(item.output || '没有返回内容') }];
+        case 'edit': return [{ id, kind, label: (item.files || []).map((file) => file.path).join('、') || '文件', duration: '', detail: item.error || (item.files || []).map((file) => file.path + (file.change ? '  ' + file.change : '')).join('\n') }];
+        case 'search': return [{ id, kind, label: String(item.text || ''), duration: '', detail: String(item.text || '') }];
+        case 'error': return [{ id, kind, label: '错误 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
+        default: return [];
+      }
+    });
+  }
+
+  // activities: event id -> task_activity record, filled in when a row is opened (see orchestrator.js).
+  function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected, activities = {} }) {
     const words = (text) => { const value = String(text || '').trim(); if (!CODE.test(value)) return value; const said = describe(value); return said === value ? '' : said; };
     const colors = window.LancerProcess?.laneColors || ['#3B82F6', '#8B5CF6', '#10B981', '#DB2777'];
     const shown = [...tasks].sort((a, b) => time(b.createdAt) - time(a.createdAt)).slice(0, 6).reverse();
     const raw = [];      // events before global ordering
     const messages = {};
     const titles = {};
+    const details = {};  // event id -> what is known about it before its activity record arrives
     const lanes = shown.map((task, index) => {
       const model = groupModel(task) || { nodes: [], lanes: [] };
       const relay = [];
@@ -32,19 +58,39 @@
       lane.push({ id: task.id + ':ask', kind: 'user', at: t0, text: String(task.prompt || '') });
       add({ id: task.id + ':start', kind: 'start', actor: 'you', label: short(task.prompt, 14) || '任务', summary: String(task.prompt || '').slice(0, 200), at: t0 });
       let previous = null;
+      // Dashed lines on the tree (Lancer's reference and retry edges): a handoff points back at the node whose work
+      // is passed on, a step at the step it depends on (when that is not simply the node before it), and a
+      // diagnosis or retry at the failure it answers.
+      let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
+      const byStep = new Map();
       model.nodes.forEach((node, row) => {
         const actor = actorOf(node.role);
         if (!relay.includes(actor) && actor !== 'you') relay.push(actor);
         const at = time(node.at) || t0 + row + 1;
         if (previous && previous !== actor && actor !== 'you') {
-          add({ id: task.id + ':hand:' + row, kind: 'handoff', actor: previous, targetActor: actor, label: '交接 → ' + memberName(actor), summary: [node.label, node.model].filter(Boolean).join(' · '), at: at - 1 });
+          const hand = task.id + ':hand:' + row;
+          add({ id: hand, kind: 'handoff', actor: previous, targetActor: actor, label: '交接 → ' + memberName(actor), summary: [node.label, node.model].filter(Boolean).join(' · '), at: at - 1,
+            ...(lastWork ? { reference: lastWork } : {}) });
+          lastEvent = hand;
         }
         if (actor !== 'you') previous = actor;
         const id = task.id + ':' + (node.stepId || '#' + row);
         const summary = [node.meta, words(node.summary)].filter(Boolean).join(' · ');
+        const dependency = (node.dependsOn || []).map((stepId) => byStep.get(stepId)).find(Boolean);
+        const links = {
+          ...(dependency && dependency !== lastEvent ? { reference: dependency } : {}),
+          ...(node.kind === 'retry' && lastFail ? { retryTarget: lastFail } : {}),
+        };
         add({ id, kind: KIND[node.kind] || 'commit', actor, label: [node.label, words(node.detail)].filter(Boolean).join(' · '), summary: summary || node.state || '',
           running: node.state === 'running', fail: Boolean(node.fail), unverified: node.state === 'replaced', hash: node.stepId || '', at,
-          evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined, step: node.stepId });
+          evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined, step: node.stepId, ...links });
+        if (node.stepId) byStep.set(node.stepId, id);
+        if (node.fail) lastFail = id;
+        if (actor !== 'you') lastWork = id;
+        lastEvent = id;
+        const said = words(node.summary);
+        if (said || node.model) details[id] = [{ id: id + ':brief', kind: 'think', label: [memberName(actor), node.model].filter(Boolean).join(' · '),
+          duration: '', detail: [said, node.meta].filter(Boolean).join('\n') || '还没有记录' }];
         if (node.stepId && node.summary && ['completed', 'accepted', 'failed'].includes(node.state)) {
           lane.push({ id: id + ':say', kind: 'assistant', at: at + 1, actor, text: String(node.summary) });
         }
@@ -64,7 +110,11 @@
     const timeOf = new Map(events.map((event) => [event.id, event.time]));
     for (const [laneId, list] of Object.entries(messages)) {
       const laneEvents = events.filter((event) => event.lane === laneId && event.kind !== 'start');
-      for (const event of laneEvents) list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running });
+      for (const event of laneEvents) {
+        const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
+        list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
+          steps: steps.length ? steps : details[event.id] || [] });
+      }
       for (const message of list) if (message.time === undefined) message.time = message.kind === 'user' ? (timeOf.get(laneId + ':start') ?? 0) : (timeOf.get(message.id.replace(/:say$/, '')) ?? 0) + 0.2;
       list.sort((a, b) => a.time - b.time);
       list.forEach((message) => { delete message.at; });
@@ -117,8 +167,20 @@
   // Members' avatars as still images (window.AgentDeskAvatarImages, read by the bundle wherever Lancer drew a brand
   // mark or a portrait): each AgentDesk avatar is drawn once off screen and its canvas copied out.
   const MEMBERS = ['you', 'lead', 'codex', 'grok', 'antigravity', 'gemini', 'local'];
-  let portraits = null;
-  function makePortraits(memberName) {
+  let portraits = null, lightImages = null;
+  const darkVariants = {};
+  // The images the bundle reads, for the current theme.
+  function themedPortraits() {
+    if (!lightImages) return;
+    const dark = document.documentElement.dataset.theme === 'dark';
+    const images = { ...lightImages };
+    if (dark) for (const [id, url] of Object.entries(darkVariants)) if (url) images[id] = url;
+    window.AgentDeskAvatarImages = images;
+    const name = lastArgs?.memberName || ((id) => id);
+    window.AgentDeskAssistants = { version: 1, owners: {}, defaultId: 'lead', profiles: MEMBERS.filter((id) => images[id] && id !== 'you' && id !== 'local')
+      .map((id) => ({ id, name: name(id), avatar: images[id] })) };
+  }
+  function makePortraits() {
     if (portraits || !window.AgentDeskAvatars) return portraits;
     portraits = Promise.resolve().then(async () => {
       const box = document.createElement('div');
@@ -137,17 +199,18 @@
       for (const id of MEMBERS) if (!images[id] && logo[id]) images[id] = logo[id];
       // AgentDesk's drawings leave room for props (the mark sits at 0.44/0.57 of the canvas) and the logos have their
       // own margins, so each picture is trimmed to its visible pixels and centred in a square of the same padding.
+      if (images.grok) darkVariants.grok = await centred(images.grok, { tint: '#e5e8ed' }).catch(() => '');
       for (const id of Object.keys(images)) images[id] = await centred(images[id]).catch(() => images[id]);
       images.brand = images.lead;
-      window.AgentDeskAvatarImages = images;
-      window.AgentDeskAssistants = { version: 1, owners: {}, defaultId: 'lead', profiles: MEMBERS.filter((id) => images[id] && id !== 'you' && id !== 'local')
-        .map((id) => ({ id, name: memberName(id), avatar: images[id] })) };
+      lightImages = { ...images };
+      themedPortraits();
       if (lastArgs && enabled) show(lastArgs);
     });
     return portraits;
   }
 
-  async function centred(url, size = 96, pad = 0.1) {
+  // tint: repaint the picture in one colour (Grok's black mark gets a light copy for the dark theme).
+  async function centred(url, { size = 96, pad = 0.1, tint = '' } = {}) {
     const image = new Image();
     image.src = url;
     await image.decode();
@@ -169,14 +232,16 @@
     const oc = out.getContext('2d');
     oc.imageSmoothingQuality = 'high';
     oc.drawImage(source, x0, y0, bw, bh, (size - bw * scale) / 2, (size - bh * scale) / 2, bw * scale, bh * scale);
+    if (tint) { oc.globalCompositeOperation = 'source-in'; oc.fillStyle = tint; oc.fillRect(0, 0, size, size); }
     return out.toDataURL('image/png');
   }
 
   function show(args) {
     lastArgs = args;
-    makePortraits(args.memberName);
+    makePortraits();
     window.AgentDeskSidebarTitle = args.projectName || 'AgentDesk';
     document.documentElement.classList.toggle('dark', document.documentElement.dataset.theme === 'dark');
+    themedPortraits();
     if (!enabled || !window.LancerProcess) { hide(); return; }
     if (!host) {
       host = document.createElement('div');
@@ -197,6 +262,8 @@
       onSelectSession: (id) => args.onSelectSession?.(id),
       onSelectLane: (id) => args.onSelectLane?.(id),
       onSelectEvent: (id) => args.onSelectEvent?.(id),
+      onToggle: (id, open) => args.onToggle?.(id, open),
+      sessionKey: args.sessionKey || 'agentdesk',
     });
     // React renders on its own schedule; the composer goes into its slot once the slot exists (again after a
     // switch back from 经典界面, when the slot itself did not change).
@@ -222,6 +289,10 @@
     if (value && lastArgs) show(lastArgs); else hide();
     document.dispatchEvent(new CustomEvent('agentdesk:lancer-shell', { detail: { enabled: value } }));
   }
+
+  // A theme switch repaints the surface: Lancer's dark class, and the avatars that have a dark-theme copy.
+  new MutationObserver(() => { if (host && !host.hidden && lastArgs) show(lastArgs); })
+    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
   window.AgentDeskLancer = { toFixture, show, hide, setEnabled, get enabled() { return enabled; } };
 })();

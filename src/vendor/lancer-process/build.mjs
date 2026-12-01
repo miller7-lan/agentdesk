@@ -28,6 +28,11 @@ const TEXT = {
     ['    const icon = data.icons[actor?.icon ?? "openai"];\n    if (!icon) return null;',
       `    const portrait = ${AVATAR}?.[key];\n    if (portrait) return (<span className="ic ic-portrait" key={key} aria-hidden="true"><img src={portrait} alt="" draggable={false} /></span>);\n    const icon = data.icons[actor?.icon ?? "openai"];\n    if (!icon) return null;`],
   ],
+  // A clicked node's guide line to its conversation row stays clearly visible (AgentDesk's lanes view kept it until the
+  // node was clicked again); upstream faded it to 0.18 once the pointer left.
+  "process-curve-routes.ts": [
+    ['opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.18) : dim,', 'opacity: kind === "selection" ? (state.hovered ? 0.75 : 0.6) : dim,'],
+  ],
   "shell-session-row.tsx": [
     ["<ShellAssistantAvatar identity={active?.id ?? session.actor} avatar={active?.avatar} />",
       `<ShellAssistantAvatar identity={active?.id ?? session.actor} avatar={active?.avatar ?? ${AVATAR}?.[session.actor]} />`],
@@ -35,6 +40,8 @@ const TEXT = {
   "process-conversation-row.tsx": [
     ["avatar={data.assistants?.profiles.find((p) => p.id === data.assistantId)?.avatar}",
       `avatar={data.assistants?.profiles.find((p) => p.id === data.assistantId)?.avatar ?? ${AVATAR}?.[message.actor ?? ""]}`],
+    // Upstream's wait rows show its demo's title choice; AgentDesk answers the lead in the box above the composer.
+    ['{event.kind === "wait" ? (\n            <>', '{false ? (\n            <>'],
   ],
   "shell-sidebar.tsx": [
     ['<img src={lancerMark} alt="Lancer" />\n        Lancer\n', `<img src={${AVATAR}?.brand ?? lancerMark} alt="" />\n        {(window as any).AgentDeskSidebarTitle ?? "AgentDesk"}\n`],
@@ -76,7 +83,7 @@ await esbuild.build({
     setup(build) {
       build.onResolve({ filter: /^OLD\// }, (args) => build.resolve("./" + args.path.slice(4), { resolveDir: path.join(desktop, "src"), kind: args.kind }));
       build.onResolve({ filter: /^OLDCONTRACTS\// }, (args) => build.resolve("./" + args.path.slice(13), { resolveDir: path.join(desktop, "contracts"), kind: args.kind }));
-      build.onLoad({ filter: /(process-surface|process-glyph|shell-session-row|process-conversation-row|shell-sidebar)\.tsx$/ }, (args) => ({ contents: replace(args.path, readFileSync(args.path, "utf8")), loader: "tsx", resolveDir: path.dirname(args.path) }));
+      build.onLoad({ filter: /(process-surface|process-glyph|shell-session-row|process-conversation-row|shell-sidebar|process-curve-routes)\.tsx?$/ }, (args) => ({ contents: replace(args.path, readFileSync(args.path, "utf8")), loader: args.path.endsWith(".ts") ? "ts" : "tsx", resolveDir: path.dirname(args.path) }));
     },
   }],
 });

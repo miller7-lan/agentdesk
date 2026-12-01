@@ -6,11 +6,12 @@
 //   data        a ProcessFixture (lanes, sidebar, events, messages, actors, icons) built by src/lancer-shell.js
 //   lane        the task line shown in the conversation ("all" interleaves every line)
 //   time        the clock the tree is drawn at (events with time <= it are shown)
-//   flightTimes live event clocks, so a new event's light flies to its node (live-emissions in upstream)
 //   composer    an HTMLElement (AgentDesk's own composer) placed where Lancer's composer goes
 //   conversation an HTMLElement placed instead of Lancer's conversation (single chats: the terminal)
 //   headerActions an HTMLElement for the title bar's right side
-//   on*         onSelectSession(id), onSelectLane(id), onSelectEvent(id), onLaunch(), onNewThread(zone)
+//   on*         onSelectSession(id), onSelectLane(id), onSelectEvent(id), onToggle(id, open), onLaunch(), onNewThread(zone)
+// New events (and an event whose state changes) fly to their node as in upstream's live sessions: the events present
+// at the first render, and whenever sessionKey changes, are the baseline and do not fly.
 // UI state that belongs to the surface (which rows are open, the highlighted and hovered node, lane focus) stays
 // here, so a data refresh does not close what the person opened.
 import { useLayoutEffect, useRef, useState } from "react";
@@ -20,6 +21,7 @@ import type { ProcessFixture, ProcessSurfaceActions, ProcessViewState } from "OL
 import { setLocale } from "OLDCONTRACTS/i18n";
 import { MODEL_BRAND_MARKS } from "OLD/ui/model-brand-marks";
 import { PROCESS_LANE_COLORS } from "OLD/features/conversation/lancer-process/process-palette";
+import { useLiveEmissions } from "OLD/features/conversation/lancer-process/live-emissions";
 import "OLD/styles.css";
 
 setLocale("zh-CN");
@@ -29,14 +31,14 @@ interface Props {
   readonly data: ProcessFixture;
   readonly lane: string;
   readonly time: number;
-  readonly flightTimes?: Readonly<Record<string, number>>;
-  readonly flightSampledAt?: number;
+  readonly sessionKey?: string;
   readonly composer?: HTMLElement | null;
   readonly conversation?: HTMLElement | null;
   readonly headerActions?: HTMLElement | null;
   readonly onSelectSession?: (id: string) => void;
   readonly onSelectLane?: (id: string) => void;
   readonly onSelectEvent?: (id: string) => void;
+  readonly onToggle?: (id: string, open: boolean) => void;
   readonly onLaunch?: () => void;
   readonly onNewThread?: (zone?: string) => void;
 }
@@ -55,6 +57,8 @@ function View(props: Props) {
   const [highlighted, setHighlighted] = useState<string | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   const [focus, setFocus] = useState("");
+  const sessionKey = props.sessionKey ?? "agentdesk";
+  const emission = useLiveEmissions(props.data.events, sessionKey);
   const state: ProcessViewState = {
     time: props.time,
     lane: props.lane,
@@ -63,16 +67,34 @@ function View(props: Props) {
     hovered,
     open,
     traceSelection: Boolean(highlighted),
-    ...(props.flightTimes ? { flightTimes: props.flightTimes, flightSampledAt: props.flightSampledAt ?? props.time } : {}),
+    flightTimes: emission.times,
+    ...(emission.sampledAt !== undefined ? { flightSampledAt: emission.sampledAt } : {}),
+    ...(emission.seeds ? { flightSeeds: emission.seeds } : {}),
   };
   const actions: ProcessSurfaceActions = {
-    onToggle: (id) => setOpen((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }),
+    onToggle: (id) => {
+      const opening = !open.has(id);
+      setOpen((current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+      props.onToggle?.(id, opening);
+    },
     onSelectLane: (lane) => { setFocus(lane === "all" ? "" : lane); props.onSelectLane?.(lane); },
     onSelectEvent: (id, hover) => {
       if (hover) { setHovered(id || null); return; }
-      setHighlighted(id || null);
-      if (id) setOpen((current) => new Set([...current, id]));
-      props.onSelectEvent?.(id);
+      // Clicking the highlighted node again clears its guide line; any other node moves it there and brings its
+      // conversation row into view (after AgentDesk has switched the conversation to that node's task line).
+      const next = id && id !== highlighted ? id : null;
+      setHighlighted(next);
+      if (!next) return;
+      setOpen((current) => new Set([...current, next]));
+      props.onToggle?.(next, true);
+      props.onSelectEvent?.(next);
+      let tries = 0;
+      const reveal = () => {
+        const row = document.querySelector(`.process-conversation-surface [data-scroll-target="${CSS.escape(next)}"]`);
+        if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
+        else if ((tries += 1) < 20) requestAnimationFrame(reveal);
+      };
+      requestAnimationFrame(reveal);
     },
     onSelectSession: (id) => props.onSelectSession?.(id),
     onLaunch: () => props.onLaunch?.(),
@@ -83,8 +105,8 @@ function View(props: Props) {
       data={props.data}
       state={state}
       actions={actions}
-      sessionKey="agentdesk"
-      emissions={Boolean(props.flightTimes)}
+      sessionKey={sessionKey}
+      emissions
       composer={props.composer ? <Slot node={props.composer} className="agentdesk-composer-slot" /> : undefined}
       conversation={props.conversation ? <Slot node={props.conversation} className="agentdesk-conversation-slot" /> : undefined}
       headerActions={props.headerActions ? <Slot node={props.headerActions} className="agentdesk-header-slot" /> : undefined}
