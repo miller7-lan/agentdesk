@@ -239,3 +239,21 @@ test('a repair that breaks on the service side ends as not fixed and the desktop
   assert.equal(new DatabaseSync(path.join(archive, 'index.sqlite')).prepare('SELECT status FROM incidents WHERE id=8').get().status, 'unfixed');
   assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'repair-status', 'mac', 'C2.json'), 'utf8')).state, 'unfixed');
 });
+
+test('the proxy survives clients that hang up, also on a refusal', async (t) => {
+  const proxy = await startProxy(['api.anthropic.com'], () => {});
+  t.after(() => proxy.close());
+  const { port } = proxy.address();
+  for (let i = 0; i < 20; i++) {
+    await new Promise((resolve) => {
+      const socket = net.connect(port, '127.0.0.1', () => { socket.write('CONNECT evil.example:443 HTTP/1.1\r\n\r\n'); socket.resetAndDestroy?.() ?? socket.destroy(); resolve(); });
+      socket.on('error', resolve);
+    });
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  const line = await new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write('CONNECT evil.example:443 HTTP/1.1\r\n\r\n'));
+    socket.once('data', (chunk) => { resolve(chunk.toString().split('\r\n')[0]); socket.destroy(); });
+  });
+  assert.match(line, /403/, 'still answering');
+});

@@ -606,6 +606,11 @@ async function incident(original, env = process.env) {
   fs.mkdirSync(SPOOL, { recursive: true, mode: 0o700 });
   const name = `${Date.now()}-${record.device}-${randomUUID().slice(0, 8)}.json`;
   writeJson(path.join(SPOOL, name), record);
+  // A new report starts over: what this chat showed after an earlier repair no longer applies.
+  try {
+    fs.mkdirSync(path.join(REPAIR_STATUS, record.device), { recursive: true, mode: 0o700 });
+    writeJson(statusFileFor(record.device, record.chatId), { state: 'queued', reason: record.reason, at: record.receivedAt });
+  } catch {}
   // Old spool files the collector has long read go away here (the collector itself only reads).
   try {
     for (const file of fs.readdirSync(SPOOL)) {
@@ -629,7 +634,8 @@ function incidentStatus(original, env = process.env) {
     return;
   }
   const current = readJson(file, null);
-  const state = ['repairing', 'retry', 'fixed', 'unfixed'].includes(current?.state) ? current.state : 'none';
+  // Queued (reported, not started yet) shows as repairing: the desktop keeps the animation and keeps asking.
+  const state = current?.state === 'queued' ? 'repairing' : ['repairing', 'retry', 'fixed', 'unfixed'].includes(current?.state) ? current.state : 'none';
   process.stdout.write(JSON.stringify({ state, retry: current?.retry || null, at: current?.at || null }) + '\n');
 }
 

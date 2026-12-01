@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 16:30（北京时间）· 0.7.1 修复助手：Mac 实测与修正（服务器侧已部署）
+
+- Mac 端到端实测（测试单聊会话记录故意写错 projectId，触发 cli_project_mismatch）：客户端识别启动失败、上报、显示「AI 正在修复…」动画、修复失败时显示「暂时没修好，已记录」和「重试」，这部分正常。修复 AI 本身未修好：第 1 次修复服务建记录时崩溃（时间戳 bug，已修，现在内部出错记为未修好并通知客户端）；第 2 次选中 Grok，放行名单里 Grok 的地址写错（auth.x.ai、cli-chat-proxy.grok.com，已补）；代理遇到连接重置会让服务崩溃（已修）；第 4 次 Grok 15 分钟内读了 112 个文件、搜索 53 次未修好，且它的终端工具不走 bash、命令计数无效。按用户决定 Grok 不参与修复，只用 Claude、Codex；提示词按原因码加排查顺序，要求第 10 分钟内 retry 并写结论。第 5 次因 Mac 上 AgentDesk 已重启、测试用调试端口不可用，未能触发。**修复 AI 修好真实故障尚未在真机验证。**
+- 在 VPS2 沙盒里实测 Claude、Codex、Grok 都能经代理正常调模型（各回复 OK）；被拒的只有遥测地址（Datadog、Mixpanel、ab.chatgpt.com、mcp-proxy.anthropic.com），保持拒绝。
+- 服务器侧另修：新的上报先把该单聊状态重置为「排队中」（对客户端显示为修复中）；同一设备同一故障 10 分钟内被跳过的上报会告诉客户端结果。客户端（下个版本生效）等待修复开始从 2 分钟延长到 20 分钟。
+- 已部署：/opt/agentdesk-orchestrator/repair.js、agentdesk-cli.js；/etc/agentdesk-orchestrator/repair.json（providers claude/codex，补 Grok 地址）。测试残留已清理（错误的会话记录、状态文件）；记录 70–73 保留供查阅。
+
 ## 2026-12-01 11:40（北京时间）· 0.7.0：故障修复助手（修复 AI 以 agentdesk 用户在受限沙盒里修复并重试）
 
 - 内容：单聊和转交故障上报（agentdesk-cli incident / incident-status / incident-resolved → repair-spool → 采集器）；修复服务 orchestrator/repair.js（root 服务 agentdesk-repair，用 systemd-run 起修复沙盒）；群聊 repair_state / repair_retry；客户端「AI 正在修复…」动画、外观里的自动修复开关、pc-repair 隐藏执行；agentdesk-repairs show / undo / export。按用户要求修复 AI 不用 root，改为 agentdesk 用户加管理员操作清单（见 docs/REPAIR-ASSISTANT.md 第 0 节）。同时清理无用代码（群聊「已结束」机制、清空全部群聊、引用点击分支、4 个未用函数）。

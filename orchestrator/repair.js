@@ -28,7 +28,9 @@ const MOUNT = '/repair';
 const DEVICE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 const CHAT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const TASK = /^[a-f0-9-]{36}$/;
-const PROVIDERS = ['claude', 'codex', 'grok'];
+// Claude and Codex run their commands through bash, so the command limit holds for them; Grok's own terminal tool
+// does not (seen on VPS2: two commands, none counted), so it is not used for repairs.
+const PROVIDERS = ['claude', 'codex'];
 const CLIENT_REASONS = new Set(['cli_start_failed', 'cli_mount_failed', 'handoff_unacked', 'handoff_target_failed']);
 // Group chat: only once the 0.6.0 recovery gave up and the lead took over.
 const GROUP_TRIGGERS = new Set(['snapshot_takeover_started']);
@@ -43,7 +45,7 @@ const DEFAULTS = {
   allowHosts: [
     'api.anthropic.com', 'console.anthropic.com', 'statsig.anthropic.com',
     'api.openai.com', 'chatgpt.com', 'auth.openai.com',
-    'api.x.ai', 'accounts.x.ai', 'grok.com',
+    'api.x.ai', 'accounts.x.ai', 'auth.x.ai', 'grok.com', 'cli-chat-proxy.grok.com',
     'generativelanguage.googleapis.com', 'cloudcode-pa.googleapis.com', 'oauth2.googleapis.com',
     'archive.ubuntu.com', 'security.ubuntu.com', 'deb.nodesource.com',
     'registry.npmjs.org', 'pypi.org', 'files.pythonhosted.org',
@@ -144,11 +146,25 @@ function unitArgs({ id, device, provider, bin, args, home, work, controlDir, bin
 
 // How each CLI runs without a screen, approving its own tools (the unit is the sandbox).
 function cliArgs(provider, prompt) {
-  if (provider === 'claude') return ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions'];
+  // --strict-mcp-config with no config: none of the person's tool servers (they need AgentDesk's sockets, absent here).
+  if (provider === 'claude') return ['-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'bypassPermissions', '--strict-mcp-config'];
   if (provider === 'codex') return ['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', prompt];
   if (provider === 'grok') return ['--no-auto-update', '--output-format', 'plain', '--always-approve', '-p', prompt];
   throw new Error('repair_provider_unsupported');
 }
+
+// Where to look first for each reason (what the failure usually is); the AI checks these before searching widely.
+const PLAYBOOKS = {
+  cli_start_failed: [
+    '先看 evidence/chat-*.json（这个单聊在 VPS2 上的会话记录）和 evidence/orchestrator.log。',
+    '常见原因：会话记录的 projectId 和故障字段里的 project 不一致（cli_project_mismatch）；记录里的会话 ID 在 CLI 家目录里已不存在；设备目录或 CLI 家目录的属主不是 agentdesk；挂载点残留。',
+    '会话记录在 ' + path.join(STATE, 'cli-chats', '<设备>', 'chats', '<provider>-<单聊id>.json') + '：改之前先 repair backup；记录错了就改正 projectId，或删掉错误的 session 让它开新会话。',
+  ],
+  cli_mount_failed: ['先看 evidence/orchestrator.log 里这台设备的 mount 记录；常见原因：残留的 FUSE 挂载点、sshfs 没装、目录属主不对（repair sys chown）。'],
+  handoff_unacked: ['先看这台设备目录下 continuity/ 的交接记录和目标单聊的会话记录；常见原因：目标 CLI 没读到交接说明、目标会话没有启动。修好后 repair retry 会重发交接说明。'],
+  handoff_target_failed: ['同单聊启动失败：先看目标单聊的会话记录和日志。'],
+  snapshot_takeover_started: ['先看 evidence/task.json 和 evidence/orchestrator.log 里这个任务的快照错误；常见原因：Bridge 离线、Git 超时、项目里有未解决的合并冲突。只能在 VPS2 侧修；用户电脑上的问题写进 REPORT.md。'],
+};
 
 function repairPrompt(incident, { maxCommands, maxSeconds }) {
   const fixed = {
@@ -170,7 +186,9 @@ function repairPrompt(incident, { maxCommands, maxSeconds }) {
     '  repair backup <文件路径>      改文件前必须先备份（由服务备份，可撤销）',
     '  repair pc \'<命令>\'            在用户电脑后台执行（用户允许自动修复时才执行；永远不要碰项目文件内容、浏览器和密码管理器数据、~/.ssh 里 AgentDesk 以外的钥匙）',
     '  repair retry                  修完后让原来失败的那一步重来一次，会告诉你成功没有',
-    `限制：最多 ${maxCommands} 条命令、${Math.round(maxSeconds / 60)} 分钟，超过会被停下。不要读其他设备的数据或登录令牌。`,
+    '排查顺序（先做这些，不要大范围搜索文件系统）：',
+    ...(PLAYBOOKS[incident.reason] || ['先看 evidence/ 里的材料。']).map((line) => '  - ' + line),
+    `限制：最多 ${maxCommands} 条命令、${Math.round(maxSeconds / 60)} 分钟，超过会被停下。不要读其他设备的数据或登录令牌。最晚在第 ${Math.max(1, Math.round(maxSeconds / 60) - 5)} 分钟调用 repair retry 并写完 REPORT.md。`,
     `最后必须写 ${MOUNT}/incident/REPORT.md（中文）：根本原因、做了什么、是否修好（retry 的结果）、下个版本应该怎么改。`,
   ].join('\n');
 }
@@ -186,6 +204,8 @@ function hostAllowed(host, allow) {
 }
 function startProxy(allow, onDenied = () => {}) {
   const server = http.createServer((request, response) => {
+    request.on('error', () => {});
+    response.on('error', () => {});
     // Plain HTTP (apt): only absolute URLs to allowed hosts.
     let target;
     try { target = new URL(request.url); } catch {}
@@ -199,7 +219,10 @@ function startProxy(allow, onDenied = () => {}) {
     upstream.on('error', () => { try { response.writeHead(502).end(); } catch {} });
     request.pipe(upstream);
   });
+  // A client that hangs up (also on a refusal) must never take this service down.
+  server.on('clientError', (_error, socket) => { try { socket.destroy(); } catch {} });
   server.on('connect', (request, socket, head) => {
+    socket.on('error', () => {});
     const [host, portText] = String(request.url).split(':');
     const port = Number(portText || 443);
     if (!hostAllowed(host, allow) || port !== 443) {
@@ -215,6 +238,7 @@ function startProxy(allow, onDenied = () => {}) {
     });
     upstream.on('error', () => socket.destroy());
     socket.on('error', () => upstream.destroy());
+    socket.on('close', () => upstream.destroy());
   });
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
@@ -297,7 +321,11 @@ class RepairService {
         .all(stamp(new Date(Date.now() - 3600000)), stamp(new Date(Date.now() - 3600000)));
       for (const row of rows) if (row.fields) { try { row.fields = JSON.parse(row.fields); } catch {} }
       const { pick, skip } = chooseIncident(rows, { dedupMinutes: this.config.dedupMinutes });
-      for (const item of skip) db.prepare("UPDATE incidents SET status='skipped_recent' WHERE id=?").run(item.id);
+      // The same failure on this device was just repaired: that result stands, and the desktop is told so.
+      for (const item of skip) {
+        db.prepare("UPDATE incidents SET status='skipped_recent' WHERE id=?").run(item.id);
+        this.publish(item, 'unfixed').catch(() => {});
+      }
       if (!pick) return;
       db.prepare("UPDATE incidents SET status='repairing' WHERE id=? AND status='recorded'").run(pick.id);
       // A repair that broke on its own side ends as not fixed (never stays "repairing"), and the person is told.

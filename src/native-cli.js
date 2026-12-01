@@ -297,7 +297,9 @@
       try { status = await call('incident-status', { chatId }); } catch {}
       if (repairs.get(chatId) !== entry) return;
       const state = status?.state || 'none';
-      if (state === 'none' && ++entry.polls > 24) { repairs.delete(chatId); refreshIf(chatId); return; }   // no assistant answered
+      // Repairs run one at a time and a report reaches the service within a minute: the chat waits up to 20 minutes
+      // for one to start before showing the usual failure again (a VPS2 without the assistant never answers).
+      if (state === 'none' && ++entry.polls > 240) { repairs.delete(chatId); refreshIf(chatId); return; }
       if (state === 'retry' && status.retry && status.retry !== entry.retry) {
         entry.retry = status.retry;
         const ok = await retryRepaired(entry).catch(() => false);
