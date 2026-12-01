@@ -592,7 +592,8 @@ async function main() {
   let child;
   let stopping = false;
   let remember = null;
-  const run = (fresh) => {
+  let retriedStart = false;
+  const run = () => {
     const started = Date.now();
     clearInterval(remember);
     // Saved while the CLI runs, not only when it ends: a CLI that is killed still has its conversation continued.
@@ -608,16 +609,36 @@ async function main() {
       } else clearInterval(remember);
     }, 5000);
     remember.unref?.();
-    const launch = plan(request, { record, fresh,
+    const launch = plan(request, { record,
       notice: (text) => process.stdout.write(`\x1b[2mAgentDesk：${text}\x1b[0m\r\n`) });
     if (record.cwd !== launch.cwd) { record.cwd = launch.cwd; save(); }
     // After plan: it drops a remembered conversation the CLI does not have.
-    const resuming = !fresh && ((request.provider === 'claude' || request.provider === 'grok') ? record.started : Boolean(record.session));
+    const retryStart = () => {
+      if (stopping || retriedStart) return false;
+      retriedStart = true;
+      clearInterval(remember);
+      const session = record.session && sessionExists(request.provider, launch.home, record.session)
+        ? record.session : findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started });
+      if (session) {
+        record.session = session;
+        record.started = true;
+        save();
+      } else if (launch.handoff?.state === 'preparing') {
+        // The target exited before creating a conversation; give its retry the same handoff.
+        const root = path.join(STATE, 'cli-chats', request.device);
+        if (continuity.target(root, request)?.id === launch.handoff.id) continuity.target(root, request, 'resend');
+      }
+      fs.rmSync(launch.runtime, { recursive: true, force: true });
+      process.stderr.write('AgentDesk：启动遇到问题，正在重连原对话…\r\n');
+      setTimeout(() => { if (stopping) process.exit(1); else run(); }, 1000);
+      return true;
+    };
     child = jail.launch(launch.command, launch.args, { jail: launch.jail, env: launch.env,
       onNote: (note) => process.stderr.write(`\x1b[2mAgentDesk：沙盒网络未就绪（${note}）\x1b[0m\r\n`) });
     if (launch.handoff) {
       const root = path.join(STATE,'cli-chats',request.device);
-      continuity.target(root,request,'launch');
+      // A failed spawn never delivered the handoff. Leave it prepared for the retry.
+      child.once('spawn', () => continuity.target(root,request,'launch'));
       if (launch.handoff.state !== 'acked') {
         let attempts = 0;
         const timer = setInterval(() => {
@@ -631,21 +652,14 @@ async function main() {
           }
         },4000);
         timer.unref();
-        child.once('exit',()=>clearInterval(timer));
+        child.once('close',()=>clearInterval(timer));
       }
     }
-    child.on('error', (error) => { process.stderr.write(`AgentDesk：启动失败（${error.code || error.message}）\r\n`); process.exit(70); });
+    child.on('error', (error) => { if (['EAGAIN', 'ENOMEM', 'EMFILE', 'ENFILE'].includes(error.code) && retryStart()) return; process.stderr.write(`AgentDesk：启动失败（${error.code || error.message}）\r\n`); process.exit(70); });
     child.on('exit', (code, signal) => {
       clearInterval(remember);
       const quick = Date.now() - started < 10_000;
-      if (!stopping && resuming && quick && code) {
-        process.stdout.write('\x1b[?1049l\x1b[2J\x1b[H\x1b[2mAgentDesk：上次的对话无法继续，正在开始新对话…\x1b[0m\r\n');
-        if (request.provider === 'codex' || request.provider === 'antigravity') record.session = null;
-        else record.session = randomUUID();
-        record.started = false;
-        run(true);
-        return;
-      }
+      if (quick && code && retryStart()) return;
       // Remember the conversation so the chat continues it next time.
       if (request.provider === 'claude' || request.provider === 'grok') {
         record.started = record.started || !quick || code === 0;
@@ -658,7 +672,7 @@ async function main() {
       process.exit(signal ? 128 + 1 : code ?? 1);
     });
   };
-  run(false);
+  run();
   for (const name of ['SIGHUP', 'SIGTERM']) process.on(name, () => { stopping = true; try { child.kill(name); } catch {} });
   for (const name of ['SIGINT', 'SIGQUIT', 'SIGTSTP']) process.on(name, () => {});
 }

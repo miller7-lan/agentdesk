@@ -98,6 +98,42 @@ test('a CLI error while planning is tried again, and explained to the person onl
   assert.match(twice.task.groupPlan.rounds.at(-1).questions[0], /规划出错了：cli_exit_1/);
 });
 
+test('a transient snapshot failure resumes the original plan and a persistent failure stays replyable', async (t) => {
+  for (const [failures, modelOffline] of [[1, false], [2, false], [2, true], [3, false]]) {
+    const { scheduler, task, head, prompts } = setup(t, [JSON.stringify({
+      summary: '更新说明', steps: [{ id: 'edit', capability: 'implement', prompt: '更新 README' }],
+    })]);
+    delete task.groupPlan.base;
+    scheduler.projectReadiness = async () => ({ ready: true });
+    let decisions = 0;
+    scheduler.snapshotRecovery = async () => {
+      decisions++;
+      if (modelOffline) throw new Error('cli_quota_exhausted');
+      return 'recheck';
+    };
+    let reads = 0;
+    scheduler.captureProject = async () => {
+      reads++;
+      if (reads <= failures) throw new Error('project_snapshot_failed');
+      task.groupPlan.base = head;
+      task.snapshot = { base: head, head };
+    };
+    await scheduler.run(task, new AbortController().signal);
+    assert.equal(reads, Math.min(failures + 1, 3));
+    assert.equal(decisions, failures > 1 ? 1 : 0);
+    assert.equal(prompts.length, 1);
+    assert.equal(task.state, failures === 3 ? 'awaiting_details' : 'awaiting_approval');
+    if (failures === 3) {
+      scheduler.captureProject = async () => { reads++; throw new Error('project_snapshot_failed'); };
+      scheduler.updatePlan(task, { operation: 'plan_reply', revision: task.groupPlan.rounds.at(-1).revision, reply: '好了' });
+      await scheduler.run(task, new AbortController().signal);
+      assert.equal(reads, 4);
+      assert.equal(decisions, 1);
+      assert.equal(task.state, 'awaiting_details');
+    }
+  }
+});
+
 test('a new group pins the working project, resumes a stalled writer and checks the version on apply', async (t) => {
   let writerModel;
   const content = (cwd, name) => fs.readFileSync(path.join(cwd, name), 'utf8').replace(/\r\n/g, '\n');

@@ -1,7 +1,9 @@
 const { mkdir, writeFile, readFile, stat, unlink, mkdtemp, rm } = require('node:fs/promises');
+const { setTimeout: delay } = require('node:timers/promises');
 const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
+const { chooseSnapshotRecovery, transient: transientSnapshotErrors } = require('./snapshot-recovery');
 const { messageId } = require('./transport');
 const { runAdapter, addUsage, EFFORTS, effortsFor } = require('./adapters');
 const { GROUP_PERMISSION_NOTE } = require('./permission-prompt');
@@ -2549,17 +2551,50 @@ event(task, state, detail) {
   // Before the group changes files: the project's snapshot, read again when it changed while being read. A failure is
   // returned (the plan then asks the person, carefully), never thrown for project problems.
   async captureForChanges(task, repo, root, signal) {
+    let diagnosisPending = false;
     for (let attempt = 0; ; attempt += 1) {
       try {
         await this.captureProject(task, repo, root, signal);
         return null;
       } catch (error) {
-        if (signal.aborted || !PROJECT_ERROR.test(error.message)) throw error;
-        if (error.message === 'plan_workspace_changed' && attempt < 2) {
-          await new Promise((resolve) => setTimeout(resolve, 3000));
+        signal.throwIfAborted();
+        const reason = error.message;
+        const transient = transientSnapshotErrors.has(reason);
+        if (!transient && !PROJECT_ERROR.test(reason)) throw error;
+        if (reason === 'plan_workspace_changed' && attempt < 2) {
+          await delay(3000, undefined, { signal });
           continue;
         }
-        return error.message;
+        if (transient && attempt === 0 && this.now() >= (task.groupPlan.snapshotRetryAfter || 0)) {
+          task.groupPlan.snapshotRetryAfter = this.now() + 10 * 60 * 1000;
+          this.save(task, 'planning', reason);
+          diagnosisPending = true;
+          await delay(1000, undefined, { signal });
+          continue;
+        }
+        if (transient && diagnosisPending) {
+          diagnosisPending = false;
+          this.save(task, 'planning', 'snapshot_recovery_diagnosing');
+          const decide = this.snapshotRecovery || chooseSnapshotRecovery;
+          let action;
+          try {
+            action = await decide(this.config.adapters?.claude, reason, signal);
+          } catch {
+            signal.throwIfAborted();
+            // A model outage must not prevent a safe recovery attempt.
+            action = 'recheck';
+            this.save(task, 'planning', 'snapshot_recovery_model_unavailable');
+          }
+          if (action === 'recheck') {
+            const state = await this.projectReadiness(task, signal, true).catch(() => null);
+            signal.throwIfAborted();
+            if (state?.ready) {
+              this.save(task, 'planning', 'snapshot_recovery_retry');
+              continue;
+            }
+          }
+        }
+        return reason;
       }
     }
   }

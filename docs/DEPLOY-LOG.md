@@ -2,6 +2,12 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-01 · 6.0 群聊快照与原生单聊启动恢复
+
+- VPS2 更新 scheduler.js、snapshot-recovery.js、windows.js、agentdesk-cli.js，主控服务与管理套接字已验证。Mac 后台 Bridge 同步临时 Git 索引时间戳修复，控制连接可用。
+- 隔离测试覆盖原计划自动续跑、模型不可用和连续失败后在原任务回复。VPS2 用实际服务账号调用 Claude 返回有效判断；未主动中断真实用户任务制造故障。客户端进度文案在分支中，待桌面包发布。
+- 回滚：VPS2 安装目录下 .resume-600.skGEF2 的 scheduler.before、windows.before、cli.before 分别对应 scheduler.js、windows.js、agentdesk-cli.js。恢复后重启 agentdesk-orchestrator。Mac Bridge 的 windows.js.before-600-snapshot-time 为本次改动前的副本。
+
 ## 2026-12-01 · VPS2 管理员故障归档
 
 - 部署基线为 `93ea7b0`。在项目根目录执行以下命令可安装或更新采集器。需要 root。定时器每分钟增量扫描一次，与主控进程独立运行。
