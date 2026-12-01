@@ -2268,6 +2268,9 @@ event(task, state, detail) {
       }
     } else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
     if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
+    // A project that is not a Git repository with a commit yet still gets a plan (on the empty base), which needs the
+    // mirror folder to exist — after a project delete removed it, git failed here with "spawn git ENOENT".
+    else await this.ensureEmptyRepository(task, repo, signal);
     const root = path.join(this.config.stateDir, 'worktrees', task.id);
     await mkdir(path.join(this.config.stateDir, 'logs', task.id), { recursive: true, mode: 0o700 });
     if (task.groupPlan && !task.groupPlan.approved) {
@@ -2504,6 +2507,16 @@ event(task, state, detail) {
     this.save(task, 'queued', action === 'init' ? 'project_initialized' : 'git_installed', true, { revision });
     this.pump();
     return this.status(task.id);
+  }
+
+  // An empty bare mirror for planning without a snapshot. The workspace stays marked as deleted, so the first snapshot
+  // still rebuilds the mirror from the Bridge baseline (restoreDeletedRepository) instead of trusting this empty one.
+  async ensureEmptyRepository(task, repo, signal) {
+    if (await stat(path.join(repo, 'HEAD')).then(() => true, () => false)) return;
+    const key = 'deleted-repository:' + task.workspace;
+    if (!this.store.get('settings', key)) this.store.put('settings', key, { repository: repo });
+    await mkdir(repo, { recursive: true, mode: 0o700 });
+    await git(repo, ['init', '--bare', '--quiet'], signal);
   }
 
   async restoreDeletedRepository(task, repo, signal) {
