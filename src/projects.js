@@ -58,6 +58,8 @@
     kind.value = project?.kind || 'local';
     remote.value = project?.remoteCwd || '';
     binding.value = project?.orchestratorWorkspace || '';
+    $('#workspaceVerify').value = project?.verifyCommand || '';
+    $('#workspaceVerifyPolicy').value = project?.verifyPolicy || 'auto';
     $('#workspaceExisting').textContent = project?.localRoot || '';
     $('#workspaceRemove').hidden = !editing;
     $('#workspaceSave').textContent = editing ? '保存' : '添加';
@@ -114,6 +116,7 @@
     const request = {
       id: editing, name: name.value, kind: kind.value, remoteCwd: remote.value.trim(),
       orchestratorWorkspace: binding.value.trim(), pickLocal: choose.checked,
+      verifyCommand: $('#workspaceVerify').value.trim(), verifyPolicy: $('#workspaceVerifyPolicy').value,
     };
     const result = await (editing ? api.update(request) : api.add(request));
     if (!result.ok) {

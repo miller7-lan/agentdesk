@@ -367,6 +367,8 @@
       <label><span><input id="workspacePick" type="checkbox" /> 重新选择本机目录</span><small id="workspaceExisting"></small></label>
       <label>云端 Git 目录 <input id="workspaceRemote" placeholder="/srv/git/project" maxlength="1024" /></label>
       <label>主控工作区标识 <input id="workspaceBinding" maxlength="64" /></label>
+      <label>本机验证命令 <input id="workspaceVerify" maxlength="500" placeholder="例如 npm test；群聊要在你电脑上验证时运行" /></label>
+      <label>本机验证时机 <select id="workspaceVerifyPolicy"><option value="auto">按需（组长判断，默认）</option><option value="always">每次都验证</option><option value="never">从不</option></select></label>
       <div class="task-actions">
         <button class="btn primary" id="workspaceSave" type="submit">添加</button>
         <button class="btn danger" id="workspaceRemove" type="button" hidden>删除项目…</button>

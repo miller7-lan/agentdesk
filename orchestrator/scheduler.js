@@ -22,7 +22,7 @@ const { stepActivity, commandProgress } = require('./activity');
 const { hostResources } = require('./host-resources');
 const { buildAcceptanceBrief, buildTriageBrief, buildLeadBrief, compactProject, clip } = require('./summary');
 const {
-  REVIEW_INSTRUCTION, ACCEPTANCE_INSTRUCTION, parseReviewVerdict, reviewConflicts, mergeFindings,
+  REVIEW_INSTRUCTION, ACCEPTANCE_INSTRUCTION, parseReviewVerdict, reviewConflicts, mergeFindings, LOCAL_VERIFY_QUESTION, localVerifyOf,
 } = require('./review');
 const { TRIAGE_INSTRUCTION, parseTriageDecision } = require('./triage');
 const { summarize, benchmark, toTable, toCsv } = require('./report');
@@ -242,6 +242,9 @@ function publicTask(task) {
     state: task.state, stage: task.stage, createdAt: task.createdAt, updatedAt: task.updatedAt,
     mode: task.mode || 'normal', replyTo: task.replyTo, via: task.via, broadcastId: task.broadcastId, group: task.group,
     detail: String(task.detail || '').split(':')[0],
+    // Verification on the person's computer (GROUP-SSH-BRANCHES §5): the app starts it from the task list.
+    ...(task.verification && { verification: (({ state, commit, round, reason, code, command, error, failures }) =>
+      ({ state, commit, round, reason, code, command, error, failures }))(task.verification) }),
     ...(metrics && { metrics: {
       startedAt: metrics.startedAt, endedAt: metrics.endedAt, durationMs: metrics.durationMs,
       stepCount: metrics.stepCount, roleCalls: metrics.roleCalls, reassignments: metrics.reassignments,
@@ -1682,6 +1685,7 @@ event(task, state, detail) {
   tick() {
     const now = this.now();
     try { this.watchStalls(); } catch (error) { console.error('stall watch:', error.message); }
+    this.collectVerifyReports().catch((error) => console.error('verify reports:', error.message));
     // Fixes whose outcome is unknown or that have not reached the cloud are settled even if envFix was switched off.
     if ([...this.tasks.values()].some((task) => task.envFixes?.some((fix) => fix.state === 'unknown' || (fix.state === 'applied' && fix.cloud === 'pending')))) {
       this.reconcileEnvFixes().catch((error) => console.error('env fixes:', error.message));
@@ -2473,6 +2477,14 @@ event(task, state, detail) {
     }
     if (writers.length && task.start) {
       await this.buildResult(task, repo, path.join(this.config.stateDir, 'worktrees', task.id), writers, signal);
+      // §3.4 step 5: verified on the person's computer only when needed; the app runs it and reports back.
+      if (this.needsLocalVerify(task)) {
+        task.verification = { state: 'pending', commit: task.result.commit, round: (task.verification?.round || 0) + 1,
+          ...(task.acceptance?.localVerifyReason && { reason: task.acceptance.localVerifyReason }),
+          ...(task.verification?.failures && { failures: task.verification.failures }) };
+        this.save(task, 'needs_review', 'verify_pending');
+        return;
+      }
       this.save(task, 'needs_review', 'merge_ready');
       return;
     }
@@ -2490,6 +2502,58 @@ event(task, state, detail) {
     this.save(task, 'completed', 'completed');
   }
 
+  // GROUP-SSH-BRANCHES §3.4 step 5, §5: whether this task's result is verified on the person's computer. The project's
+  // setting (sent with the start snapshot) decides: never, always, or — by default — when the lead says so at acceptance.
+  // A project without a verification command is never verified here.
+  asksLocalVerify(task) {
+    return Boolean(task.start) && task.verify?.policy === 'auto';
+  }
+
+  needsLocalVerify(task) {
+    const policy = task.verify?.policy;
+    if (!task.start || !task.result?.commit || !policy || policy === 'none' || policy === 'never') return false;
+    return policy === 'always' || task.acceptance?.localVerify === true;
+  }
+
+  // A report the app left over its own SSH connection (group-verify) for a task waiting at verification.
+  async collectVerifyReports() {
+    const { verifyFile } = require('./group-transfer');
+    for (const task of this.tasks.values()) {
+      if (task.state !== 'needs_review' || task.detail !== 'verify_pending' || this.running.has(task.id)) continue;
+      const file = verifyFile(this.config.stateDir, task.workspace, task.id);
+      const text = await readFile(file, 'utf8').catch(() => null);
+      if (text === null) continue;
+      await rm(file, { force: true });
+      let report;
+      try { report = JSON.parse(text); } catch { continue; }
+      this.verifyReported(task, report);
+    }
+  }
+
+  verifyReported(task, report) {
+    const pending = task.verification;
+    if (!pending || pending.state !== 'pending' || report.commit !== pending.commit) return;
+    const passed = report.code === 0 && !report.error;
+    const failures = (pending.failures || 0) + (passed ? 0 : 1);
+    task.verification = { ...pending, state: passed ? 'passed' : 'failed', code: report.code, command: report.command,
+      output: clip(report.output, 8000), durationMs: report.durationMs, platform: report.platform, failures,
+      ...(report.error && { error: report.error }), at: new Date(this.now()).toISOString() };
+    if (passed) { this.save(task, 'needs_review', 'merge_ready'); return; }
+    // Failed twice: stop and offer the person the result to take home (download, single chat) or merge anyway.
+    if (failures >= 2) { this.save(task, 'needs_review', 'verify_failed'); return; }
+    const where = { darwin: 'Mac', win32: 'Windows', linux: 'Linux' }[report.platform] || 'computer';
+    const tail = String(report.output || '').slice(-3000);
+    task.acceptance = {
+      verdict: 'rework', round: (task.acceptance?.round || 0) + 1, stepId: 'local-verify-' + pending.round,
+      summary: clip('本机验证没通过（' + (report.error || '退出码 ' + report.code) + '）。', 600),
+      findings: [{ severity: 'blocker', issue: clip('The verification command `' + report.command + '` failed on the person\'s ' + where +
+        (report.error ? ' (' + report.error + ')' : ' with exit code ' + report.code) + '. Fix the cause in the project; the command itself stays as configured. Output tail:\n' + tail, 3800) }],
+      at: new Date(this.now()).toISOString(), reworkDone: false,
+    };
+    this.save(task, 'queued', 'verify_rework');
+    this.pump();
+  }
+
   // GROUP-SSH-BRANCHES §3.1: a start snapshot the app put into this workspace's repository for this task (group-put)
   // becomes the task's snapshot: the lead plans and the members work on it, nothing is read through the Bridge.
   async adoptStartSnapshot(task, repo, signal) {
@@ -2499,6 +2563,10 @@ event(task, state, detail) {
       .then((out) => out.trim(), () => '');
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return;
     task.start = { commit };
+    // The project's verification setting the app sent with the snapshot (GROUP-SSH-BRANCHES §5).
+    const { startMetaFile } = require('./group-transfer');
+    const meta = await readFile(startMetaFile(this.config.stateDir, task.workspace, task.id), 'utf8').then(JSON.parse, () => null);
+    if (['auto', 'always', 'never', 'none'].includes(meta?.verify)) task.verify = { policy: meta.verify };
     task.projectState = { ready: true };
     task.snapshot = { head: commit, version: 'start:' + commit, base: commit };
     task.groupPlan.base = commit;
@@ -3158,7 +3226,8 @@ event(task, state, detail) {
       id: 'accept-' + round, role: lead, capability: 'accept', write: false, usesBrief: true, model: this.leadModelFor(task, 'accept', lead),
       state: 'queued', attempts: 0,
       dependsOn: task.steps.filter((item) => !this.isAcceptStep(item) && item.state === 'completed').map((item) => item.id),
-      prompt: 'You are the lead accepting this task. Decide whether the work satisfies the request and the plan.',
+      prompt: 'You are the lead accepting this task. Decide whether the work satisfies the request and the plan.' +
+        (this.asksLocalVerify(task) ? ' ' + LOCAL_VERIFY_QUESTION : ''),
       brief: buildAcceptanceBrief(task),
       ...(task.reviewContinuation?.reply && { guidance: [{ text: task.reviewContinuation.reply }] }),
     };
@@ -3188,9 +3257,11 @@ event(task, state, detail) {
     }));
     const acceptanceSteps = task.steps.filter((item) => this.isAcceptStep(item) || item.capability === 'accept');
     const round = acceptanceSteps.indexOf(step) + 1;
+    const local = this.asksLocalVerify(task) ? localVerifyOf(step.output) : null;
     task.acceptance = {
       verdict: verdict.verdict, round, stepId: step.id, summary: clip(verdict.summary, 600), findings,
       at: new Date(this.now()).toISOString(), reworkDone: false,
+      ...(local && { localVerify: local.needed, ...(local.reason && { localVerifyReason: local.reason }) }),
     };
     this.save(task, task.state, 'acceptance_verdict:' + verdict.verdict);
     if (['accept', 'pass'].includes(verdict.verdict)) {
@@ -4247,7 +4318,7 @@ event(task, state, detail) {
 
   async apply(task, force = false) {
     // Sandbox tasks: the app merged the result into the person's branch itself (group-git.js); this records it.
-    if (task?.start && task.state === 'needs_review' && task.detail === 'merge_ready') {
+    if (task?.start && task.state === 'needs_review' && ['merge_ready', 'verify_failed'].includes(task.detail)) {
       this.save(task, 'completed', 'merged');
       this.pump();
       return this.status(task.id);

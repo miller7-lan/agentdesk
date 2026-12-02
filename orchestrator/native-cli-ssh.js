@@ -311,12 +311,19 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       });
     });
   }
-  async function groupPut({ workspace, taskId, file }) {
+  async function groupPut({ workspace, taskId, file, verify }) {
     if (!GROUP_NAME.test(workspace || '') || !GROUP_NAME.test(taskId || '')) throw new Error('group_request_invalid');
+    if (verify !== undefined && !['auto', 'always', 'never', 'none'].includes(verify)) throw new Error('group_request_invalid');
     const size = fs.statSync(file).size;
-    const commit = await groupTransfer(['group-put', workspace, taskId, String(size)], { from: file });
+    const commit = await groupTransfer(['group-put', workspace, taskId, String(size), ...(verify ? ['verify=' + verify] : [])], { from: file });
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error('group_put_failed');
     return commit;
+  }
+  // The report of a verification on this computer (GROUP-SSH-BRANCHES §5), for the scheduler.
+  async function groupVerify({ workspace, taskId, file }) {
+    if (!GROUP_NAME.test(workspace || '') || !GROUP_NAME.test(taskId || '')) throw new Error('group_request_invalid');
+    const size = fs.statSync(file).size;
+    await groupTransfer(['group-verify', workspace, taskId, String(size)], { from: file, timeout: 120_000 });
   }
   async function groupGet({ workspace, taskId, file }) {
     if (!GROUP_NAME.test(workspace || '') || !GROUP_NAME.test(taskId || '')) throw new Error('group_request_invalid');
@@ -417,6 +424,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     bridgeProcess,
     groupPut,
     groupGet,
+    groupVerify,
     async call(op, fields = {}) {
       const key = typeof fields.key === 'string' ? fields.key : fields.provider + ':' + fields.projectId + ':' + fields.chatId;
       switch (op) {

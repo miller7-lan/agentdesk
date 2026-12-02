@@ -1139,3 +1139,9 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .process-assistant[data-running] .tx { white-space: pre-wrap; font-size: 12.5px; }
 /* The drop hint over the group/chat surface (live.js lancerZone). */
 #lancerShell > .drop-overlay.in-lancer { position: absolute; inset: 12px; z-index: 950; }
+
+/* Verification on this computer (GROUP-SSH-BRANCHES §5) */
+.verify-card code { font-size: 12px; }
+.verify-live, .verify-output pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; line-height: 1.4;
+  background: rgba(0, 0, 0, .05); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.verify-card small { display: block; opacity: .7; margin: 4px 0; }

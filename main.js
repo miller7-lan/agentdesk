@@ -484,7 +484,7 @@ for (const operation of ['list', 'add', 'update', 'remove', 'select']) {
     try {
       if (operation === 'list') return { ok: true, ...appConfig.list(), configError };
       if (configError) throw new Error('配置文件无法读取，请修复或移走后再修改。');
-      const { id, name, kind, remoteCwd, orchestratorWorkspace, pickLocal } = request;
+      const { id, name, kind, remoteCwd, orchestratorWorkspace, pickLocal, verifyCommand, verifyPolicy } = request;
       if (['add', 'update', 'remove'].includes(operation) && deletingProjects.size) throw new Error('项目正在删除，完成后再编辑工作区。');
       if (operation === 'update' && appConfig.value.projects.find(project => project.id === id)?.deletionPlan) throw new Error('项目清理尚未完成，请先重试删除。');
       if (operation === 'add' || operation === 'update') {
@@ -500,7 +500,8 @@ for (const operation of ['list', 'add', 'update', 'remove', 'select']) {
           [localRoot] = picked.filePaths;
         }
         appConfig.lastInit = undefined;
-        await appConfig.saveProject(operation === 'update' ? id : undefined, { name, kind, remoteCwd, orchestratorWorkspace }, localRoot, request.groupId);
+        await appConfig.saveProject(operation === 'update' ? id : undefined, { name, kind, remoteCwd, orchestratorWorkspace,
+          ...(verifyCommand !== undefined && { verifyCommand }), ...(verifyPolicy !== undefined && { verifyPolicy }) }, localRoot, request.groupId);
       } else if (operation === 'remove') {
         const removed = await removeProjectData(id);
         if (removed.cancelled) return { ok: false, cancelled: true };
@@ -2170,11 +2171,13 @@ ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {
     file = groupTemp('start.bundle');
     await gg.bundleStart(root, taskId, file, { syncKey: workspace });
     let commit;
-    try { commit = await cli.groupPut({ workspace, taskId, file }); }
+    // The project's verification setting goes along (GROUP-SSH-BRANCHES §5); the command itself stays on this computer.
+    const verify = configured?.verifyCommand ? configured.verifyPolicy || 'auto' : 'none';
+    try { commit = await cli.groupPut({ workspace, taskId, file, verify }); }
     catch (error) {
       if (error.code !== 'bundle_prerequisite_missing') throw error;
       await gg.bundleStart(root, taskId, file, { full: true });
-      commit = await cli.groupPut({ workspace, taskId, file });
+      commit = await cli.groupPut({ workspace, taskId, file, verify });
     }
     if (commit !== snap.commit) throw new Error('group_put_mismatch');
     await gg.markSynced(root, taskId, workspace);
@@ -2205,6 +2208,65 @@ ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, titl
     logger?.audit('group_merge', { taskId, status: 'failed', error: String(error.message).slice(0, 80) });
     return { ok: false, error: error.message };
   } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+});
+// Verification on this computer (GROUP-SSH-BRANCHES §3.4 step 5, §5; group-verify.js): one at a time, queued; the
+// output goes to the window live, the report to VPS2 over the app's own SSH connection (group-verify).
+let groupVerifyQueue = Promise.resolve();
+const groupVerifying = new Map();
+ipcMain.handle('group:verify', async (event, { projectId, taskId, workspace, commit } = {}) => {
+  if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '') ||
+      !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit || '')) return { ok: false, error: 'invalid_request' };
+  if (groupVerifying.has(taskId)) return { ok: false, error: 'verify_running' };
+  const project = appConfig?.value.projects.find((item) => item.id === projectId);
+  const root = groupLocalRoot(projectId);
+  const cli = nativeCliBackend();
+  if (!root || !cli?.groupGet || !cli.groupVerify) return { ok: false, error: 'no_local_project' };
+  if (!project?.verifyCommand) return { ok: false, error: 'verify_command_missing' };
+  const controller = new AbortController();
+  groupVerifying.set(taskId, controller);
+  const send = (channel, value) => { if (win && !win.isDestroyed()) win.webContents.send(channel, value); };
+  const run = groupVerifyQueue.then(async () => {
+    const gv = require('./group-verify');
+    const file = groupTemp('result.bundle');
+    let report;
+    try {
+      send('group:verify-progress', { taskId, phase: 'preparing' });
+      await cli.groupGet({ workspace, taskId, file });
+      const prepared = await gv.prepareCopy({ root, taskId, bundle: file, projectName: project.name, workdir: project.workdir });
+      if (prepared.commit !== commit) throw new Error('verify_result_changed');
+      send('group:verify-progress', { taskId, phase: 'running', command: project.verifyCommand });
+      let pending = '';
+      let timer;
+      const flush = () => { timer = undefined; if (pending) send('group:verify-progress', { taskId, phase: 'output', text: pending }); pending = ''; };
+      const outcome = await gv.runVerify({ command: project.verifyCommand, cwd: prepared.cwd, signal: controller.signal,
+        hiddenDirs: [app.getPath('userData')],
+        onOutput: (text) => { pending = (pending + text).slice(-16000); timer ||= setTimeout(flush, 400); } });
+      clearTimeout(timer); flush();
+      await gv.cleanCopy(prepared.copy).catch(() => {});
+      report = { commit, command: project.verifyCommand, platform: process.platform, ...outcome };
+    } catch (error) {
+      report = { commit, command: project.verifyCommand, platform: process.platform, code: null, output: '', durationMs: 0, error: String(error.message).slice(0, 200) };
+    } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+    logger?.audit('group_verify', { taskId, status: report.code === 0 && !report.error ? 'passed' : 'failed', ...(report.error && { error: report.error.slice(0, 80) }) });
+    // A cancel is the person's choice, not a failed verification: VPS2 keeps waiting.
+    if (report.error === 'cancelled') return { ok: false, error: 'cancelled', report };
+    const out = groupTemp('verify.json');
+    try {
+      fs.writeFileSync(out, JSON.stringify({ ...report, output: String(report.output || '').slice(-16000) }));
+      await cli.groupVerify({ workspace, taskId, file: out });
+      return { ok: true, report: { ...report, output: String(report.output || '').slice(-4000) } };
+    } catch (error) {
+      return { ok: false, error: 'verify_report_failed: ' + error.message, report };
+    } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
+  });
+  groupVerifyQueue = run.catch(() => {});
+  try { return await run; }
+  finally { groupVerifying.delete(taskId); send('group:verify-progress', { taskId, phase: 'done' }); }
+});
+ipcMain.handle('group:verify-cancel', (event, { taskId } = {}) => {
+  if (!fromMainWindow(event)) return false;
+  groupVerifying.get(taskId)?.abort();
+  return true;
 });
 ipcMain.handle('group:undo', async (event, { projectId, taskId, title, branch } = {}) => {
   if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || typeof branch !== 'string' || !branch) return { ok: false, error: 'invalid_request' };

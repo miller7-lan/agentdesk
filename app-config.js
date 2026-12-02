@@ -18,6 +18,8 @@ function remoteDirectory(value) {
     !/[\x00-\x1f\\]/.test(value) && !value.split('/').includes('..');
 }
 
+const VERIFY_POLICIES = ['auto', 'always', 'never'];
+
 async function validateDirectory(value) {
   if (typeof value !== 'string' || !path.isAbsolute(value)) throw new Error('请选择工作区的绝对目录。');
   const resolved = await fs.realpath(value);
@@ -228,6 +230,11 @@ class AppConfig {
       if (!name || name.length > 60 || !['local', 'remote'].includes(kind)) throw new Error('请填写有效的项目名称和类型。');
       if (remoteCwd && !remoteDirectory(remoteCwd)) throw new Error('远程目录必须是服务器上的绝对路径。');
       if (orchestratorWorkspace && (typeof orchestratorWorkspace !== 'string' || !projectId.test(orchestratorWorkspace))) throw new Error('主控工作区标识无效。');
+      // Group chat verification on this computer (GROUP-SSH-BRANCHES §5): one fixed command and when to run it.
+      const verifyCommand = typeof candidate.verifyCommand === 'string' ? candidate.verifyCommand.trim() : '';
+      if (verifyCommand.length > 500 || /[\0\r\n]/.test(verifyCommand)) throw new Error('验证命令要写成一行，不超过 500 个字符。');
+      const verifyPolicy = candidate.verifyPolicy || 'auto';
+      if (!VERIFY_POLICIES.includes(verifyPolicy)) throw new Error('验证时机无效。');
       let root = kind === 'local' ? await validateDirectory(localRoot ?? current?.localRoot) : undefined;
       let workdir = current?.workdir;
       if (root && localRoot) {
@@ -242,6 +249,8 @@ class AppConfig {
         ...(root && workdir && { workdir }),
         ...(remoteCwd && { remoteCwd }),
         ...(orchestratorWorkspace && { orchestratorWorkspace }),
+        ...(verifyCommand && { verifyCommand }),
+        ...(verifyPolicy !== 'auto' && { verifyPolicy }),
       };
       draft.projects = current ? draft.projects.map((item) => item.id === id ? project : item) : [...draft.projects, project];
       draft.activeProject = project.id;

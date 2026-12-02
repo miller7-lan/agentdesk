@@ -100,6 +100,9 @@
         patches_ready: '等待你审核并应用补丁',
         merge_ready: '等你合并到自己的分支',
         merged: '已合并到你的分支',
+        verify_pending: '在你电脑上验证',
+        verify_rework: '本机验证没通过，接着改',
+        verify_failed: '本机验证没通过',
         interrupted_windows_operation: '等待核对本机操作',
         local_operation_unknown: '等待核对本机操作',
       }[task.detail];

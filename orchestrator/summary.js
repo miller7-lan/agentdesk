@@ -150,6 +150,12 @@ function buildAcceptanceBrief(task, options = {}) {
       artifacts: (task.isolatedTest.artifacts || []).map(({ name, sha256 }) => ({ name, sha256 })),
     } }),
     diff: diffStat(task),
+    // The last verification on the person's computer (GROUP-SSH-BRANCHES §5), when there was one.
+    ...(task.verification?.state && task.verification.state !== 'pending' && { localVerification: {
+      state: task.verification.state, command: task.verification.command, code: task.verification.code,
+      ...(task.verification.error && { error: task.verification.error }),
+      output: clip(String(task.verification.output || '').slice(-1500), 1500),
+    } }),
     rules: [
       'Judge the summarised results against the request and the plan.',
       'Writer tests have not run on the target before apply; report tests as not_run_pre_apply unless a test result is shown.',

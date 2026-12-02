@@ -2,6 +2,15 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 13:49（北京时间）· 0.8.14：群聊本机验证执行器（GROUP-SSH-BRANCHES 第 7 节第 4 步；VPS2 + 客户端）
+
+- 主人要求：「现在一起全做了」「注意按照文档规划的落地」——按文档第 7 节顺序做，这一版是第 4 步。
+- 客户端：项目设置加「本机验证命令」「本机验证时机」（`app-config.js` 校验：一行、≤500 字符；时机 auto/always/never）；`group:start` 把时机随 `group-put … verify=<时机>` 送去（没写命令时 `none`）；新 `group-verify.js`（共享对象克隆的副本 `~/AgentDesk 验证/<项目>/副本`、去掉令牌类环境变量、Mac `sandbox-exec` 挡 §4 密钥位置和应用数据目录、超时/取消/实时输出、依赖目录保留）；`main.js` `group:verify`（排队一次一个）经 `group-verify` 送报告；界面验证卡片（实时输出、取消、重新验证、两次没通过后「仍然合并」）。
+- VPS2（先于客户端部署，旧 VPS2 会拒绝新参数）：`group-transfer.js`（`group-put` 可带 `verify=`，存 `<任务>.start.json`；新 `group-verify` 收报告存 `<任务>.verify.json`，字段白名单、≤256 KB）、`agentdesk-cli.js`（放行 group-verify）、`scheduler.js`（`adoptStartSnapshot` 读时机；「按需」时验收提示加 `LOCAL_VERIFY_QUESTION`；结果做好后需要验证则 `verify_pending`；`tick` 收报告：通过 `merge_ready`，没通过把命令和输出尾部作为验收意见返工，第二次没通过 `verify_failed`，可仍然合并；`publicTask` 带 `verification` 摘要）、`review.js`、`summary.js`（验收简报带上次本机验证结果）。只替换这 5 个文件（`install -m 0644`，逐字节核对），没跑 install-ubuntu.sh，配置未改；重启 orchestrator 后 `systemctl start agentdesk-home-mount`，两者 active、无 warning。备份 `/root/backups/agentdesk-deploy-0.8.14-20261202-134429/`（另有同目录 `*.bak-20261202-134429`）。
+- 真机链路实测（VPS2 上以 mac 设备身份走 agentdesk-cli，临时仓库，工作区 mac-5，真实 CLI）：`group-put … verify=always` → 组长规划 → Codex 修 → 验收 → `verify_pending`；`group-get` → 副本里跑一条故意要求 `calc.VERSION` 的命令 → 退出码 1 → `group-verify` → 调度器收报告 → `rework-1`（成员拿到输出加了 VERSION）→ 新结果 `verify_pending` 第 2 轮 → 通过 → `merge_ready` → 合并（一个提交）→ `apply` = completed/merged。项目文件夹在验证期间状态、分支、worktree 都没变。测试 ref、worktree、结果包已清掉。
+- 验证：`npm test` 731 项，fail 0（新增 `test/group-verify.test.js` 7 项：环境变量、Mac 沙盒规则、组长判断解析、副本不碰项目、报告传输、调度器返工再验证闭环、时机规则）。
+- 没有验证：Mac 上 `sandbox-exec` 实际挡住密钥位置、界面卡片的样子（要装上 0.8.14 后在 Mac 上配验证命令发一条群聊）；Windows 上的验证。
+
 ## 2026-12-02 13:24（北京时间）· 0.8.13：新界面拖文件进不去、项目文件夹不在时报 ENOENT、重新来显示重复（只发客户端）
 
 - 主人截图（Mac 0.8.11）：群聊任务失败「ENOENT: no such file or directory, realpath '/Users/…/Desktop/AgentDesk 0.5.25 验收'」，同一句要求显示两遍；另说「照片也拖不进去」。

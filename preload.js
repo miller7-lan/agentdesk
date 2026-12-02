@@ -82,6 +82,13 @@ contextBridge.exposeInMainWorld('desk', {
     groupStart: (request) => ipcRenderer.invoke('group:start', request),
     groupMerge: (request) => ipcRenderer.invoke('group:merge', request),
     groupUndo: (request) => ipcRenderer.invoke('group:undo', request),
+    groupVerify: (request) => ipcRenderer.invoke('group:verify', request),
+    groupVerifyCancel: (request) => ipcRenderer.invoke('group:verify-cancel', request),
+    onGroupVerifyProgress: (listener) => {
+      const handler = (_event, value) => listener(value);
+      ipcRenderer.on('group:verify-progress', handler);
+      return () => ipcRenderer.removeListener('group:verify-progress', handler);
+    },
   },
   localChange: {
     pick: (kind) => ipcRenderer.invoke('localChange:pick', kind),

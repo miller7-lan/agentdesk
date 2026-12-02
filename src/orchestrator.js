@@ -47,6 +47,9 @@ window.__groupReady = (async () => {
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
     merge_ready: '改动做好了，等你合并到自己的分支。',
     merged: '已合并到你的分支。',
+    verify_pending: '改动做好了，正在你的电脑上验证（项目设置里的验证命令）。',
+    verify_rework: '本机验证没通过，组长让成员接着改。',
+    verify_failed: '本机验证两次都没通过；可以看输出、仍然合并，或者把成果拿回本地接着弄。',
     snapshot_recovery_checking: '快照重试后仍未成功，正在检查项目连接。',
     snapshot_recovery_retry: '项目已就绪，正在为原任务重新读取快照。',
     planning_started: '开始制定计划',
@@ -1638,11 +1641,15 @@ window.__groupReady = (async () => {
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-permission-open" data-forward-value="${esc(task.id + ':' + step.id)}">查看并批准</button></div>`);
     for (const step of (task.steps || []).filter((item) => item.state === 'waiting_choice')) parts.push(`<p>${esc(memberName(step.role))} 这一步没完成，等你选接手的模型。</p>
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-handover-open" data-forward-value="${esc(task.id + ':' + step.id)}">选择接手的模型</button></div>`);
-    if (task.detail === 'merge_ready' && task.state === 'needs_review') {
+    if (task.detail === 'verify_pending' && task.state === 'needs_review') parts.push(verifyCard(group, task, label));
+    if (['merge_ready', 'verify_failed'].includes(task.detail) && task.state === 'needs_review') {
       const where = task.localStart?.branch;
       const count = task.result?.fileCount ?? task.result?.files?.length;
-      parts.push(`<p>任务 ${label} 的改动做好了${count ? `（${count} 个文件）` : ''}。合并时先给你现在的文件夹存一个保存点，再把改动作为一个提交加到「${esc(where || '任务开始时的分支')}」上；你这期间自己改的都会保留。</p>
-      <div class="task-actions">${where ? `<button type="button" class="btn primary" data-group-merge="${esc(task.id)}">合并到我的分支</button>` : ''}
+      const v = task.verification;
+      if (v?.state === 'failed') parts.push(`<div class="merge-warn merge-danger"><strong>本机验证没通过</strong>（${esc(v.command || '')}${v.error ? '：' + esc(VERIFY_ERRORS[v.error] || v.error) : '，退出码 ' + esc(String(v.code))}）。
+        ${v.output ? `<details class="verify-output"><summary>验证输出</summary><pre>${esc(String(v.output).slice(-6000))}</pre></details>` : ''}</div>`);
+      parts.push(`<p>任务 ${label} 的改动做好了${count ? `（${count} 个文件）` : ''}${v?.state === 'passed' ? `，已在你电脑上验证通过（${esc(v.command || '')}）` : ''}。合并时先给你现在的文件夹存一个保存点，再把改动作为一个提交加到「${esc(where || '任务开始时的分支')}」上；你这期间自己改的都会保留。</p>
+      <div class="task-actions">${where ? `<button type="button" class="btn primary" data-group-merge="${esc(task.id)}">${v?.state === 'failed' ? '仍然合并到我的分支' : '合并到我的分支'}</button>` : ''}
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     }
     if (task.localMerge && !task.localMerge.undone) parts.push(mergeNotice(task, label));
@@ -1651,6 +1658,69 @@ window.__groupReady = (async () => {
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     return parts.length ? `<div class="lancer-actions">${parts.join('')}</div>` : '';
   }
+  // Verification on this computer (GROUP-SSH-BRANCHES §3.4 step 5, §5). VPS2 waits at verify_pending; the app runs the
+  // project's verification command on a separate copy as soon as it sees that (and again after it comes back online),
+  // shows the output live and reports the result. One run per result commit; the person can cancel or start it again.
+  const verifyRuns = new Map();
+  const VERIFY_ERRORS = { timeout: '超时了', cancelled: '你取消了', verify_command_missing: '项目设置里还没写验证命令', start_snapshot_missing: '本机找不到这项任务的开始快照',
+    verify_result_changed: '结果在验证期间变了', no_local_project: '这个项目没有本机文件夹', group_result_missing: 'VPS2 上的结果还没准备好' };
+  const verifyError = (error) => VERIFY_ERRORS[error] || (/^spawn_failed/.test(error || '') ? '命令启动不了：' + error.slice(14) : error);
+  function verifyCard(group, task, label) {
+    const run = verifyRuns.get(task.id);
+    const command = A.proj(projectIdOf(group.id))?.verifyCommand || '';
+    const why = task.verification?.reason ? `组长的理由：${esc(task.verification.reason)}` : '';
+    const windows = /Windows/.test(navigator.userAgent) ? '<small>Windows 上只把令牌类环境变量去掉，挡不住按目录读密钥文件；验证跑的是 AI 改过的测试和脚本。</small>' : '';
+    if (run?.phase === 'running' || run?.phase === 'preparing') {
+      return `<div class="verify-card"><p>任务 ${label} 正在你电脑上验证${run.phase === 'preparing' ? '（准备副本）' : ''}：<code>${esc(run.command || command)}</code>。在「AgentDesk 验证」文件夹的副本里跑，不碰你的项目文件夹。${why}</p>
+        ${run.output ? `<pre class="verify-live">${esc(run.output.slice(-4000))}</pre>` : ''}${windows}
+        <div class="task-actions"><button type="button" class="btn" data-group-verify-cancel="${esc(task.id)}">取消验证</button></div></div>`;
+    }
+    const failed = run?.phase === 'done' && run.error && run.error !== 'cancelled';
+    return `<div class="verify-card"><p>任务 ${label} 的改动做好了，${command ? `要在你电脑上验证（<code>${esc(command)}</code>）` : '组长要在你电脑上验证，但项目设置里还没写验证命令'}。${why}</p>
+      ${failed ? `<p class="merge-warn">上次没跑成：${esc(verifyError(run.error))}</p>` : run?.error === 'cancelled' ? '<p>你取消了这次验证。</p>' : ''}${windows}
+      <div class="task-actions">${command ? `<button type="button" class="btn primary" data-group-verify="${esc(task.id)}">${run ? '重新验证' : '现在验证'}</button>` : ''}
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div></div>`;
+  }
+  async function startVerify(group, task) {
+    const commit = task.verification?.commit;
+    const project = A.proj(projectIdOf(group.id));
+    if (!commit || !project?.verifyCommand || !api.groupVerify) return;
+    const current = verifyRuns.get(task.id);
+    if (current && ['preparing', 'running'].includes(current.phase)) return;
+    verifyRuns.set(task.id, { commit, phase: 'preparing', command: project.verifyCommand, output: '' });
+    render();
+    const result = await api.groupVerify({ projectId: project.id, taskId: task.id, workspace: projectOf(group), commit });
+    verifyRuns.set(task.id, { commit, phase: 'done', command: project.verifyCommand, output: verifyRuns.get(task.id)?.output || '',
+      ...(!result.ok && { error: result.error }), ...(result.report && { code: result.report.code }) });
+    if (result.ok) A.toast(result.report.code === 0 && !result.report.error ? '本机验证通过' : '本机验证没通过，结果已交给组长');
+    else if (result.error !== 'cancelled') A.toast('本机验证没跑成：' + verifyError(result.error));
+    render();
+  }
+  // Start a verification VPS2 waits for, once per result commit while the app is open.
+  function autoVerify(group) {
+    for (const task of group.records.values()) {
+      if (task.state !== 'needs_review' || task.detail !== 'verify_pending' || !task.verification?.commit || !belongs(group, task)) continue;
+      if (verifyRuns.get(task.id)?.commit === task.verification.commit) continue;
+      startVerify(group, task);
+    }
+  }
+  api.onGroupVerifyProgress?.((value) => {
+    const run = verifyRuns.get(value?.taskId);
+    if (!run) return;
+    if (value.phase === 'output') run.output = (run.output + value.text).slice(-16000);
+    else if (value.phase === 'running') { run.phase = 'running'; run.command = value.command; }
+    else if (value.phase === 'preparing') run.phase = 'preparing';
+    render();
+  });
+  document.addEventListener('click', (event) => {
+    const start = event.target.closest('[data-group-verify]')?.dataset.groupVerify;
+    const cancel = event.target.closest('[data-group-verify-cancel]')?.dataset.groupVerifyCancel;
+    if (cancel) { api.groupVerifyCancel?.({ taskId: cancel }); return; }
+    if (!start) return;
+    const group = currentGroup();
+    const task = group?.records.get(start);
+    if (task) { verifyRuns.delete(task.id); startVerify(group, task); }
+  });
   // The merge notification (GROUP-SSH-BRANCHES §3.4 step 6, §4.1 items 4–6): what changed, what to look at, undo.
   const SECRET_KINDS = { private_key: '私钥', aws_key: 'AWS 密钥', github_token: 'GitHub 令牌', gitlab_token: 'GitLab 令牌', slack_token: 'Slack 令牌',
     api_key: 'API 密钥', password: '密码/令牌赋值', high_entropy: '像密钥的随机串', secret_file: '像密钥的文件' };
@@ -1737,6 +1807,7 @@ window.__groupReady = (async () => {
       return;
     }
     const project = A.proj(state.group);
+    autoVerify(group);
     // What the selected task waits for from you (the lead's questions, the plan to confirm), with its buttons; the
     // Lancer conversation shows the history, this box above the composer is where you act.
     const pending = $('#groupPending');
@@ -2497,6 +2568,8 @@ window.__groupReady = (async () => {
           persist(group);
         } catch { /* 旧主控继续从本地保存的任务 ID 同步。 */ }
       }));
+      // A verification VPS2 waits for starts here too, also for a group that is not open (§5: 联网后自动接着跑).
+      if (connected && !busy) for (const group of groups.values()) if (!isExample(group.id)) autoVerify(group);
       if (connected && isLiveGroup() && !busy) {
         const group = currentGroup();
         const { records, selected } = group;

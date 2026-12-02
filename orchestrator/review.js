@@ -20,6 +20,28 @@ const ACCEPTANCE_INSTRUCTION = 'Write everything a person reads (your reply, sum
   '"file":"path","line":1,"issue":"what is wrong","suggestion":"how to fix it"}],"tests":"what you ran or observed"}. ' +
   'Use rework when more work would fix it and reject when the approach is wrong. At most 50 findings.';
 
+// GROUP-SSH-BRANCHES §3.4 step 5: the lead also says whether the result must be verified on the person's own computer.
+const LOCAL_VERIFY_QUESTION = 'The project has a verification command that can run on the person\u2019s own computer (Mac or Windows). ' +
+  'In the JSON object also set "localVerify": true or false and "localVerifyReason": one short sentence. Say true only when the change touches ' +
+  'what can be checked only on the person\u2019s platform (Mac- or Windows-specific code, native modules, build and packaging scripts, ' +
+  'installers, desktop UI) or when the project\u2019s tests cannot run in the sandbox; say false for pure logic, documentation, web or server code, ' +
+  'and changes already covered by tests that passed in the sandbox.';
+
+// The lead's localVerify answer from its reply (the last fenced JSON object with a verdict); null when it gave none.
+function localVerifyOf(output) {
+  const text = String(output ?? '');
+  for (const match of [...text.matchAll(/```(?:json)?\s*([\s\S]*?)```/gi)].reverse()) {
+    try {
+      const value = JSON.parse(match[1].trim());
+      if (!value || typeof value !== 'object' || !Object.hasOwn(value, 'verdict')) continue;
+      if (typeof value.localVerify !== 'boolean') return null;
+      return { needed: value.localVerify, ...(typeof value.localVerifyReason === 'string' && value.localVerifyReason.trim() &&
+        { reason: value.localVerifyReason.trim().slice(0, 300) }) };
+    } catch {}
+  }
+  return null;
+}
+
 function normalizeFinding(value, index) {
   if (!value || typeof value !== 'object' || Array.isArray(value) ||
       !SEVERITIES.has(value.severity) || typeof value.issue !== 'string' || !value.issue.trim()) {
@@ -103,6 +125,7 @@ function verdictDigest(verdict) {
 }
 
 module.exports = {
+  LOCAL_VERIFY_QUESTION, localVerifyOf,
   REVIEW_VERDICTS, ACCEPTANCE_VERDICTS, VERDICTS, SEVERITIES, MAX_FINDINGS,
   REVIEW_INSTRUCTION, ACCEPTANCE_INSTRUCTION,
   validateVerdict, parseReviewVerdict, reviewConflicts, mergeFindings, verdictDigest,
