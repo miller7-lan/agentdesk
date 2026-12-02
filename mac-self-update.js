@@ -35,7 +35,7 @@ open "$app"
 
 // The running bundle: …/AgentDesk.app/Contents/MacOS/AgentDesk → …/AgentDesk.app
 function bundlePath(execPath = process.execPath) {
-  const app = path.resolve(execPath, '..', '..', '..');
+  const app = path.posix.resolve(execPath, '..', '..', '..');
   return app.endsWith('.app') ? app : null;
 }
 

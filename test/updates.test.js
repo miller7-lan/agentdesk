@@ -770,5 +770,5 @@ test('0.8.6: the Mac self-update helper script unpacks, checks the signature, ke
   assert.equal(bundlePath('/Users/x/Applications/AgentDesk.app/Contents/MacOS/AgentDesk'), '/Users/x/Applications/AgentDesk.app');
   assert.equal(bundlePath('/usr/bin/node'), null);
   for (const part of ['ditto -x -k', 'codesign --verify --deep', 'xattr -dr com.apple.quarantine', 'open "$app"', 'AgentDesk-backups']) assert.ok(SCRIPT.includes(part), part);
-  assert.equal(require('child_process').spawnSync('bash', ['-n', '-c', SCRIPT]).status, 0);
+  if (process.platform !== 'win32') assert.equal(require('child_process').spawnSync('bash', ['-n', '-c', SCRIPT]).status, 0);
 });
