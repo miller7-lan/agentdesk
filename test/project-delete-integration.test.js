@@ -58,11 +58,11 @@ test('releaseWorkspace: the last project on a slot takes the slot\'s leftover ta
   const { projectDelete } = require('../orchestrator/project-delete');
   // Real path: macOS tmp is behind /var → /private/var and Windows may give an 8.3 name; the repository check compares real paths.
   const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ad-release-')));
-  t.after(() => fs.rm(base, { recursive: true, force: true }));
   const repository = path.join(base, 'repos', 'mac-5.git');
   await fs.mkdir(repository, { recursive: true });
   const store = new Store(path.join(base, 'state.sqlite'));
-  t.after(() => store.close());
+  // Closed before the folder goes: Windows cannot delete an open database file (EBUSY).
+  t.after(async () => { store.close(); await fs.rm(base, { recursive: true, force: true }); });
   const make = (group) => ({ id: randomUUID(), owner: 'mac', workspace: 'mac-5', group, state: 'completed', steps: [] });
   const mine = make('group-aaaaaaaa-1111-2222-3333-444444444444'), leftover = make('qa-old'), other = { ...make('x'), workspace: 'mac-4' };
   const tasks = new Map([mine, leftover, other].map(task => [task.id, task]));

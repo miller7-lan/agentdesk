@@ -2,6 +2,10 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 03:05（北京时间）· 0.10.2 重发 0.10.0
+
+- 0.10.1 的 Windows 打包失败：同一测试在清理时先删文件夹、后关 sqlite，Windows 报 EBUSY。改为先 close 再 rm；功能代码未改。v0.10.1 标签保留未发布（Mac 包已打成但未上传）。
+
 ## 2026-12-03 02:35（北京时间）· 0.10.1 重发 0.10.0
 
 - 0.10.0 的打包在 Mac/Windows 上失败：新测试 releaseWorkspace 用 mkdtemp 的原始路径，macOS 的 /var→/private/var 和 Windows 8.3 名让 realpath 检查判为 project_repository_changed。测试改用 realpath；功能代码未改（VPS2 为 Linux，不受影响）。v0.10.0 标签保留未发布。
