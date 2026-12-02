@@ -53,6 +53,9 @@ function createUpdateManager({
   app, platform = process.platform, arch = process.arch, buildInfo = {}, settings = {}, logger, transport, createUpdater,
   gate, prepareForQuit, abortPrepare, stateStore, snapshotData, reveal, newCancellationToken, onState = () => {}, timers = globalThis,
   now = Date.now,
+  // macOS without a trusted signature (0.8.6): Squirrel cannot install it, so AgentDesk replaces its own app bundle with
+  // the verified download after quitting (macReplace(file) starts a detached helper and resolves once it is waiting).
+  macReplace,
   // How long to wait for the app to quit after handing over to the installer. On macOS, Squirrel first copies the
   // downloaded zip from electron-updater's local server, so it gets longer.
   installTimeout = platform === 'darwin' ? 10 * 60_000 : 60_000,
@@ -85,7 +88,7 @@ function createUpdateManager({
     state = { ...keep, ...(manifest && !['current', 'disabled', 'checking', 'updated'].includes(status) && {
       targetVersion: manifest.version, size: manifest.installer.size, targetSigned: manifest.signed,
       commit: manifest.commit.slice(0, 12), ...(manifest.notes && { notes: manifest.notes }),
-      manualInstall: platform === 'darwin' && !(signedBuild && manifest.signed),
+      manualInstall: platform === 'darwin' && !(signedBuild && manifest.signed) && typeof macReplace !== 'function',
     }), ...fields, status, at: now() };
     try { onState({ ...state }); } catch {}
     return { ...state };
@@ -256,7 +259,8 @@ function createUpdateManager({
   async function install() {
     if (installing) return { ok: false, error: 'already_installing' };
     if (state.status !== 'ready' && state.status !== 'deferred_busy' || !manifest || !updater) return { ok: false, error: 'not_ready' };
-    if (platform === 'darwin' && !(signedBuild && manifest.signed)) return { ok: false, error: 'manual_install_required' };
+    const selfReplace = platform === 'darwin' && !(signedBuild && manifest.signed);
+    if (selfReplace && (typeof macReplace !== 'function' || !downloadedFile)) return { ok: false, error: 'manual_install_required' };
     installing = true;
     const ready = { ...pick(state) };
     try {
@@ -296,8 +300,16 @@ function createUpdateManager({
         await stateStore?.write({ pending: { from: app.getVersion(), target: manifest.version, at: new Date(now()).toISOString(),
           signed: manifest.signed, ...(before && { data: before }) } });
         await prepareForQuit();
-        const failed = new Promise((resolve) => updater.once('error', (error) => resolve(error)));
-        updater.quitAndInstall(false, true);
+        let failed;
+        if (selfReplace) {
+          await macReplace(downloadedFile, manifest.version);
+          logger?.audit('update_install', { status: 'replacing', version: manifest.version });
+          failed = new Promise(() => {});
+          app.quit();
+        } else {
+          failed = new Promise((resolve) => updater.once('error', (error) => resolve(error)));
+          updater.quitAndInstall(false, true);
+        }
         const outcome = await Promise.race([failed, new Promise((resolve) => timers.setTimeout(() => resolve('timeout'), installTimeout).unref?.())]);
         throw outcome instanceof Error ? outcome : new Error('install_did_not_quit');
       } catch (error) {

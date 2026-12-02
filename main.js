@@ -2443,6 +2443,9 @@ function startUpdates() {
     },
     stateStore: updateStateStore, snapshotData: async () => updateDataSnapshot(),
     reveal: (file) => shell.showItemInFolder(file),
+    // macOS: replace the app bundle itself after quitting (mac-self-update.js); null elsewhere.
+    macReplace: process.platform === 'darwin'
+      ? require('./mac-self-update').createMacReplace({ app, logDir: path.join(app.getPath('userData'), 'logs') }) : undefined,
     onState: (state) => toUi('updates:state', state),
   });
   updates.verifyPreviousInstall().catch(() => {});

@@ -61,7 +61,7 @@
           <button type="button" class="btn primary" id="nativeCliStart"></button>
         </div>
       </div>
-      <div class="native-cli-drop" id="nativeCliDrop" hidden><span>松开上传给 CLI（/uploads/）</span></div>
+      <div class="native-cli-drop" id="nativeCliDrop" hidden><span>松开填入文件路径（按住 Shift 松开改为上传）</span></div>
     </div>
     <footer class="native-cli-tools" id="nativeCliTools">
       <button type="button" class="chip" data-cli-tool="upload" title="上传文件给 CLI（也可以直接拖进来或粘贴图片）"><svg viewBox="0 0 24 24"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg>附件</button>
@@ -709,8 +709,20 @@
     if (!files.length) return;
     event.preventDefault();
     event.stopPropagation();
+    // 0.8.6: the CLI sees this whole computer under its own paths, so a dropped file is typed as its path (like dragging
+    // into Terminal) instead of being copied to VPS2. Shift while dropping, or a file without a path, still uploads.
+    const paths = event.shiftKey ? [] : window.desk?.files?.pathsOf?.(files) || [];
+    const typeable = paths.length === files.length && paths.every((item) => item && (mac ? item.startsWith('/') : /^[A-Za-z]:[\\/]/.test(item)));
+    if (current?.computer && typeable) { typePaths(paths); return; }
     upload(files);
   });
+  async function typePaths(paths) {
+    if (!current || current.state !== 'ready') { A.toast('CLI 没有连接，连上后再拖入'); return; }
+    const shown = paths.map((item) => !mac ? '/' + item[0].toLowerCase() + item.slice(2).replace(/\\/g, '/') : item);
+    const text = shown.map((item) => (/[\s'"]/.test(item) ? `'${item.replace(/'/g, `'\\''`)}'` : item)).join(' ') + ' ';
+    try { await sendTo(current.key, text); } catch (error) { A.toast('没能把路径填进 CLI：' + explain(error)); }
+    term?.focus();
+  }
   // A drag that ends anywhere else (outside the window, Esc) must not leave the cover up.
   for (const type of ['drop', 'dragend']) window.addEventListener(type, hideDrop, true);
 

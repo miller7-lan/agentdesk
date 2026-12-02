@@ -1124,3 +1124,8 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell.adn-direct-mode .process-conversation-surface { padding: 0; margin: 0; overflow: hidden; }
 #lancerShell .adn-direct, #lancerShell .adn-tool { height: 100%; overflow: hidden; }
 #lancerShell .adn-direct > .panel, #lancerShell .adn-tool > .panel { min-height: 0; max-height: 100%; }
+/* 0.8.6: the lead's dispatch records fold under one row of the open group chat. */
+#lancerShell .adn-records-fold > summary { list-style: none; cursor: pointer; margin-left: 17px; font-size: 12px; opacity: .72; }
+#lancerShell .adn-records-fold > summary::-webkit-details-marker { display: none; }
+#lancerShell .adn-records-fold > summary::before { content: '▸'; display: inline-block; width: 1em; transition: transform .15s; }
+#lancerShell .adn-records-fold[open] > summary::before { transform: rotate(90deg); }

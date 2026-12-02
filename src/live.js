@@ -1658,7 +1658,7 @@
     const chat = false;   // every chat takes attachments now
     if (!overlay.hidden && overlayKind === k + live + groupOpen) return;
     overlayKind = k + live + groupOpen;
-    overlay.innerHTML = `<div class="drop-card">${k === 'tree' ? svg('file') : '<svg viewBox="0 0 24 24"><path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.5-8.5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4l7.8-7.8"/></svg>'}<div><b>${!live ? '示例会话不支持添加文件' : k === 'tree' ? '松开以引用这个路径' : chat ? '单聊不支持附件' : '松开以添加为附件'}</b><span>${!live ? '请切换到已连接工作区的会话' : k === 'tree' ? `插入到输入框，${agentName(agentOf(session))} 会通过本机文件工具访问` : groupOpen ? '任意类型，随这条群聊任务发给组长和成员；文件夹打包成 .zip（每个 ≤25 MB，最多 10 个）' : isChat(session) || window.__providerDirect?.handles(session) ? '任意类型的文件或文件夹（文件夹打包成 .zip），每个 ≤25 MB，最多 10 个' : '测试目录内的文件直接引用路径；其他文件和文件夹上传到 VPS（每个 ≤25 MB）'}</span></div></div>`;
+    overlay.innerHTML = `<div class="drop-card">${k === 'tree' ? svg('file') : '<svg viewBox="0 0 24 24"><path d="M20 11.5l-7.8 7.8a5 5 0 01-7.1-7.1l8.5-8.5a3.3 3.3 0 014.7 4.7l-8.5 8.5a1.7 1.7 0 01-2.4-2.4l7.8-7.8"/></svg>'}<div><b>${!live ? '示例会话不支持添加文件' : k === 'tree' ? '松开以引用这个路径' : chat ? '单聊不支持附件' : groupOpen ? '松开填入文件路径' : '松开以添加为附件'}</b><span>${!live ? '请切换到已连接工作区的会话' : k === 'tree' ? `插入到输入框，${agentName(agentOf(session))} 会通过本机文件工具访问` : groupOpen ? '松开把本机路径填进消息，组长直接读这台电脑上的文件；按住 Shift 松开改为上传附件' : isChat(session) || window.__providerDirect?.handles(session) ? '任意类型的文件或文件夹（文件夹打包成 .zip），每个 ≤25 MB，最多 10 个' : '测试目录内的文件直接引用路径；其他文件和文件夹上传到 VPS（每个 ≤25 MB）'}</span></div></div>`;
     overlay.classList.toggle('bad', !live || (chat && k === 'files'));
     overlay.hidden = false;
   };
@@ -1678,7 +1678,15 @@
     const k = dragKind(e); if (!k) return;
     if (cliOpen()) { hideOverlay(); return; }
     e.preventDefault(); e.stopPropagation(); hideOverlay();
-    if (state.group && k === 'files') { window.__group?.addFiles?.(e.dataTransfer.files); return; }
+    if (state.group && k === 'files') {
+      // 0.8.6: the lead reads anywhere on this computer, so a dropped file becomes its path in the message (nothing is
+      // copied). Shift while dropping, or a file without a local path (e.g. from a web page), is attached as before.
+      const files = [...e.dataTransfer.files];
+      const paths = e.shiftKey ? [] : window.desk?.files?.pathsOf?.(files) || [];
+      if (files.length && paths.length === files.length && paths.every(Boolean)) { window.__group?.insertPaths?.(paths); return; }
+      window.__group?.addFiles?.(e.dataTransfer.files);
+      return;
+    }
     const session = sess(state.active);
     if (!session?.live) { toast('示例会话不支持添加文件'); return; }
     if (k === 'tree') { mention(e.dataTransfer.getData(DRAG_TYPE)); return; }

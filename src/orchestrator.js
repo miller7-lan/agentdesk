@@ -486,6 +486,18 @@ window.__groupReady = (async () => {
     try { addGroupFiles(group, await work(project)); } catch (error) { A.toast(error.message); }
   }
   const addFiles = (list) => withGroupProject((project) => fileApi.dropChat(project, list));
+  // Dropped files as their paths on this computer, typed into the message at the cursor (live.js drop).
+  function insertPaths(paths) {
+    const quoted = paths.map((item) => (/\s/.test(item) ? `"${item}"` : item)).join(' ');
+    const start = input.selectionStart ?? input.value.length, end = input.selectionEnd ?? start;
+    const before = input.value.slice(0, start), after = input.value.slice(end);
+    const text = (before && !/\s$/.test(before) ? ' ' : '') + quoted + (after.startsWith(' ') ? '' : ' ');
+    input.value = before + text + after;
+    input.selectionStart = input.selectionEnd = before.length + text.length;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    A.toast(`已填入 ${paths.length} 个文件路径，组长会直接读本机文件（按住 Shift 拖入可改为上传附件）`);
+  }
   $('#groupAttach').addEventListener('click', (event) => withGroupProject((project) => fileApi.pickChat(project, event.shiftKey)));
   attachList.addEventListener('click', (event) => {
     const id = event.target.closest('[data-group-attachment]')?.dataset.groupAttachment;
@@ -3473,7 +3485,7 @@ window.__groupReady = (async () => {
     group.panel = panel;
     saveWorkbench(group);
   }
-  window.__group = { syncLancer: () => syncLancer(), removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
+  window.__group = { syncLancer: () => syncLancer(), insertPaths, removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
     projects: () => [...groups.keys()], isExample, groupsOf, nameOf, projectOf: projectIdOf,
     // Full status fetched for members' conversations also feeds the group's summaries.
     merge(project, task) {

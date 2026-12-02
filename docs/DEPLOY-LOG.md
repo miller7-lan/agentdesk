@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 08:50（北京时间）· 0.8.6 客户端（Mac 自己装更新、群聊不再多开任务线、拖文件填路径）
+
+- 起因：用户 Mac 反馈。Mac 一直停在 0.8.4：0.8.5 已下载，但未签名 Mac 版只能手动替换，01:45–02:01 反复重启也没装上（审计里 update_download ok 后又是 available）；所以 Mac 也缺 0.8.5 的「组长答复不显示」修复，看到的信息比 Windows 少。群聊里「继续」「让组长重新来」各自成为新任务，左侧多出任务线，像新开群聊；派遣记录也一条条列在侧栏。
+- 改动：mac-self-update.js（退出后解压、codesign --verify、旧版留 ~/AgentDesk-backups、替换、去隔离、重新打开；失败回退旧版），updates.js macReplace 走原有的任务闸门与待验证记录；lancer-shell.js 按 replyTo 把后续任务并进同一条任务线、只显示用户打的字、派遣记录折叠；live.js/orchestrator.js 群聊拖入填本机路径（Shift 上传）；native-cli.js + native-cli-ssh.js（整台电脑挂载时 computer:true）CLI 单聊拖入填路径。
+- 验证：npm test 全过；新增 test/lancer-lines.test.js、updates.test.js 两项。
+- VPS2：未改动。
+- 回滚：Mac 旧版在 ~/AgentDesk-backups/；或发下一版。
+
 ## 2026-12-02 00:55（北京时间）· 群聊真机全程跟踪的修复：主控（已部署）+ 0.8.4 客户端
 
 - 跟踪方法：Windows（18133）0.8.2 上新建测试项目「AgentDesk群聊测试」（桌面，绑定 windows-2，用户手动选的文件夹），从输入框发需求，VPS2 每 2 秒读主控事件，CDP 读界面。最终一轮：规划 → 初始化项目 → 快照 → 方案 → 确认 → 4 个只读步骤（Grok、Antigravity）→ 写 md → 验收返工一次 → 通过 → 补丁待审。

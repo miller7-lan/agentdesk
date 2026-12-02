@@ -14,6 +14,9 @@
   const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
   const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;
   const time = (value) => (typeof value === 'number' ? value : Date.parse(value || '')) || 0;
+  // What the person typed: a follow-up carries the earlier attempt for the lead (orchestrator.js groupDraft, retry), which
+  // is not shown as if the person had written it.
+  const typed = (text) => String(text || '').split(/\n\n(?:上次任务（|（上一次没完成：)/)[0].trim();
   const short = (text, n) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > n ? value.slice(0, n) + '…' : value; };
   const actorOf = (role) => (role === 'claude' ? 'lead' : role || 'lead');
   const clockText = (at) => (at > 1e12 ? new Date(at).toTimeString().slice(0, 8) : '');
@@ -61,6 +64,17 @@
   function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected, activities = {} }) {
     const words = (text) => { const value = String(text || '').trim(); if (!CODE.test(value)) return value; const said = describe(value); return said === value ? '' : said; };
     const shown = [...tasks].sort((a, b) => time(b.createdAt) - time(a.createdAt)).slice(0, 6).reverse();
+    // A follow-up ("继续", 让组长重新来) is a new task on VPS2 but the same conversation for the person: it joins the line
+    // of the task it answers (replyTo) instead of showing up as one more line, under that first request's title.
+    const byId = new Map(tasks.map((task) => [task.id, task]));
+    const rootOf = (task) => { let at = task; const seen = new Set(); while (at.replyTo && byId.has(at.replyTo) && !seen.has(at.id)) { seen.add(at.id); at = byId.get(at.replyTo); } return at; };
+    const lines = new Map();
+    for (const task of [...tasks].sort((a, b) => time(a.createdAt) - time(b.createdAt))) {
+      const root = rootOf(task);
+      const line = lines.get(root.id) || { root, tasks: [] };
+      line.tasks.push(task);
+      lines.set(root.id, line);
+    }
     const laneOf = (actor) => 'ai:' + (!actor || actor === 'you' ? 'lead' : actor);
     const raw = [];      // events before global ordering
     const rows = [];     // conversation rows (your requests, members' reports) with their lane, before ordering
@@ -72,8 +86,8 @@
       const model = groupModel(task) || { nodes: [], lanes: [] };
       const t0 = time(task.createdAt);
       const add = (event) => raw.push({ at: event.at || t0, ...event, lane: laneOf(event.actor) });
-      rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: String(task.prompt || ''), timestampLabel: clockText(t0) });
-      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: short(task.prompt, 14) || '任务', summary: String(task.prompt || '').slice(0, 200), at: t0 });
+      rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: typed(task.prompt), timestampLabel: clockText(t0) });
+      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: short(typed(task.prompt), 14) || '任务', summary: typed(task.prompt).slice(0, 200), at: t0 });
       let previous = null;
       let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
       const byStep = new Map();
@@ -177,8 +191,11 @@
       // Kept for upstream parts that read it; the screen's left side is AgentDesk's own menu.
       sidebar: [
         { id: 'tasks', name: projectName + ' · 群聊', count: `${running}/${shown.length}`,
-          sessions: [...shown].reverse().map((task) => ({ id: task.id, actor: 'lead', title: short(task.prompt, 22) || '任务', branch: '#' + task.id.slice(0, 8),
-            status: statusOf(task), selected: task.id === selected })) },
+          sessions: [...lines.values()].sort((a, b) => time(b.tasks.at(-1).createdAt) - time(a.tasks.at(-1).createdAt)).slice(0, 6).map(({ root, tasks: chain }) => {
+            const last = chain.at(-1);
+            return { id: last.id, actor: 'lead', title: short(typed(root.prompt), 22) || '任务', branch: '#' + last.id.slice(0, 8),
+              status: statusOf(last), selected: chain.some((task) => task.id === selected), count: chain.length };
+          }) },
         ...(chats.length ? [{ id: 'chats', name: '单聊', count: String(chats.length),
           sessions: chats.map((chat) => ({ id: 'chat:' + chat.id, actor: chat.agent || 'codex', title: short(chat.title, 22), branch: chat.branch || '', status: 'done' })) }] : []),
       ],
@@ -336,6 +353,7 @@
         case 'group-delete': window.__group?.deleteGroup(id); break;
       }
     });
+    el.addEventListener('toggle', (event) => { if (event.target.matches?.('.adn-records-fold')) navState.recordsOpen = event.target.open; }, true);
     el.addEventListener('keydown', (event) => {
       if (['Enter', ' '].includes(event.key) && event.target.matches('div[data-act]')) { event.preventDefault(); event.target.click(); return; }
       // Esc goes back a level, unless it is closing an open menu (project ··· or a chat's right-click menu).
@@ -400,9 +418,10 @@
         <span class="adn-lane-color" style="background:${esc(item.color || 'currentColor')}"></span>${portrait(item.actor, 18)}<span class="adn-text">${esc(item.title)}</span>
         <span class="adn-state adn-state-${item.status}">${STATUS[item.status] || ''}</span></button>`).join('') || '<p class="adn-empty">还没有任务</p>'}</div>`;
     // Under each group chat, the lead's dispatches: one row per member conversation (read-only), opened in the middle.
-    const records = (g) => (g.dispatched || []).length ? `<div class="adn-records" role="list" aria-label="${esc(g.name)} 的派遣记录">${g.dispatched.map((r) => `
+    // Folded under one row and only for the open group: they are the lead's read-only records, not chats of their own.
+    const records = (g) => (g.dispatched || []).length && g.id === nav.group ? `<details class="adn-records-fold"${navState.recordsOpen ? ' open' : ''}><summary class="adn-row adn-record-sum">派遣记录（${g.dispatched.length}）</summary><div class="adn-records" role="list" aria-label="${esc(g.name)} 的派遣记录">${g.dispatched.map((r) => `
       <div class="adn-row adn-record${r.id === nav.chat ? ' adn-on' : ''}" role="button" tabindex="0" data-act="chat" data-id="${esc(r.id)}" title="${esc(r.title)}（只读记录）" aria-current="${r.id === nav.chat ? 'true' : 'false'}">
-        ${portrait(r.provider, 18)}<span class="adn-dot status-${esc(r.status || 'idle')}"></span><span class="adn-text">${esc(r.title)}</span><span class="adn-badge">派遣</span><span class="adn-time">${esc(r.time || '')}</span></div>`).join('')}</div>` : '';
+        ${portrait(r.provider, 18)}<span class="adn-dot status-${esc(r.status || 'idle')}"></span><span class="adn-text">${esc(r.title)}</span><span class="adn-badge">派遣</span><span class="adn-time">${esc(r.time || '')}</span></div>`).join('')}</div></details>` : '';
     const groups = p.groups.map((g) => {
       const open = g.id === nav.group;
       return `<div class="adn-wrap"><button type="button" class="adn-row adn-group${open ? ' adn-on' : ''}" data-act="group" data-id="${esc(g.id)}" aria-current="${open ? 'true' : 'false'}" title="${esc(g.name)}">

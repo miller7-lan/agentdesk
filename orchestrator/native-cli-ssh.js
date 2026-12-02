@@ -66,7 +66,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
   const emit = (key, event) => { try { onEvent({ key, ...event }); } catch {} };
   const view = (key) => {
     const entry = sessions.get(key);
-    return { key, state: entry?.state || 'closed', mode: entry?.mode || null, error: entry?.error || null, exitCode: entry?.exitCode ?? null };
+    return { key, state: entry?.state || 'closed', mode: entry?.mode || null, error: entry?.error || null, exitCode: entry?.exitCode ?? null,
+      // The whole computer is mounted in the CLI's sandbox under its own paths: a dropped file is typed as its path.
+      computer: Boolean(entry?.request?.includes('pc')) };
   };
   const setState = (key, entry, state, extra = {}) => { Object.assign(entry, { state, ...extra }); emit(key, { type: 'state', ...view(key) }); };
 

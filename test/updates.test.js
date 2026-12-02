@@ -242,7 +242,7 @@ class FakeUpdater extends EventEmitter {
 
 // Most tests drive downloads by hand, so automatic download is off unless a test passes its own settings.
 function harness({ version = '0.2.9', signed = false, platform = 'win32', serverVersion = '0.3.0', gateStates = [], manifestFail,
-  settings = { autoDownload: false } } = {}) {
+  settings = { autoDownload: false }, macReplace, quits } = {}) {
   const bytes = Buffer.from('installer-bytes');
   const script = { created: [], downloads: 0, installs: [], feedVersion: serverVersion };
   const states = [];
@@ -274,7 +274,7 @@ function harness({ version = '0.2.9', signed = false, platform = 'win32', server
     lock() { this.locked = true; }, unlock() { this.locked = false; } };
   const prepared = [];
   const manager = createUpdateManager({
-    app: { isPackaged: true, getVersion: () => version }, platform, arch: 'x64', buildInfo: { signed },
+    app: { isPackaged: true, getVersion: () => version, quit: () => quits?.push('quit') }, platform, macReplace, arch: 'x64', buildInfo: { signed },
     settings, logger: { audit: (...args) => audits.push(args) }, transport,
     createUpdater: (options, extra) => new FakeUpdater(options, script, extra), gate,
     prepareForQuit: async () => prepared.push('prepare'), abortPrepare: async () => prepared.push('abort'),
@@ -744,4 +744,31 @@ test('changelog: each version section becomes the update notes, and the dialog l
   assert.ok(pkg.build.files.includes('CHANGELOG.md') && pkg.build.files.includes('scripts/changelog-notes.js'));
   const workflow = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'release.yml'), 'utf8');
   assert.match(workflow, /--notes "\$NOTES"/);
+});
+
+test('0.8.6: a self-signed Mac replaces its own app after the gate, instead of asking for a manual install', async () => {
+  const replaced = [];
+  const quits = [];
+  const h = harness({ platform: 'darwin', quits, macReplace: async (file, version) => { replaced.push([file, version]); } });
+  h.script.likeMacUpdater = true;
+  await h.manager.check();
+  await h.manager.download();
+  assert.equal(h.manager.state.manualInstall, false);          // the window offers 重启并更新
+  assert.deepEqual(h.script.created[0].extra, { manualInstall: true });   // still never handed to Squirrel.Mac
+  const pending = h.manager.install();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.deepEqual(replaced, [['/cache/pending/AgentDesk-mac.zip', '0.3.0']]);
+  assert.deepEqual(quits, ['quit']);
+  assert.equal(h.script.installs.length, 0);
+  assert.equal(h.store.value.pending.target, '0.3.0');
+  assert.equal(h.gate.locked, true);
+  void pending;
+});
+
+test('0.8.6: the Mac self-update helper script unpacks, checks the signature, keeps one backup and reopens', () => {
+  const { SCRIPT, bundlePath } = require('../mac-self-update');
+  assert.equal(bundlePath('/Users/x/Applications/AgentDesk.app/Contents/MacOS/AgentDesk'), '/Users/x/Applications/AgentDesk.app');
+  assert.equal(bundlePath('/usr/bin/node'), null);
+  for (const part of ['ditto -x -k', 'codesign --verify --deep', 'xattr -dr com.apple.quarantine', 'open "$app"', 'AgentDesk-backups']) assert.ok(SCRIPT.includes(part), part);
+  assert.equal(require('child_process').spawnSync('bash', ['-n', '-c', SCRIPT]).status, 0);
 });

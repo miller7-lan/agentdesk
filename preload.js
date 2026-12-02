@@ -126,6 +126,8 @@ contextBridge.exposeInMainWorld('desk', {
     // Any dropped file or folder (a folder becomes one .zip), for Claude / Grok / Antigravity chats and group tasks.
     dropChat: (projectId, files) => ipcRenderer.invoke('files:dropChat', projectId,
       [...files].map((f) => { try { return webUtils.getPathForFile(f); } catch { return ''; } }).filter(Boolean)),
+    // This computer's own paths of dropped files ('' for a file that has none, e.g. dragged out of a web page).
+    pathsOf: (files) => [...(files || [])].map((f) => { try { return webUtils.getPathForFile(f) || ''; } catch { return ''; } }),
     pasteChat: (projectId, name, b64) => ipcRenderer.invoke('files:pasteChat', projectId, name, b64),
     forgetChat: (id) => ipcRenderer.invoke('files:forgetChat', id),
     uploadData: (name, b64, projectId) => ipcRenderer.invoke('files:uploadData', name, b64, projectId),

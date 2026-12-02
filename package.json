@@ -1,7 +1,7 @@
 {
   "name": "agentdesk-ui",
   "productName": "AgentDesk",
-  "version": "0.8.5",
+  "version": "0.8.6",
   "description": "AI 编程助手桌面端：连接 VPS 上的 Codex 操作 Windows 开发机",
   "main": "main.js",
   "scripts": {
@@ -59,6 +59,7 @@
       "orchestrator/*.js",
       "updates.js",
       "mac-manual-updater.js",
+      "mac-self-update.js",
       "device-identity.js",
       "update-transport.js",
       "update-gate.js",
