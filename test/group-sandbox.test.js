@@ -14,7 +14,8 @@ const G = require('../group-git');
 const ENV = { ...process.env, GIT_AUTHOR_NAME: 'P', GIT_AUTHOR_EMAIL: 'p@x', GIT_COMMITTER_NAME: 'P', GIT_COMMITTER_EMAIL: 'p@x' };
 const run = (cwd, ...args) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8' }).trim();
 
-test('sandbox task: the app’s start snapshot is the base, no Bridge call, the result comes back as one commit the app merges', async (t) => {
+// The orchestrator runs on VPS2 (Linux) only, like the other scheduler end-to-end tests.
+test('sandbox task: the app’s start snapshot is the base, no Bridge call, the result comes back as one commit the app merges', { skip: process.platform === 'win32' }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ad-sb-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const project = path.join(dir, 'project');
@@ -93,7 +94,7 @@ test('sandbox task: the app’s start snapshot is the base, no Bridge call, the 
   assert.equal(task.detail, 'merged');
 });
 
-test('group-put: a device reaches only its own workspaces; a bundle on a cleaned-up repository asks for a full one', async (t) => {
+test('group-put: a device reaches only its own workspaces; a bundle on a cleaned-up repository asks for a full one', { skip: process.platform === 'win32' }, async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ad-gp-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const config = { workspaces: { mac: { repository: path.join(dir, 'mac.git'), sshBridge: 'mac' }, windows: { repository: path.join(dir, 'w.git'), sshBridge: 'windows' } } };

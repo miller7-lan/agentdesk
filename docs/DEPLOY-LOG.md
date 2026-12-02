@@ -2,6 +2,10 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 10:10（北京时间）· 0.8.9 = 0.8.8 重发
+
+- v0.8.8 的 Windows 测试失败：Windows 的 Git 默认 autocrlf 让测试比对的文本带 \\r；调度器端到端测试只在 VPS2 上有意义。测试仓库关 autocrlf，调度器测试在 Windows 上跳过。
+
 ## 2026-12-02 09:40（北京时间）· 群聊改造第 1–3 步第一版：主控（已部署）+ 0.8.8 客户端
 
 - 依据 docs/GROUP-SSH-BRANCHES.md（用户新设计）。新文件 group-git.js（应用：开始快照、增量 Git 包、保存点 + 一个提交合回、撤销）、orchestrator/group-transfer.js（VPS2：group-put / group-get，经设备 CLI 钥匙，只能用自己设备的工作区）；scheduler.adoptStartSnapshot / buildResult（merge_ready，apply = 已合并），开关 groupFeatures.sandboxBranches。

@@ -14,6 +14,7 @@ const read = (root, file) => fs.readFileSync(path.join(root, file), 'utf8');
 function project() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-'));
   run(root, 'init', '-q', '-b', 'main');
+  run(root, 'config', 'core.autocrlf', 'false');   // Windows runners convert line endings by default
   run(root, 'config', 'user.name', 'Person'); run(root, 'config', 'user.email', 'person@example.com');
   write(root, '.gitignore', 'node_modules/\n');
   write(root, 'a.txt', 'one\ntwo\nthree\n');
@@ -26,6 +27,7 @@ function project() {
 function sandbox(bundle, taskId, change) {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'gg-sb-'));
   run(repo, 'init', '-q', '--bare');
+  run(repo, 'config', 'core.autocrlf', 'false');
   run(repo, 'fetch', '-q', bundle, `refs/agentdesk/start/${taskId}:refs/agentdesk/start/${taskId}`);
   const work = path.join(repo, 'w');
   run(repo, 'worktree', 'add', '-q', '-b', 'agentdesk/result/' + taskId, work, 'refs/agentdesk/start/' + taskId);
