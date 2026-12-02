@@ -1161,3 +1161,12 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 .tool.work-fold .tool { margin: 4px 0; }
 .dispatch-ask p, .dispatch-ask ul { margin: 4px 0; }
 .dispatch-card .msg-body blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--warn, #d9822b); background: color-mix(in srgb, var(--warn, #d9822b) 10%, transparent); }
+
+/* 0.9.0: Markdown in group/dispatch message bubbles (lancer-shell sets html via md()). */
+#lancerShell .tx.tx-md p { margin: 0 0 6px; }
+#lancerShell .tx.tx-md p:last-child { margin-bottom: 0; }
+#lancerShell .tx.tx-md ul, #lancerShell .tx.tx-md ol { margin: 2px 0 6px; padding-left: 20px; }
+#lancerShell .tx.tx-md li { margin: 2px 0; }
+#lancerShell .tx.tx-md code { font: 11.5px/1.5 var(--mono, ui-monospace, monospace); padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 10%, transparent); overflow-wrap: anywhere; }
+#lancerShell .tx.tx-md pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.55 var(--mono, ui-monospace, monospace); margin: 4px 0; }
+#lancerShell .tx.tx-md strong { font-weight: 600; }

@@ -46,11 +46,23 @@
           .replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank">$1</a>');
         const h = /^(#{1,4})\s+(.*)$/.exec(lines[0]);
         if (h && lines.length === 1) return `<h${Math.min(6, h[1].length + 2)}>${inl(h[2])}</h${Math.min(6, h[1].length + 2)}>`;
-        if (lines.every((l) => /^\s*([-*]|\d+\.)\s+/.test(l))) {
-          const ol = /^\s*\d+\./.test(lines[0]);
-          return `<${ol ? 'ol' : 'ul'}>${lines.map((l) => `<li>${inl(l.replace(/^\s*([-*]|\d+\.)\s+/, ''))}</li>`).join('')}</${ol ? 'ol' : 'ul'}>`;
+        // Mixed blocks: plain lines become a paragraph; "- " / "1. " items become a list, and indented lines right
+        // after an item are its continuation (e.g. a finding followed by "  问题：…" / "  建议：…").
+        const item = /^\s*([-*]|\d+\.)\s+/;
+        const out = [];
+        for (const l of lines) {
+          const last = out.at(-1);
+          if (item.test(l)) {
+            const ol = /^\s*\d+\./.test(l);
+            if (last?.list === (ol ? 'ol' : 'ul')) last.items.push([l.replace(item, '')]);
+            else out.push({ list: ol ? 'ol' : 'ul', items: [[l.replace(item, '')]] });
+          } else if (last?.list && /^\s+\S/.test(l)) last.items.at(-1).push(l.trim());
+          else if (last && !last.list) last.lines.push(l);
+          else out.push({ lines: [l] });
         }
-        return `<p>${lines.map(inl).join('<br>')}</p>`;
+        return out.map((part) => part.list
+          ? `<${part.list}>${part.items.map((rows) => `<li>${rows.map(inl).join('<br>')}</li>`).join('')}</${part.list}>`
+          : `<p>${part.lines.map(inl).join('<br>')}</p>`).join('');
       }).join('');
     }).join('');
   }

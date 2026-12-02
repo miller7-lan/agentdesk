@@ -14,6 +14,10 @@ export const PATCHES = [
     'case"review":return(0,yA.jsx)("span",{className:"gs",'],
   ['review:"审查通过",fork:"分叉"', 'review:"审查通过",rework:"要求返工",fork:"分叉"'],
   ['["review",j("lancer.trajectory.review")],', '["review",j("lancer.trajectory.review")],["rework","要求返工"],'],
+  // Markdown (0.9.0): messages arrive as plain text, so a lead brief showed raw **…**, `…` and "- " list marks on one
+  // line. lancer-shell.js sets `html` (AgentDesk's escaping md() renderer) and the bubble uses it when present.
+  ['(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})',
+    'A.html&&!A.nativeBody?(0,J.jsx)("div",{className:"tx tx-md",dangerouslySetInnerHTML:{__html:A.html}}):(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})'],
 ];
 
 export function patchBundle(file) {

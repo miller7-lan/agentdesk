@@ -271,6 +271,12 @@
       : task.state === 'completed' ? 'done' : task.state === 'needs_review' ? 'review' : task.state === 'cancelled' ? 'cancelled'
       : String(task.state).startsWith('awaiting') ? 'wait' : 'q');
     const running = shown.filter((task) => statusOf(task) === 'run').length;
+    // Lead briefs, member report cards and replies are Markdown; render them with the app's escaping md().
+    const md = window.__live?.md;
+    if (md) for (const list of Object.values(messages)) for (const row of list || []) {
+      if ((row.kind === 'assistant' || row.kind === 'user') && !row.running && typeof row.text === 'string' &&
+          /\*\*|`|^\s*(?:[-*]|\d+\.)\s|\n/m.test(row.text)) row.html = md(row.text);
+    }
     return {
       nodeLabels: true,
       timelineEnd: Math.max(4, events.length * 0.4 + 1),
