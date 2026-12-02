@@ -1172,4 +1172,4 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .tx.tx-md strong { font-weight: 600; }
 
 /* 0.9.3: lane heads showed the member twice (dot + name, then avatar + the same name); keep one line. */
-.lhc > .a { display: none; }
+.lh > .lhc > .a { display: none !important; }   /* the Lancer bundles style .lhc .a later with equal weight */

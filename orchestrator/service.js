@@ -1,5 +1,9 @@
 const { randomUUID } = require('node:crypto');
 const { createServer } = require('node:net');
+const COMPUTER_OFFLINE = 'computer_offline: the person\u2019s computer is offline right now, so this could not run there. ' +
+  'Do not replace it with earlier records, cached results or guesses. Finish only what does not need the computer, then end ' +
+  'your turn and list exactly what you still have to do on the computer. AgentDesk continues this same conversation as soon ' +
+  'as the computer is back online, and you do it then.';
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -508,7 +512,17 @@ function start(config) {
           if (scope) scheduler.recordDenial(scope.taskId, scope.stepId, { operation: frame.operation, root: frame.root, path: frame.path,
             command: frame.command, tool: frame.tool, error: error.message });
         }
-        if (!socket.destroyed) wire.send({ ok: false, error: error.message });
+        // 0.9.4: the person's computer is offline (its Bridge route is down). Tell the member to stop instead of
+        // guessing from older records, and remember the call: the step waits for the computer and continues in the
+        // same conversation once it is back (scheduler.recordOffline / computer_offline).
+        const offline = /^(?:ssh|relay)\S*_unavailable$/.test(error.message || '');
+        if (offline) {
+          const scope = capabilities.get(frame.capability);
+          if (scope) scheduler.recordOffline(scope.taskId, scope.stepId, { operation: frame.operation, path: frame.path,
+            command: frame.command || (typeof frame.script === 'string' ? frame.script.trim().split('\n')[0].slice(0, 200) : undefined),
+            tool: frame.tool });
+        }
+        if (!socket.destroyed) wire.send({ ok: false, error: offline ? COMPUTER_OFFLINE : error.message });
       }
     });
   });

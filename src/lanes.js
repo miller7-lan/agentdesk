@@ -84,6 +84,8 @@
       else if ((m = /:reassigned(?:_by_lead)?:(\w+)(?:\/[^>]*)?->(\w+)/.exec(detail))) add({ at, kind: 'switch', role: m[2], label: '改派 → ' + memberName(m[2]), sub: memberName(m[1]) + ' 让出' });
       else if ((m = /^acceptance_verdict:(\w+)$/.exec(detail))) add({ at, kind: 'checkpoint', role: 'claude', label: ['accept', 'pass'].includes(m[1]) ? '验收通过' : m[1] === 'accept_with_risk' ? '带风险通过' : '验收要求返工', fail: !['accept', 'pass', 'accept_with_risk'].includes(m[1]) });
       else if (detail === 'patch_started') add({ at, kind: 'merge', role: 'local', label: '应用到本机' });
+      else if (step && detail === step.id + ':computer_offline') add({ at, kind: 'wait', role: who, label: '电脑离线 · 暂停', sub: (what || '步骤') + ' 等电脑连上', step: step.id });
+      else if (step && detail === step.id + ':computer_back') add({ at, kind: 'retry', role: who, label: '电脑已连上 · 接着做', sub: what || '步骤', step: step.id });
       else if (detail.startsWith('budget_exceeded')) add({ at, kind: 'error', role: 'claude', label: '预算用完', fail: true });
     });
     // Steps the event log does not cover (older orchestrators, example data): one node per step.
@@ -447,6 +449,11 @@
         if (step.state === 'failed' && at === endOf(step)) continue;
         kind = 'error'; label = '执行失败';
         summary = event.data?.error || historical?.error || (step.state === 'replaced' ? step.error : '') || '本轮 CLI 执行失败。';
+      } else if (detail === 'computer_offline' || detail === 'computer_back') {
+        kind = detail === 'computer_offline' ? 'wait' : 'retry';
+        label = detail === 'computer_offline' ? '电脑离线 · 暂停' : '电脑已连上 · 接着做';
+        summary = detail === 'computer_offline' ? '需要在你电脑上做的操作没法执行，这一步停在原处等电脑，不会重新开始。'
+          : '接着刚才的对话补做离线时没做成的操作。';
       } else if (detail === 'resuming_session' || /^continuing:\d+\/\d+$/.test(detail)) {
         kind = 'retry'; label = detail === 'resuming_session' ? '尝试续跑原会话' : '续跑 ' + detail.split(':')[1];
       } else if (reassigned) {

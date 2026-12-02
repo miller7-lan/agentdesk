@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 21:50（北京时间）· 0.9.4 断网后接着做（主控已部署）+ 泳道标题修正
+
+- 起因：用户要求「重新连上网，他能继续本机进行，和没断网效果一样」。之前断网时 local_shell_run 返回 `ssh:<设备>_unavailable`，成员只能凭旧记录给结论（验收用了旧的测试结果）。
+- 主控：`service.js` MCP 出口把 `ssh*/relay*_unavailable` 改成给成员的 `computer_offline` 说明（不要猜、做完不需要电脑的部分就结束本轮），并调用 `scheduler.recordOffline` 记到步骤上。`scheduler.js`：`execute()` 本轮结束时步骤有离线记录 → 抛 `computer_offline`；`runStepInner` 把它当等待（步骤回 queued，保留 session），失败也按等待处理；波次里遇到就整任务 `waitForComputer`（queued + `waiting_computer`，不设 notBefore，nextTask 本来只在 Bridge 线路在线时取任务，Bridge 重连 pump）。重入时提示追加 `offlineResumeNote`（列出离线时没做成的操作，要求现在补做并以此为准），完成后记 `<step>:computer_back`。
+- 客户端：`orchestrator.js`/`lanes.js` 显示「电脑离线 · 暂停」「电脑已连上 · 接着做」；`group.css` 把 `.lhc > .a` 改成 `.lh > .lhc > .a { display:none !important }`（真机核对 0.9.3 发现被 Lancer 同权重样式覆盖）。
+- 验证：新增 test/computer-offline.test.js；npm test 747 通过 0 失败。主控部署前线上 scheduler.js/service.js 与 HEAD 一致，无运行中任务；重启后 orchestrator、home-mount 均 active。
+- 回滚：`/opt/agentdesk-orchestrator/{scheduler,service}.js.bak-20261202-1346-offline` 拷回并重启（再 start agentdesk-home-mount）。
+
 ## 2026-12-02 21:40（北京时间）· 0.9.3 泳道间距与标题、组长颜色、任务线标题、重连后线路检查
 
 - 起因：Mac 截屏 18.58.37（泳道挤）、21.17.29（组长变紫、像换了界面）；真机测试时侧栏任务线标题显示旧的「calc.py 里…」；断网重连后「主控离线」持续约 4 分钟。

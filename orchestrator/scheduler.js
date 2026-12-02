@@ -493,6 +493,13 @@ class Scheduler {
       try {
         const result = await this.invoke(task, step, folder, signal, prompt);
         this.recordUsage(task, step, result.usage);
+        // 0.9.4: the computer went offline during this turn. Its answer was made without the computer, so it is not
+        // the step's result: the step waits for the computer and continues in the same session (computer_offline).
+        if (step.offline?.length && task.steps?.includes(step) && !signal.aborted) {
+          step.offlineWait = { at: new Date(this.now()).toISOString(), calls: step.offline.slice(-10) };
+          delete step.offline;
+          throw new Error('computer_offline:' + this.bridgeRoute(task.workspace));
+        }
         return result;
       } catch (error) {
         this.recordUsage(task, step, error.usage);
@@ -782,7 +789,7 @@ event(task, state, detail) {
   }
 
   eventKind(detail) {
-    if (detail.startsWith('executor_waiting:') || detail === 'owner_quota_cap') return 'waiting';
+    if (detail.startsWith('executor_waiting:') || detail === 'owner_quota_cap' || detail === 'waiting_computer') return 'waiting';
     if (detail.startsWith('triage_') || detail.startsWith('escalated:') || detail === 'rework_after_apply') return 'escalation';
     if (detail.startsWith('acceptance_')) return 'acceptance';
     if (detail.startsWith('review_')) return 'review';
@@ -1638,6 +1645,32 @@ event(task, state, detail) {
 
   // Codex (or Claude for plan/triage/accept) is configured but temporarily unusable: keep the task
   // queued and retry after a short delay instead of failing it or lending the work to another CLI.
+  // 0.9.4: a local tool call found the person's computer offline. Remembered on the step (once per step in the
+  // timeline); the step's turn then ends as computer_offline instead of as a result made without the computer.
+  recordOffline(taskId, stepId, call) {
+    const task = this.tasks.get(taskId);
+    const step = task?.steps?.find((item) => item.id === stepId);
+    if (!step) return;
+    const first = !step.offline?.length;
+    step.offline = [...(step.offline || []), { ...call, at: new Date(this.now()).toISOString() }].slice(-10);
+    this.save(task, task.state, stepId + ':computer_offline', first);
+  }
+
+  // The task waits in line; a queued task only starts again when its computer's Bridge route is up (nextTask), and
+  // the waiting step continues in its own session.
+  waitForComputer(task) {
+    task.waitingFor = 'computer';
+    delete task.notBefore;      // nextTask starts it only once the Bridge route is up again; reconnecting pumps
+    this.save(task, 'queued', 'waiting_computer');
+  }
+
+  static offlineResumeNote(wait) {
+    const calls = (wait.calls || []).map((call) => '- ' + [call.operation, call.command || call.path || call.tool].filter(Boolean).join(': ')).join('\n');
+    return '\n\nThe person\u2019s computer is back online. Earlier in this conversation these operations could not run because it ' +
+      'was offline:\n' + calls + '\nDo them now on the computer, then finish the step. Base your result on what they really show: ' +
+      'anything you concluded without them is replaced by this turn\u2019s result.';
+  }
+
   waitForExecutor(task, capability) {
     task.waitingFor = capability;
     if (task.ownerCapBlocked) {
@@ -1966,6 +1999,10 @@ event(task, state, detail) {
       if (controller.signal.reason?.message === 'revised' && task.state === 'queued') return;
       if (error.message?.startsWith('executor_waiting:')) {
         this.waitForExecutor(task, error.message.slice('executor_waiting:'.length));
+        return;
+      }
+      if (error.message?.startsWith('computer_offline:') && !controller.signal.aborted) {
+        this.waitForComputer(task);
         return;
       }
       if (!controller.signal.aborted || task.state !== 'cancelled') {
@@ -2482,6 +2519,8 @@ event(task, state, detail) {
           this.save(task, 'needs_review', 'local_operation_unknown');
           return;
         }
+        const offline = results.find((result) => result.status === 'rejected' && String(result.reason?.message).startsWith('computer_offline:'));
+        if (offline) throw offline.reason;
         const failed = results.find((result) => result.status === 'rejected');
         if (failed && wave.length > 1 && this.features?.stageGroups) task.serialAfterFailure = true;
         if (failed) {
@@ -3637,8 +3676,10 @@ event(task, state, detail) {
         else if (step.capability === 'triage') prompt += '\n\n' + TRIAGE_INSTRUCTION;
         if (continuationNote) prompt += continuationNote;
         if (task.snapshot && step.session && (step.sessionRecovery || step.attempts > 1)) prompt += this.recoveryNote(step);
+        if (step.offlineWait) prompt += Scheduler.offlineResumeNote(step.offlineWait);
         const { output } = await this.execute(task, step, folder, signal, prompt);
         signal.throwIfAborted();
+        if (step.offlineWait) { delete step.offlineWait; this.save(task, savedState(), step.id + ':computer_back', false); }
         await this.collectDeliveries(task, step);
         if (step.writeFailure) throw new Error(step.writeFailure);
         // Direct changes: a changing step that wrote nothing on the computer did not do its work, whatever it says;
@@ -3680,9 +3721,16 @@ event(task, state, detail) {
           this.trackReviewConflict(task);
         }
         return;
-      } catch (error) {
+      } catch (caught) {
         if (signal.aborted) throw signal.reason;
-        if (error.message.startsWith('executor_waiting:')) {
+        let error = caught;
+        // 0.9.4: the turn broke down after the computer went offline: that is waiting for the computer, not a failure.
+        if (step.offline?.length && !/^(?:computer_offline|executor_waiting):/.test(error.message)) {
+          step.offlineWait = { at: new Date(this.now()).toISOString(), calls: step.offline.slice(-10) };
+          delete step.offline;
+          error = new Error('computer_offline:' + this.bridgeRoute(task.workspace));
+        }
+        if (error.message.startsWith('executor_waiting:') || error.message.startsWith('computer_offline:')) {
           step.state = 'queued';
           delete step.finishedAt;
           throw error;

@@ -126,6 +126,7 @@ window.__groupReady = (async () => {
     cancelled: '任务已取消',
     cancel_requested: '已请求取消',
     owner_quota_cap: '今日额度上限已到，任务将在本地零点后继续。',
+    waiting_computer: '你的电脑离线了，任务暂停在原处；电脑一连上就接着做，不会重新开始。',
     triage_started: '任务遇到问题，已交给组长诊断。',
     triage_unavailable: '组长暂时不可用，稍后自动继续诊断；不会改派给其他成员。',
     triage_retry: '组长要求重试，任务重新排队。',
@@ -2040,6 +2041,8 @@ window.__groupReady = (async () => {
       const waiting = /^executor_waiting:(\w+)$/.exec(detail);
       if (waiting) add(`等待 ${memberName(waiting[1])} 可用，任务保持排队。`);
       else if (detail === 'owner_quota_cap') add('今日额度上限已到，任务将在本地零点后继续。');
+      else if (detail === 'waiting_computer') add('你的电脑离线了，任务暂停在原处；电脑一连上就接着做，不会重新开始。');
+      else if (/^[\w-]+:computer_back$/.test(detail)) add('电脑已重新连上，接着刚才的对话继续。');
       else if (detail === 'triage_started') add('任务遇到问题，已交给组长诊断。');
       else if (detail.startsWith('triage_unavailable')) add(textOf(detail));
       else if (detail === 'triage_rework' || detail === 'triage_retry') add('组长已给出处理意见，任务重新排队。');
