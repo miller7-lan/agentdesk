@@ -3676,10 +3676,14 @@ event(task, state, detail) {
         else if (step.capability === 'triage') prompt += '\n\n' + TRIAGE_INSTRUCTION;
         if (continuationNote) prompt += continuationNote;
         if (task.snapshot && step.session && (step.sessionRecovery || step.attempts > 1)) prompt += this.recoveryNote(step);
-        if (step.offlineWait) prompt += Scheduler.offlineResumeNote(step.offlineWait);
+        if (step.offlineWait) {
+          prompt += Scheduler.offlineResumeNote(step.offlineWait);
+          // Shown on the timeline as the step picks up again (电脑已连上 · 接着做).
+          this.save(task, savedState(), step.id + ':computer_back');
+        }
         const { output } = await this.execute(task, step, folder, signal, prompt);
         signal.throwIfAborted();
-        if (step.offlineWait) { delete step.offlineWait; this.save(task, savedState(), step.id + ':computer_back', false); }
+        delete step.offlineWait;
         await this.collectDeliveries(task, step);
         if (step.writeFailure) throw new Error(step.writeFailure);
         // Direct changes: a changing step that wrote nothing on the computer did not do its work, whatever it says;

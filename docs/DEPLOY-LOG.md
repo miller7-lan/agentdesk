@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 23:05（北京时间）· 0.9.8 群聊详情滚动（根因）+ 断网实测
+
+- 滚动根因（Mac CDP 实测）：不是 Cg 插槽，而是 `lancer-shell.js show()` 每次渲染 `giveBack('direct')` 把 #panel 还回 .workbench，`toolElement()` 再借回 .adn-tool，每秒一来一回清零滚动。修复：`giveBack(set, keep)`，任务详情打开时保留 #panel。发版前用 CDP Fetch 拦截把新 lancer-shell.js/process.js 换进运行中的 0.9.7 窗口测试：搬动 0 次，scrollTop 291.5 保持 10 秒。
+- 断网实测（task 8bb8b515，mac-5）：VPS2 探测到 Mac 断开后经 admin.sock 发 continue_review；accept-6 调本机工具 → `accept-6:computer_offline` → `waiting_computer`（queued）。Mac 恢复、bridge-mac.sock 重连后 accept-6 重新开始，cliCalls 第 2 次 `resumed: true`（同一 session），5 次本机调用，结论基于 Mac 实测（Node v25.8.0，npm test 20/20）。
+- 发现：`computer_back` 用 record=false 保存，时间线不显示；改为续接开始时记录事件。主控已部署（备份 scheduler.js.bak-20261202-1504-back，重启前只有一个 awaiting_approval 的旧任务 63142c06，未执行中）。
+- 另：断网后 VPS2 上旧的 root SSH 会话（Mac 反向隧道 15122）一直重传、占着端口，root 的 ClientAliveInterval 900 要约 45 分钟才清；只影响调试用的 `ssh mac`，不影响 AgentDesk 连接（bridge-mac.sock 几十秒内自动重连）。
+- 验证：npm test 748 通过。回滚：重装 0.9.7；主控拷回备份并重启（再 start agentdesk-home-mount）。
+
 ## 2026-12-02 22:50（北京时间）· 0.9.7 群聊详情滚动（第二次修）
 
 - 起因：Mac 自动更新到 0.9.5 后用户反馈「还是会拉回去」。0.9.5 在 Cg 搬动节点前读 scrollTop，但旧插槽先被 React 移除，面板此时已脱离文档（脱离文档的元素 scrollTop 读作 0），之后 lancer-shell `toolElement()` 先把它挂回 body，再被 Cg 搬进新插槽，所以读到的、还原的都是 0。

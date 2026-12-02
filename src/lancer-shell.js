@@ -581,13 +581,16 @@
     if (!borrowed[set].has(element)) borrowed[set].set(element, { parent: element.parentElement, next: element.nextSibling });
     into.appendChild(element);
   }
-  function giveBack(set) {
+  // keep: an element that stays where it is (and stays recorded as borrowed), so it is not moved home and back on
+  // every render — each move resets its scroll (0.9.7: 群聊详情 jumped to the top once a second).
+  function giveBack(set, keep) {
     for (const name of set ? [set] : Object.keys(borrowed)) {
       // Reverse order, so an element goes back before the sibling it was placed in front of.
       for (const [element, home] of [...borrowed[name]].reverse()) {
+        if (element === keep) continue;
         if (home.parent && element.parentElement !== home.parent) home.parent.insertBefore(element, home.next?.parentElement === home.parent ? home.next : null);
+        borrowed[name].delete(element);
       }
-      borrowed[name].clear();
     }
   }
   // A single chat inside the surface: the classic centre (breadcrumb, timeline or CLI terminal, its own composer), the
@@ -704,8 +707,9 @@
       giveBack('dispatch');
       dispatchBox?.remove();
     }
-    if (!direct) giveBack('direct');
     const tools = !direct && !dispatch && detailOpen;
+    // The detail panel stays in the tool box while it is shown; only a single chat or a closed detail takes it home.
+    if (!direct) giveBack('direct', tools ? document.querySelector('#panel') : null);
     host.classList.toggle('adn-detail-mode', tools);
     const toggle = headerElement().querySelector('button');
     toggle.textContent = tools ? '任务树' : '任务详情';
