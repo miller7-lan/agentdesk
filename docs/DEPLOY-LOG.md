@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 18:54（北京时间）· 0.8.17 群聊派遣、失败轨迹与 Grok 恢复
+
+- 发布提交 `585a264`。本地 739 项测试，730 通过、9 跳过。[main 三平台 CI](https://github.com/miller7-lan/agentdesk/actions/runs/46861559384) 和 [0.8.17 发布](https://github.com/miller7-lan/agentdesk/actions/runs/46861560040) 通过。Windows 覆盖安装检查通过。作为参考的 Windows 回环差分下载用例报 `Cannot read properties of null (reading 'request')`。
+- VPS2 主控空闲后进入维护，只替换 `adapters.js`，保留 VPS2 原来针对单聊工具的定制。重启并关闭维护，服务已恢复接单。使用同一个隔离测试会话再问上一轮的验收代号，Grok 成功读回。回滚副本 `/var/backups/agentdesk/adapters.pre-grok-resume.20261202T102533Z.js`。
+- 生产源 `latest.json` 已指向 0.8.17。Mac 和 Windows 安装包及两份 blockmap 的大小和 SHA-512 均与清单一致。Mac 实际从 0.8.16 应用内更新到 0.8.17，审计为 `installed`，新进程运行，`codesign --verify --deep --strict` 通过，回滚备份 `~/AgentDesk-backups/AgentDesk-0.8.16.app`。Windows 真机本轮未验收。
+- 回放真实群聊时间线核对派遣页、Codex 额度改派、失败及返工节点。启用常规动态效果时新验收节点飞入，开启减少动态效果时无飞入。增加阶段时有少量旧交接动画重播，记录待复核。
+
 ## 2026-12-02 16:42（北京时间）· 0.8.16 群聊合并、本机验证与泳道修复
 
 - 发布提交 `7628021`。本地 736 项测试，727 通过，9 跳过。临时仓库核实忽略文件碰撞阻止合并、撤销恢复部分暂存、占用目标分支时阻止改引用、同名项目缓存隔离。IPC 测试中同一次验证上报两次、命令只执行一次，运行期间重启门禁显示忙。浏览器验证 Claude 成员归属和直接答复事件数。
