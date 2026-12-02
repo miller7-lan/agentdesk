@@ -2157,6 +2157,11 @@ ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {
   if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '')) return { ok: false, error: 'invalid_request' };
   const root = groupLocalRoot(projectId);
   const cli = nativeCliBackend();
+  // The project's folder was moved or deleted: say so before anything is sent (the old way failed later on VPS2
+  // with "ENOENT … realpath '<folder>'").
+  const configured = appConfig?.value.projects.find((item) => item.id === projectId);
+  if (!root && configured?.kind === 'local' && typeof configured.localRoot === 'string' && configured.localRoot)
+    return { ok: false, error: 'project_folder_missing', path: configured.localRoot };
   if (!root || !cli?.groupPut) return { ok: false, error: 'no_local_project' };
   const gg = require('./group-git');
   let file;

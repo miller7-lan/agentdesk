@@ -1137,3 +1137,5 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 .merge-notice .merge-status { display: inline-block; min-width: 3em; opacity: .65; }
 /* Live work of a running member (lancer-shell.js liveText): one line per command/edit. */
 #lancerShell .process-assistant[data-running] .tx { white-space: pre-wrap; font-size: 12.5px; }
+/* The drop hint over the group/chat surface (live.js lancerZone). */
+#lancerShell > .drop-overlay.in-lancer { position: absolute; inset: 12px; z-index: 950; }

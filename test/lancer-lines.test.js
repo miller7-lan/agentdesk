@@ -58,3 +58,16 @@ test('0.8.11: a running member’s work shows live, on its own line and on the l
     groupModel: () => ({ nodes: [{ role: 'codex', kind: 'step', label: '改代码', stepId: 'fix', state: 'completed' }] }), activities });
   assert.equal(Object.values(done.messages).flat().some((row) => String(row.id).endsWith(':live')), false);
 });
+
+test('0.8.13: 让组长重新来 shows as a retry, and a failure is shown in words when known', () => {
+  const { toFixture } = load();
+  const tasks = [
+    { id: 'ffffffff-1', prompt: '写一份报告放桌面', state: 'failed', createdAt: '2026-12-02T05:00:00Z', error: "ENOENT: no such file or directory, realpath '/Users/me/Desktop/p'" },
+    { id: 'ffffffff-2', replyTo: 'ffffffff-1', prompt: '写一份报告放桌面\n\n（上一次没完成：找不到文件夹。请组长先查清原因，再换个办法重新安排。）', state: 'planning', createdAt: '2026-12-02T05:01:00Z' },
+  ];
+  const describe = (text) => /ENOENT/.test(text) ? '找不到文件夹「/Users/me/Desktop/p」' : text;
+  const fixture = toFixture({ projectName: 'p', tasks, memberName: (id) => id, groupModel: () => null, describe });
+  const rows = Object.values(fixture.messages).flat();
+  assert.deepEqual(rows.filter((row) => row.kind === 'user').map((row) => row.text), ['写一份报告放桌面', '让组长重新来']);
+  assert.ok(rows.some((row) => row.kind === 'assistant' && row.text === '找不到文件夹「/Users/me/Desktop/p」'));
+});

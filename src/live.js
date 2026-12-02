@@ -1649,8 +1649,15 @@
   const hideOverlay = () => { clearTimeout(dragTimer); overlayKind = ''; overlay.hidden = true; };
   // A native CLI chat takes drops itself (native-cli.js uploads them to VPS2 and types the paths).
   const cliOpen = () => !state.group && sess(state.active)?.surface === 'cli';
+  // The drop zone: the classic centre, or the group/chat surface (lancer-shell.js #lancerShell, mounted on <body>
+  // outside main.center while the classic workbench is hidden). 0.8.12: drops there were refused as "outside".
+  const lancerZone = () => { const host = document.getElementById('lancerShell'); return host && !host.hidden && document.body.classList.contains('lancer-mode') ? host : null; };
+  const inZone = (target) => center.contains(target) || Boolean(lancerZone()?.contains(target));
   const showOverlay = (k) => {
     clearTimeout(dragTimer); dragTimer = setTimeout(hideOverlay, 300);
+    const zone = lancerZone() || center;
+    if (overlay.parentElement !== zone) zone.appendChild(overlay);
+    overlay.classList.toggle('in-lancer', zone !== center);
     if (cliOpen()) { hideOverlay(); return; }
     const session = sess(state.active);
     const groupOpen = !!state.group && k === 'files';
@@ -1666,16 +1673,16 @@
   window.addEventListener('dragover', (e) => {
     const k = dragKind(e); if (!k) return;
     e.preventDefault();
-    if (center.contains(e.target)) { showOverlay(k); e.dataTransfer.dropEffect = state.group && k === 'files' ? 'copy' : sess(state.active)?.live ? (k === 'tree' ? 'link' : 'copy') : 'none'; }
+    if (inZone(e.target)) { showOverlay(k); e.dataTransfer.dropEffect = state.group && k === 'files' ? 'copy' : sess(state.active)?.live ? (k === 'tree' ? 'link' : 'copy') : 'none'; }
     else { hideOverlay(); e.dataTransfer.dropEffect = 'none'; }
   });
   window.addEventListener('drop', (e) => { if (dragKind(e)) e.preventDefault(); hideOverlay(); });
-  center.addEventListener('dragenter', (e) => { const k = dragKind(e); if (k) { e.preventDefault(); showOverlay(k); } });
+  document.addEventListener('dragenter', (e) => { const k = dragKind(e); if (k && inZone(e.target)) { e.preventDefault(); showOverlay(k); } });
   // 任何普通鼠标/键盘/失焦事件都说明拖动已结束
   ['dragend', 'mousemove', 'mousedown', 'blur'].forEach((t) => window.addEventListener(t, () => { if (!overlay.hidden) hideOverlay(); }, true));
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !overlay.hidden) hideOverlay(); }, true);
-  center.addEventListener('drop', async (e) => {
-    const k = dragKind(e); if (!k) return;
+  document.addEventListener('drop', async (e) => {
+    const k = dragKind(e); if (!k || !inZone(e.target)) return;
     if (cliOpen()) { hideOverlay(); return; }
     e.preventDefault(); e.stopPropagation(); hideOverlay();
     if (state.group && k === 'files') {

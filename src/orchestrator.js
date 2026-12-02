@@ -659,8 +659,14 @@ window.__groupReady = (async () => {
   };
   const statusName = (status) => statuses[status] || '待同步';
   const pill = (status) => `<span class="group-pill" data-status="${statuses[status] ? status : 'unknown'}">${statusName(status)}</span>`;
+  // A folder that is gone, as the Bridge reports it ("ENOENT: no such file or directory, realpath '/Users/…/项目'").
+  const missingFolder = (text) => {
+    const match = /ENOENT[^']*(?:realpath|stat|scandir|lstat) '([^']+)'/.exec(String(text || ''));
+    return match ? `找不到文件夹「${match[1]}」：它被移动或删除了。项目文件夹换了位置的话，到项目设置里重新选择后再让组长重新来。` : '';
+  };
   function textOf(detail) {
     if (details[detail]) return details[detail];
+    if (missingFolder(detail)) return missingFolder(detail);
     if (/spawn .*git.* ENOENT/i.test(detail || '')) return details.git_missing;
     const head = String(detail || '').split(':')[0];
     if (head !== detail && details[head] && /^(?:local_copy_|project_|git_)/.test(head)) return details[head];
@@ -2940,6 +2946,10 @@ window.__groupReady = (async () => {
           startedSnapshots.set(id, localStart);
           const left = sent.skipped?.length ? `；这几个没送进云端：${sent.skipped.map((item) => item.path).slice(0, 6).join('、')}${sent.skipped.length > 6 ? ' 等' : ''}（像密钥或超过 10 MB）` : '';
           A.toast(sent.busy ? `项目正在${sent.busy === 'merge' ? '合并' : '变基'}，这项任务只读${left}` : `项目已送到云端${left}`);
+        } else if (sent.error === 'project_folder_missing') {
+          const text = `这个项目的本机文件夹不在了：${sent.path}（被移动或删除了）。到项目设置里重新选择文件夹后再发；你的消息还在输入框里。`;
+          A.toast(text);
+          throw new Error(text);
         } else if (sent.error !== 'no_local_project') A.toast('项目没能送到云端（' + sent.error + '），这次按原来的方式进行');
       }
       if (current !== generation) return;

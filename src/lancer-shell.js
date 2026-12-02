@@ -108,8 +108,11 @@
       const model = groupModel(task) || { nodes: [], lanes: [] };
       const t0 = time(task.createdAt);
       const add = (event) => raw.push({ at: event.at || t0, ...event, lane: laneOf(event.actor) });
-      rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: typed(task.prompt), timestampLabel: clockText(t0) });
-      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: '你 · ' + (short(typed(task.prompt), 40) || '任务'), summary: typed(task.prompt).slice(0, 200), at: t0 });
+      // 让组长重新来 sends the first request again (with why it failed, for the lead): shown as a retry, not as the
+      // same message twice.
+      const retry = Boolean(task.replyTo) && /\n\n（上一次没完成：/.test(String(task.prompt || ''));
+      rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: retry ? '让组长重新来' : typed(task.prompt), timestampLabel: clockText(t0) });
+      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: retry ? '你 · 重新来' : '你 · ' + (short(typed(task.prompt), 40) || '任务'), summary: typed(task.prompt).slice(0, 200), at: t0 });
       if (task.prompt) details[task.id + ':start'] = [{ id: task.id + ':ask-detail', kind: 'think', label: '你的需求', duration: '', detail: typed(task.prompt) }];
       let previous = null;
       let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
@@ -160,7 +163,10 @@
         rows.push({ lane: laneOf('lead'), id: ansId + ':say', kind: 'assistant', at: ansAt + 1, after: ansId, actor: 'lead', text: cleanAnswer, timestampLabel: clockText(ansAt) });
         stat('lead').steps += 1;
       } else if (task.state === 'failed' && task.error && !rows.some((r) => r.id.startsWith(task.id + ':') && r.kind === 'assistant')) {
-        const errText = words(task.error) || readable(task.error);
+        // A known failure in words first (e.g. a folder that is gone), else the error code translated, else as it came.
+        const raw = String(task.error);
+        const said = describe(raw);
+        const errText = said && said !== raw ? readable(said) : words(task.error) || readable(raw);
         if (errText) {
           const errId = task.id + ':err';
           const errAt = time(task.updatedAt) || t0 + model.nodes.length + 2;
