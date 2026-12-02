@@ -48,7 +48,10 @@ function macProfile(home, extraDirs = []) {
 }
 
 const safeName = (name) => String(name || 'project').replace(/[\\/:*?"<>|\0-\x1f]/g, '_').replace(/^\.+/, '').trim().slice(0, 60) || 'project';
-const copyDir = (home, projectName) => path.join(home, 'AgentDesk 验证', safeName(projectName), '副本');
+const copyDir = (home, projectName, root) => {
+  const id = require('node:crypto').createHash('sha256').update(root).digest('hex').slice(0, 24);
+  return path.join(home, 'AgentDesk 验证', safeName(projectName) + '-' + id, '副本');
+};
 
 async function cleanCopy(copy) {
   await git(copy, ['clean', '-ffdxq', ...KEEP.flatMap((dir) => ['-e', dir])], { allowFail: true });
@@ -63,7 +66,7 @@ async function prepareCopy({ root, taskId, bundle, home = os.homedir(), projectN
   await git(top, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', '--force', bundle, `refs/heads/agentdesk/result/${taskId}:refs/agentdesk/result/${taskId}`]);
   const result = (await git(top, ['rev-parse', `refs/agentdesk/result/${taskId}^{commit}`])).trim();
   const checked = await inspectResult(top, start, result);
-  const copy = copyDir(home, projectName);
+  const copy = copyDir(home, projectName, await fs.promises.realpath(top));
   if (!fs.existsSync(path.join(copy, '.git'))) {
     fs.rmSync(copy, { recursive: true, force: true });
     fs.mkdirSync(path.dirname(copy), { recursive: true });

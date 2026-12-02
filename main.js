@@ -2213,9 +2213,11 @@ ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, titl
 // output goes to the window live, the report to VPS2 over the app's own SSH connection (group-verify).
 let groupVerifyQueue = Promise.resolve();
 const groupVerifying = new Map();
+const pendingVerifyReports = new Map();
 ipcMain.handle('group:verify', async (event, { projectId, taskId, workspace, commit } = {}) => {
   if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '') ||
       !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit || '')) return { ok: false, error: 'invalid_request' };
+  if (updateLocked()) return { ok: false, error: 'update_locked' };
   if (groupVerifying.has(taskId)) return { ok: false, error: 'verify_running' };
   const project = appConfig?.value.projects.find((item) => item.id === projectId);
   const root = groupLocalRoot(projectId);
@@ -2227,35 +2229,40 @@ ipcMain.handle('group:verify', async (event, { projectId, taskId, workspace, com
   const send = (channel, value) => { if (win && !win.isDestroyed()) win.webContents.send(channel, value); };
   const run = groupVerifyQueue.then(async () => {
     const gv = require('./group-verify');
-    const file = groupTemp('result.bundle');
-    let report;
-    try {
-      send('group:verify-progress', { taskId, phase: 'preparing' });
-      await cli.groupGet({ workspace, taskId, file });
-      const prepared = await gv.prepareCopy({ root, taskId, bundle: file, projectName: project.name, workdir: project.workdir });
-      if (prepared.commit !== commit) throw new Error('verify_result_changed');
-      send('group:verify-progress', { taskId, phase: 'running', command: project.verifyCommand });
-      let pending = '';
-      let timer;
-      const flush = () => { timer = undefined; if (pending) send('group:verify-progress', { taskId, phase: 'output', text: pending }); pending = ''; };
-      const outcome = await gv.runVerify({ command: project.verifyCommand, cwd: prepared.cwd, signal: controller.signal,
-        hiddenDirs: [app.getPath('userData')],
-        onOutput: (text) => { pending = (pending + text).slice(-16000); timer ||= setTimeout(flush, 400); } });
-      clearTimeout(timer); flush();
-      await gv.cleanCopy(prepared.copy).catch(() => {});
-      report = { commit, command: project.verifyCommand, platform: process.platform, ...outcome };
-    } catch (error) {
-      report = { commit, command: project.verifyCommand, platform: process.platform, code: null, output: '', durationMs: 0, error: String(error.message).slice(0, 200) };
-    } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
-    logger?.audit('group_verify', { taskId, status: report.code === 0 && !report.error ? 'passed' : 'failed', ...(report.error && { error: report.error.slice(0, 80) }) });
+    const key = JSON.stringify([projectId, workspace, taskId, commit]);
+    let report = pendingVerifyReports.get(key);
+    if (!report) {
+      const file = groupTemp('result.bundle');
+      try {
+        send('group:verify-progress', { taskId, phase: 'preparing' });
+        await cli.groupGet({ workspace, taskId, file });
+        const prepared = await gv.prepareCopy({ root, taskId, bundle: file, projectName: project.name, workdir: project.workdir });
+        if (prepared.commit !== commit) throw new Error('verify_result_changed');
+        send('group:verify-progress', { taskId, phase: 'running', command: project.verifyCommand });
+        let pending = '';
+        let timer;
+        const flush = () => { timer = undefined; if (pending) send('group:verify-progress', { taskId, phase: 'output', text: pending }); pending = ''; };
+        const outcome = await gv.runVerify({ command: project.verifyCommand, cwd: prepared.cwd, signal: controller.signal,
+          hiddenDirs: [app.getPath('userData')],
+          onOutput: (text) => { pending = (pending + text).slice(-16000); timer ||= setTimeout(flush, 400); } });
+        clearTimeout(timer); flush();
+        await gv.cleanCopy(prepared.copy).catch(() => {});
+        report = { commit, command: project.verifyCommand, platform: process.platform, ...outcome };
+      } catch (error) {
+        report = { commit, command: project.verifyCommand, platform: process.platform, code: null, output: '', durationMs: 0, error: String(error.message).slice(0, 200) };
+      } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+      logger?.audit('group_verify', { taskId, status: report.code === 0 && !report.error ? 'passed' : 'failed', ...(report.error && { error: report.error.slice(0, 80) }) });
+    }
     // A cancel is the person's choice, not a failed verification: VPS2 keeps waiting.
     if (report.error === 'cancelled') return { ok: false, error: 'cancelled', report };
     const out = groupTemp('verify.json');
     try {
       fs.writeFileSync(out, JSON.stringify({ ...report, output: String(report.output || '').slice(-16000) }));
       await cli.groupVerify({ workspace, taskId, file: out });
+      pendingVerifyReports.delete(key);
       return { ok: true, report: { ...report, output: String(report.output || '').slice(-4000) } };
     } catch (error) {
+      pendingVerifyReports.set(key, report);
       return { ok: false, error: 'verify_report_failed: ' + error.message, report };
     } finally { fs.rmSync(path.dirname(out), { recursive: true, force: true }); }
   });
@@ -2503,6 +2510,7 @@ function registerUpdateProbes() {
     const { runningCommands } = stopBridge.activity();
     return runningCommands ? gateBusy(`Bridge 仍有 ${runningCommands} 个命令在运行`) : gateIdle();
   });
+  updateGate.register('群聊本机验证', countProbe(() => groupVerifying.size, '群聊本机验证正在进行'));
   updateGate.register('群聊', groupTasksProbe(async () => hasControlChannel() ? orchestratorControl({ operation: 'open_tasks' }) : null));
   updateGate.register('审批与文件', countProbe(() => fileTurns.size + desktop.active.size +
     [...localChanges.values()].filter((scope) => scope.pending).length, '有待审批的操作、桌面操作或尚未完成的文件写入'));

@@ -269,6 +269,32 @@ async function inspectResult(top, start, result) {
   return { clean, files: files.filter((item) => !links.some((link) => link.path === item.path)), links, secrets, sensitive };
 }
 
+// A two-tree checkout may silently replace ignored files. Check new paths against
+// the actual folder, including directory/file transitions, before moving any ref.
+async function occupiedPath(top, base, next) {
+  const added = (await git(top, ['diff', '--no-renames', '--name-only', '--diff-filter=A', '-z', base, next])).split('\0').filter(Boolean);
+  if (!added.length) return false;
+  const tracked = new Set((await git(top, ['ls-tree', '-r', '-z', '--name-only', base])).split('\0'));
+  for (const file of added) {
+    const parts = file.split('/');
+    let prefix = '';
+    for (const part of parts) {
+      prefix = prefix ? prefix + '/' + part : part;
+      if (tracked.has(prefix)) break;
+      const entry = await fs.promises.lstat(path.join(top, prefix)).catch((err) => {
+        if (err.code !== 'ENOENT') throw err;
+      });
+      if (!entry) break;
+      if (prefix === file || !entry.isDirectory()) return true;
+    }
+  }
+  return false;
+}
+
+async function checkedOutElsewhere(top, ref) {
+  return (await git(top, ['worktree', 'list', '--porcelain', '-z'])).split('\0').includes('branch ' + ref);
+}
+
 async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   checkTask(taskId);
   const top = await topLevel(root);
@@ -284,6 +310,7 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   const before = await revParse(top, ref);
   if (!before) return { ok: false, error: 'branch_missing' };
   const onTarget = (await currentBranch(top)) === branch;
+  if (!onTarget && await checkedOutElsewhere(top, ref)) return { ok: false, error: 'branch_in_use' };
   // The save point: what the folder holds right now, committed on the branch (only when something is uncommitted).
   let save = before;
   let skipped = [];
@@ -299,19 +326,25 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   if (merged.tree === (await git(top, ['rev-parse', save + '^{tree}'])).trim()) return { ok: false, error: 'nothing_to_merge' };
   const message = `AgentDesk：${title}\n\n${String(body).trim()}\n`.replace(/\n{3,}$/, '\n');
   const commit = await commitTree(top, merged.tree, [save], message, { identity: await personIdentity(top) });
+  let indexTree;
   if (onTarget) {
-    if (save !== before) await git(top, ['update-ref', '-m', 'AgentDesk save point', ref, save, before]);
+    if (await occupiedPath(top, save, commit)) return { ok: false, error: 'untracked_would_be_overwritten' };
+    indexTree = (await git(top, ['write-tree'])).trim();
     await git(top, ['read-tree', save]);   // the index matches the save point; the folder already does
     await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
     // Two-tree merge: the folder and index move from the save point to the result; a file that is not tracked and
     // would be overwritten stops it before anything changes.
     try { await git(top, ['read-tree', '-m', '-u', save, commit]); }
-    catch (error) { return { ok: false, error: 'untracked_would_be_overwritten', detail: error.message, savePoint: save }; }
+    catch (error) {
+      await git(top, ['read-tree', indexTree]);
+      return { ok: false, error: 'untracked_would_be_overwritten', detail: error.message };
+    }
   }
-  await git(top, ['update-ref', '-m', 'AgentDesk: ' + title, ref, commit, save]);
-  await git(top, ['update-ref', 'refs/tags/agentdesk/save/' + taskId, save]);
-  await git(top, ['update-ref', 'refs/agentdesk/pre/' + taskId, before]);
-  await git(top, ['update-ref', 'refs/agentdesk/merged/' + taskId, commit]);
+  const refs = [`update ${ref} ${commit} ${before}`, `update refs/tags/agentdesk/save/${taskId} ${save}`,
+    `update refs/agentdesk/pre/${taskId} ${before}`, `update refs/agentdesk/merged/${taskId} ${commit}`];
+  if (indexTree) refs.push(`update refs/agentdesk/index/${taskId} ${indexTree}`);
+  else refs.push(`delete refs/agentdesk/index/${taskId}`);
+  await git(top, ['update-ref', '--stdin'], { input: refs.join('\n') + '\n' });
   return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped,
     files: checked.files.slice(0, 500), fileCount: checked.files.length, links: checked.links, secrets: checked.secrets, sensitive: checked.sensitive };
 }
@@ -329,21 +362,26 @@ async function undoMerge(root, { taskId, title = '', branch }) {
   const head = await revParse(top, ref);
   if (!head) return { ok: false, error: 'branch_missing' };
   const onTarget = (await currentBranch(top)) === branch;
+  if (!onTarget && await checkedOutElsewhere(top, ref)) return { ok: false, error: 'branch_in_use' };
   // Everything as it is now, so the undo itself can be undone.
   const now = onTarget ? (await folderTree(top, head)).tree : (await git(top, ['rev-parse', head + '^{tree}'])).trim();
   const keep = await commitTree(top, now, [head], `AgentDesk 撤销前：${title}\n`);
   await git(top, ['update-ref', 'refs/agentdesk/before-undo/' + taskId, keep]);
   const dirty = onTarget && now !== (await git(top, ['rev-parse', head + '^{tree}'])).trim();
+  const staged = onTarget && (await git(top, ['diff', '--cached', '--quiet', head], { allowFail: true })).code !== 0;
+  if (staged) return { ok: false, error: 'uncommitted_changes', keptAt: keep };
   if (head === merged) {
     // Nothing came after: the branch goes back to before the merge and the folder to the save point (the person's
     // uncommitted changes of that moment are uncommitted again).
     if (onTarget) {
       if (dirty) return { ok: false, error: 'uncommitted_changes', keptAt: keep };
+      if (await occupiedPath(top, head, save)) return { ok: false, error: 'untracked_would_be_overwritten' };
       await git(top, ['read-tree', head]);
       await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
       await git(top, ['read-tree', '-m', '-u', head, save]);
       await git(top, ['update-ref', '-m', 'AgentDesk undo', ref, pre, head]);
-      await git(top, ['read-tree', pre]);
+      const index = await git(top, ['rev-parse', '-q', '--verify', 'refs/agentdesk/index/' + taskId + '^{tree}'], { allowFail: true });
+      await git(top, ['read-tree', index.code === 0 ? index.stdout.trim() : pre]);
       await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
     } else await git(top, ['update-ref', '-m', 'AgentDesk undo', ref, pre, head]);
     await git(top, ['update-ref', '-d', 'refs/agentdesk/merged/' + taskId]);
@@ -355,6 +393,7 @@ async function undoMerge(root, { taskId, title = '', branch }) {
   if (reverted.conflicts) return { ok: false, error: 'undo_conflict', conflicts: reverted.conflicts.slice(0, 50), keptAt: keep };
   const commit = await commitTree(top, reverted.tree, [head], `撤销 AgentDesk：${title}\n\nThis reverts commit ${merged}.\n`, { identity: await personIdentity(top) });
   if (onTarget) {
+    if (await occupiedPath(top, head, commit)) return { ok: false, error: 'untracked_would_be_overwritten' };
     await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
     try { await git(top, ['read-tree', '-m', '-u', head, commit]); }
     catch (error) { return { ok: false, error: 'uncommitted_changes', detail: error.message, keptAt: keep }; }

@@ -1692,7 +1692,7 @@ window.__groupReady = (async () => {
     render();
     const result = await api.groupVerify({ projectId: project.id, taskId: task.id, workspace: projectOf(group), commit });
     verifyRuns.set(task.id, { commit, phase: 'done', command: project.verifyCommand, output: verifyRuns.get(task.id)?.output || '',
-      ...(!result.ok && { error: result.error }), ...(result.report && { code: result.report.code }) });
+      ...(!result.ok && { error: result.error }), ...(/^verify_report_failed:|^update_locked$/.test(result.error) && { retryAt: Date.now() + 15000 }), ...(result.report && { code: result.report.code }) });
     if (result.ok) A.toast(result.report.code === 0 && !result.report.error ? '本机验证通过' : '本机验证没通过，结果已交给组长');
     else if (result.error !== 'cancelled') A.toast('本机验证没跑成：' + verifyError(result.error));
     render();
@@ -1701,7 +1701,9 @@ window.__groupReady = (async () => {
   function autoVerify(group) {
     for (const task of group.records.values()) {
       if (task.state !== 'needs_review' || task.detail !== 'verify_pending' || !task.verification?.commit || !belongs(group, task)) continue;
-      if (verifyRuns.get(task.id)?.commit === task.verification.commit) continue;
+      const previous = verifyRuns.get(task.id);
+      if (previous?.commit === task.verification.commit &&
+          !(previous.retryAt && Date.now() >= previous.retryAt)) continue;
       startVerify(group, task);
     }
   }
@@ -1744,7 +1746,8 @@ window.__groupReady = (async () => {
   }
   const MERGE_ERRORS = {
     merge_conflict: 'AI 改的地方和你这期间改的地方撞了，你的文件夹没有动。', repository_busy: '项目正在合并或变基，先处理完再合并。',
-    untracked_would_be_overwritten: '有个没加进 Git 的文件会被覆盖，先挪开它再合并（保存点已存好）。', branch_missing: '任务开始时的分支已经不在了。',
+    branch_in_use: '目标分支正在另一个工作树中使用，请先在那里切换分支。',
+    untracked_would_be_overwritten: '有本机文件或目录会被覆盖，请先移开后重试。', branch_missing: '任务开始时的分支已经不在了。',
     nothing_to_merge: '这些改动你的分支上已经有了。', already_merged: '已经合并过了。', no_local_project: '这个项目没有本机文件夹。',
     uncommitted_changes: '有没提交的改动和要撤销的地方冲突，先提交或收好再撤销（现在的样子已另存）。', undo_conflict: '后来的改动和这项任务改的地方撞了，没法自动撤销。',
   };

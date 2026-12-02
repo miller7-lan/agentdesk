@@ -118,7 +118,8 @@
       let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
       const byStep = new Map();
       model.nodes.forEach((node, row) => {
-        const actor = actorOf(node.role);
+        if (node.label === '组长答复' && !node.stepId) return; // The full answer below supplies its event and message.
+        const actor = node.memberStep ? node.role : actorOf(node.role);
         const at = time(node.at) || t0 + row + 1;
         if (previous && previous !== actor && actor !== 'you') {
           const hand = task.id + ':hand:' + row;

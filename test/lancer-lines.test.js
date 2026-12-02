@@ -71,3 +71,15 @@ test('0.8.13: 让组长重新来 shows as a retry, and a failure is shown in wor
   assert.deepEqual(rows.filter((row) => row.kind === 'user').map((row) => row.text), ['写一份报告放桌面', '让组长重新来']);
   assert.ok(rows.some((row) => row.kind === 'assistant' && row.text === '找不到文件夹「/Users/me/Desktop/p」'));
 });
+
+test('a Claude member keeps its lane and a direct answer has exactly one tree event', () => {
+  const { toFixture } = load();
+  const task = { id: 'qa', state: 'completed', prompt: 'hello', answer: 'answer' };
+  const fixture = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id,
+    groupModel: () => ({ nodes: [
+      { role: 'claude', label: '组长答复', kind: 'commit', summary: 'answer' },
+      { role: 'claude', label: '实现', memberStep: true, stepId: 'write', state: 'completed', summary: 'member report' },
+    ] }) });
+  assert.equal(fixture.events.filter((e) => e.label === '组长答复').length, 1);
+  assert.ok(fixture.messages['ai:claude'].some((row) => row.text === 'member report'));
+});

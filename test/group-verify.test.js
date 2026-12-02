@@ -63,7 +63,7 @@ test('the result is verified on a separate copy; the project folder is not touch
   const branchesBefore = run(root, 'branch', '--list');
 
   const prepared = await V.prepareCopy({ root, taskId: 'tv', bundle, home, projectName: 'My/Proj' });
-  assert.equal(prepared.copy, path.join(home, 'AgentDesk 验证', 'My_Proj', '副本'));
+  assert.equal(prepared.copy, V.copyDir(home, 'My/Proj', fs.realpathSync(root)));
   assert.equal(fs.readFileSync(path.join(prepared.cwd, 'check.txt'), 'utf8'), 'ok\n');
   assert.equal(fs.readFileSync(path.join(prepared.cwd, 'a.txt'), 'utf8'), 'one\nmine\n');   // the start snapshot, with uncommitted work
   fs.mkdirSync(path.join(prepared.cwd, 'node_modules'));

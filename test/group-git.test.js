@@ -188,3 +188,32 @@ test('merge checks (§4.1): links out of the project left out, secrets and sensi
   assert.equal(G.linkEscapes('a/b', '../../c'), true);
   assert.equal(G.secretKind('const sha = "' + 'a1'.repeat(20) + '"'), '');
 });
+
+test('merge protects an ignored file, a checked-out sibling and the pre-merge index', async () => {
+  const root = project();
+  const id = 'folder-guard';
+  const start = path.join(root, '.git', 'start.bundle');
+  await G.startSnapshot(root, id);
+  await G.bundleStart(root, id, start);
+  const bundle = sandbox(start, id, (work) => write(work, 'result.txt', 'member'));
+  const opts = { taskId: id, branch: 'main', title: 'qa', bundle };
+  write(root, '.git/info/exclude', 'result.txt\n');
+  write(root, 'result.txt', 'private');
+  write(root, 'a.txt', 'staged');
+  run(root, 'add', 'a.txt');
+  write(root, 'a.txt', 'working');
+  const head = run(root, 'rev-parse', 'HEAD');
+  assert.equal((await G.mergeBack(root, opts)).error, 'untracked_would_be_overwritten');
+  assert.equal(read(root, 'result.txt'), 'private');
+  assert.equal(run(root, 'rev-parse', 'HEAD'), head);
+  assert.equal(run(root, 'show', ':a.txt'), 'staged');
+  fs.unlinkSync(path.join(root, 'result.txt'));
+  assert.equal((await G.mergeBack(root, opts)).ok, true);
+  assert.equal((await G.undoMerge(root, opts)).ok, true);
+  assert.equal(run(root, 'show', ':a.txt'), 'staged');
+  assert.equal(read(root, 'a.txt'), 'working');
+  run(root, 'switch', '-qc', 'elsewhere');
+  run(root, 'worktree', 'add', '-q', path.join(root, '.git', 'sibling'), 'main');
+  assert.equal((await G.mergeBack(root, opts)).error, 'branch_in_use');
+  assert.equal(run(root, 'rev-parse', 'main'), head);
+});

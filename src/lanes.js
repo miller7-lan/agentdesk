@@ -252,7 +252,7 @@
       const failed = failedRecord(step, state);
       const meta = [state === 'replaced' && failed ? '失败记录' : '', took, files ? files + ' 个文件' : '', tries ? '第 ' + (tries + 1) + ' 次' : '', verdict].filter(Boolean).join(' · ');
       const summary = String(step.error || step.output || step.brief || '').replace(/\s+/g, ' ').trim();
-      add({ role: step.role || 'claude', label: cap, stepId: step.id, state, model: step.model || '',
+      add({ role: step.role || 'claude', memberStep: !['plan', 'accept', 'triage'].includes(step.capability), label: cap, stepId: step.id, state, model: step.model || '',
         dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
         kind: failed ? 'error' : step.capability === 'review' || step.capability === 'accept' ? 'review'
           : step.capability === 'triage' ? 'retry' : state === 'completed' ? 'commit' : 'start',
