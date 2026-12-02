@@ -154,6 +154,11 @@
       // same message twice.
       const retry = Boolean(task.replyTo) && /\n\n（上一次没完成：/.test(String(task.prompt || ''));
       rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: retry ? '让组长重新来' : typed(task.prompt), timestampLabel: clockText(t0) });
+      // 0.9.9: what the person sent to this task later (继续, answers to the lead, a change of direction), at its time.
+      for (const [i, message] of (task.userLog || []).entries()) {
+        const at = time(message.at);
+        if (message.text && at) rows.push({ lane: laneOf('lead'), id: task.id + ':said:' + i, kind: 'user', at, placeAt: at, text: typed(message.text), timestampLabel: clockText(at) });
+      }
       add({ id: task.id + ':start', kind: 'start', actor: 'you', label: retry ? '你 · 重新来' : '你 · ' + (short(typed(task.prompt), 40) || '任务'), summary: typed(task.prompt).slice(0, 200), at: t0 });
       if (task.prompt) details[task.id + ':start'] = [{ id: task.id + ':ask-detail', kind: 'think', label: '你的需求', duration: '', detail: typed(task.prompt) }];
       let lastEvent = task.id + ':start', lastPlan = lastEvent;
@@ -233,6 +238,13 @@
     const clocks = new Map(raw.map((event) => [event.id, clockText(event.at)]));
     const events = raw.map((event, index) => { const { at, ...rest } = event; return { index, time: index * 0.4, ...rest }; });
     const timeOf = new Map(events.map((event) => [event.id, event.time]));
+    // A later message sits just before the first event that came after it (or after the last one).
+    for (const row of rows) {
+      if (row.placeAt === undefined) continue;
+      const next = raw.find((event) => event.at > row.placeAt);
+      row.after = next ? next.id : raw.at(-1)?.id;
+      row.tail = !next;
+    }
     // The lead first, then members in the order they first worked.
     const order = ['ai:lead', ...new Set(events.map((event) => event.lane).filter((lane) => lane !== 'ai:lead'))].filter((lane) => stats.has(lane));
     const colors = window.LancerProcess?.laneColors || ['#3B82F6', '#8B5CF6', '#10B981', '#DB2777'];
@@ -247,7 +259,7 @@
     for (const laneId of order) {
       const { actor, steps } = stats.get(laneId);
       titles[laneId] = { title: memberName(actor) + ' · 运行情况', branch: steps ? steps + ' 步' : '' };
-      const list = rows.filter((row) => row.lane === laneId).map(({ lane, after, at, ...row }) => ({ ...row, time: (timeOf.get(after) ?? 0) + (row.kind === 'user' ? -0.1 : 0.2) }));
+      const list = rows.filter((row) => row.lane === laneId).map(({ lane, after, at, placeAt, tail, ...row }) => ({ ...row, time: (timeOf.get(after) ?? 0) + (row.kind === 'user' ? (tail ? 0.15 : -0.1) : 0.2) }));
       for (const event of events.filter((item) => item.lane === laneId)) {
         const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,

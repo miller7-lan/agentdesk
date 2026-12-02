@@ -30,6 +30,10 @@ export const PATCHES = [
     'o?(0,J.jsxs)("span",{className:"lt-wrap",children:[s.logo?(0,J.jsx)("img",{className:"lt-logo",src:s.logo,alt:"",draggable:!1}):null,(0,J.jsx)("span",{className:"lt",style:{background:s.color},children:s.name})]}):null'],
   ['(0,_A.jsx)("span",{className:"tg",style:{background:h?.color},children:l.assistants?h?.parentLaneId?"分支":"会话":h?.name})',
     '!l.assistants&&h?.logo?(0,_A.jsx)("img",{className:"lt-logo tg-logo",src:h.logo,alt:"",draggable:!1}):null,(0,_A.jsx)("span",{className:"tg",style:{background:h?.color},children:l.assistants?h?.parentLaneId?"分支":"会话":h?.name})'],
+  // 全部会话 (0.9.9): the interleaved view listed only rows tied to events, so nothing the person typed showed there.
+  // Their messages from every line join in at their time.
+  ['.flatMap(o=>A.messages[o.lane]?.find(r=>r.eventId===o.id)??[]);',
+    '.flatMap(o=>A.messages[o.lane]?.find(r=>r.eventId===o.id)??[]).concat(Object.values(A.messages).flat().filter(r=>r.kind==="user"&&r.time<=e.time)).sort((o,r)=>o.time-r.time);'],
 ];
 
 export function patchBundle(file) {

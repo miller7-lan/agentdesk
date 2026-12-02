@@ -286,6 +286,15 @@ function validateSteps(plan, availableRoles, router, pick, allowedRole = () => t
 // What another member of the same project may see: progress and verdicts, never the owner's prompt,
 // raw CLI output, file paths, patches, logs or workspace name. The owner and an admin still receive
 // the full status through Scheduler.status.
+// Every message the person sends to a task after the first request: the list the lead reads (userMessages) and,
+// with its time, what the app shows in the conversation (userLog, 0.9.9 — follow-ups did not show at all before).
+function noteUserMessage(task, text) {
+  (task.userMessages ||= []).push(text);
+  (task.userLog ||= []).push({ text: clip(String(text || ''), 4000), at: new Date().toISOString() });
+  if (task.userLog.length > 50) task.userLog = task.userLog.slice(-50);
+  return task.userMessages.length;
+}
+
 function publicTask(task) {
   const metrics = task.metrics;
   const acceptance = task.acceptance;
@@ -294,6 +303,7 @@ function publicTask(task) {
     id: task.id, owner: task.owner || 'local', project: task.project,
     state: task.state, stage: task.stage, createdAt: task.createdAt, updatedAt: task.updatedAt,
     mode: task.mode || 'normal', replyTo: task.replyTo, via: task.via, broadcastId: task.broadcastId, group: task.group,
+    ...(task.userLog?.length && { userLog: task.userLog.map(({ text, at }) => ({ text, at })) }),
     detail: String(task.detail || '').split(':')[0],
     // Verification on the person's computer (GROUP-SSH-BRANCHES §5): the app starts it from the task list.
     ...(task.verification && { verification: (({ state, commit, round, reason, code, command, error, failures }) =>
@@ -1187,7 +1197,7 @@ event(task, state, detail) {
       if (round.revision !== revision || !['awaiting_details', 'awaiting_approval'].includes(task.state)) {
         throw new Error('plan_changed');
       }
-      (task.userMessages ||= []).push(reply);
+      noteUserMessage(task, reply);
       delete round.resumeAt;
       round.reply = reply;
       // Typed instead of pressing the button, after the project could not be read.
@@ -1239,7 +1249,7 @@ event(task, state, detail) {
     // While members are at work, the lead first decides what the message means for each step, so a remark that
     // only adds something does not throw away half-done work (decideRevision). With nothing at work, or while
     // the task is between stages, the rest is planned again.
-    (task.userMessages ||= []).push(text.trim());
+    noteUserMessage(task, text.trim());
     const active = (task.steps || []).filter((step) => ['running', 'queued'].includes(step.state) && !this.isAcceptStep(step));
     if (active.length && !active.some((step) => step.fileIntent || step.deliveryTarget || step.localTools === 'files') && task.state === 'running' && this.running.has(task.id)) {
       (task.revisions ||= []).push({ text: text.trim(), at: new Date(this.now()).toISOString(), state: 'deciding' });
@@ -2826,7 +2836,7 @@ event(task, state, detail) {
     if (action === 'skip') {
       task.answerOnly = true;
       round.reply = '不用项目，直接回答';
-      (task.userMessages ||= []).push(round.reply);
+      noteUserMessage(task, round.reply);
       this.save(task, 'queued', 'plan_reply_received', true, { revision });
       this.pump();
       return this.status(task.id);
@@ -2847,7 +2857,7 @@ event(task, state, detail) {
     }
     round.reply = action === 'init' ? '已初始化项目' : '已安装 Git';
     delete round.prepareError;
-    (task.userMessages ||= []).push(round.reply);
+    noteUserMessage(task, round.reply);
     this.save(task, 'queued', action === 'init' ? 'project_initialized' : 'git_installed', true, { revision });
     this.pump();
     return this.status(task.id);
@@ -4662,7 +4672,7 @@ event(task, state, detail) {
     if (attachments?.length) reply = this.addAttachments(task, clip(String(reply || '继续'), 2000), attachments, requestId);
     task.reviewContinuation = { reply: clip(String(reply || ''), 12000), at: new Date(this.now()).toISOString() };
     if (requestId) (task.continuationRequests ||= []).push(requestId);
-    if (task.reviewContinuation.reply) (task.userMessages ||= []).push(task.reviewContinuation.reply);
+    if (task.reviewContinuation.reply) noteUserMessage(task, task.reviewContinuation.reply);
     task.authorizedReworkLimit = (task.reworkRounds || 0) + 1;
     task.acceptance = { stepId: last.id, verdict: 'recheck' };
     task.stage = 'awaiting_acceptance';

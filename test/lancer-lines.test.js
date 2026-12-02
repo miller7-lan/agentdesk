@@ -168,3 +168,23 @@ test('0.9.6: member lanes carry their AI company logo; the person and 本机 hav
     .includes('className:"lt-wrap"') ? { PATCHES: true } : { PATCHES: false };
   assert.ok(PATCHES, 'bundle shows the logo in front of the member tag');
 });
+
+test('0.9.9: messages sent to a task later show on the lead line at their time', () => {
+  const { toFixture } = load();
+  const task = { id: 'hhhhhhhh-7', prompt: '修一下测试', state: 'needs_review', createdAt: '2026-12-02T03:00:00Z',
+    userLog: [{ text: '再验收一次', at: '2026-12-02T03:00:07Z' }] };
+  const groupModel = () => ({ nodes: [
+    { role: 'claude', kind: 'plan', label: '规划', state: 'completed', at: '2026-12-02T03:00:01Z' },
+    { role: 'codex', kind: 'step', label: '改代码', stepId: 'fix', state: 'completed', at: '2026-12-02T03:00:05Z' },
+    { role: 'claude', kind: 'review', label: '验收', stepId: 'accept-2', state: 'completed', at: '2026-12-02T03:00:09Z' },
+  ] });
+  const fixture = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel });
+  const lead = fixture.messages['ai:lead'];
+  const said = lead.find((row) => row.id === 'hhhhhhhh-7:said:0');
+  assert.ok(said, 'follow-up row on the lead line');
+  assert.equal(said.kind, 'user');
+  assert.equal(said.text, '再验收一次');
+  const events = fixture.events;
+  const before = events.filter((event) => event.time < said.time).length;
+  assert.ok(before > 0 && before < events.length, 'placed between the events around its time');
+});

@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 00:15（北京时间）· 0.9.9 全部会话显示你的消息
+
+- 起因：用户问「为什么我或者刚刚机器发的消息没有在全部会话出现」。两个原因：① Lancer 的全部会话（process.js `wk`，lane==="all"）只取与事件对应的消息行，user 行从不进入；② 任务开始后的追加消息只进 `task.userMessages`（publicTask 不公开、也没有时间），客户端只画第一条 prompt 和 guidance。
+- 主控：`noteUserMessage()` 替换 5 处 `userMessages.push`，同时记 `userLog [{text, at}]`（最多 50 条），publicTask 公开 `userLog`。已部署（备份 scheduler.js.bak-20261202-1609-userlog；部署前无执行中任务）。旧任务没有 userLog，不回填。
+- 客户端：`lancer-shell.js` 把 userLog 画成组长线上的 user 行，放在发送时间之后的第一个事件前（没有则放最后）；`bundle-patches.mjs` 让全部会话合并各线的 user 行并按时间排序。
+- 验证：npm test 749 通过；用 CDP Fetch 把新文件换进 Mac 上运行的 0.9.7 窗口，全部会话里出现了用户消息。
+- 回滚：重装 0.9.8；主控拷回备份并重启（再 start agentdesk-home-mount）。
+
 ## 2026-12-02 23:05（北京时间）· 0.9.8 群聊详情滚动（根因）+ 断网实测
 
 - 滚动根因（Mac CDP 实测）：不是 Cg 插槽，而是 `lancer-shell.js show()` 每次渲染 `giveBack('direct')` 把 #panel 还回 .workbench，`toolElement()` 再借回 .adn-tool，每秒一来一回清零滚动。修复：`giveBack(set, keep)`，任务详情打开时保留 #panel。发版前用 CDP Fetch 拦截把新 lancer-shell.js/process.js 换进运行中的 0.9.7 窗口测试：搬动 0 次，scrollTop 291.5 保持 10 秒。
