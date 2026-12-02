@@ -2354,8 +2354,8 @@ function registerUpdateProbes() {
     return count ? gateBusy('Claude / Grok / Antigravity 单聊正在执行、等待审批或等待回复') : gateIdle();
   });
   updateGate.register('原生单聊', countProbe(() => nativeTurns.size, '本机原生单聊正在执行'));
-  // CLI single chats (their own SSH sessions, not nativeTurns): a restart would cut a CLI that is working or waiting.
-  updateGate.register('CLI 单聊', countProbe(() => nativeCli ? nativeCli.activeCount() : 0, 'CLI 单聊仍连着 VPS2（正在执行或等待输入）'))
+  // CLI single chats (their own SSH sessions, not nativeTurns): only ones still printing block; idle ones resume after.
+  updateGate.register('CLI 单聊', countProbe(() => nativeCli ? nativeCli.activeCount() : 0, 'CLI 单聊正在执行（30 秒内仍有输出）'))
   updateGate.register('本机后台进程', async () => {
     const native = nativeDesktop();
     return native ? native.idleProbe() : gateIdle();

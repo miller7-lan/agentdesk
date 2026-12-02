@@ -1,8 +1,8 @@
 # 群聊的多任务线界面（Lancer 风格）
 
-2026-12-01，分支 `claude/sharp-brown-0fzzdv`，**未合并到 main，等验收**。
+2026-12-01，分支 `claude/sharp-brown-0fzzdv`，0.8.0 合入 main 并发布；0.8.2 起是唯一界面（经典界面和旧侧栏已删除），单聊也在这个界面里打开。
 
-群聊打开时，整个窗口换成旧版 Lancer（提交 `0ccc458`，2026-11-17）的「多任务线 · 会话过程」界面：左边是任务线和会话，中间是自上而下、不带气泡的对话，右边是 GitTree 任务树。界面右上角「经典界面」切回原来的群聊，群聊头部「多任务线界面」再切回来，选择记在本机（`localStorage` 的 `agentdesk.lancerShell`）。第三方代码和打包方法见 [src/vendor/lancer-process/README.md](../src/vendor/lancer-process/README.md)。
+整个窗口是旧版 Lancer（提交 `0ccc458`，2026-11-17）的「多任务线 · 会话过程」界面。群聊：左边两层菜单，中间是自上而下、不带气泡的对话，右边是 GitTree 任务树。单聊（以及什么都没打开时）：左边同样的菜单，中间放原来的单聊区（面包屑、时间线或 CLI 终端、单聊输入框）和工作区面板，接力条、任务树和 Lancer 输入框隐藏（`showDirect`）。第三方代码和打包方法见 [src/vendor/lancer-process/README.md](../src/vendor/lancer-process/README.md)。
 
 ## 文件
 
@@ -18,11 +18,11 @@
 
 | Lancer | AgentDesk |
 |---|---|
-| 任务线（lane） | 一个群聊任务，最多显示最近 6 个 |
-| 接力条（relay） | 这个任务里成员干活的先后顺序；等你确认时最后是「你」 |
+| 任务线（lane） | 一位成员（组长、Codex、Grok、Antigravity…），显示它在最近 6 个任务里的全部步骤；0.8.4 起，之前是一个任务一条 |
+| 接力条（relay） | 每条线只有这位成员；顶部接力条隐藏（任务树已经显示交接） |
 | 事件（event） | `lanes.js` 的 `groupModel` 节点：规划、步骤、验收、测试、等你；成员换人时补一个「交接 → 某某」事件 |
 | 对话（messages） | 你的需求、各成员完成时的汇报、每个事件一行 |
-| 侧栏 | 「项目 · 群聊」一组（任务线），「单聊」一组（点了打开单聊） |
+| 侧栏 | 数据里仍有「项目 · 群聊」「单聊」两组（上游的接力条等会读），界面上显示的是 AgentDesk 自己的两层菜单（见下文） |
 | 时间轴 | 所有任务线的事件按发生时间排在同一条时钟上，间隔 0.4 |
 
 ## 已做
@@ -43,9 +43,8 @@
 - 真实任务的活动记录只在本地示例里看过「摘要」这一层，真机上要看一次完整记录的样子。
 - 失败后重试的红色虚线，本地示例里没有失败任务，还没实际看到。
 - 单聊仍然打开原来的单聊界面，没有放进这个界面。
-- 左侧的一级、二级菜单，见下一节。
 
-## 下一步：左侧改成一级、二级菜单（已定，未实现）
+## 左侧的一级、二级菜单（0.8.0 已实现）
 
 现在左侧是上游的侧栏（项目名、模块、成员、会话混在一页）。改成两层，像手机设置那样进出：
 
@@ -68,7 +67,26 @@
 - 进入二级后，各行依次浮现（每行晚 20–30 毫秒，从下方 4 像素升起并淡入）；数据刷新时不重播，只在换层时播一次。
 - 返回键按下时有轻微缩放回弹；开了「减少动态效果」时一律不播放，直接切换。
 
-**做法**：上游界面留了侧栏插槽，用它换掉上游侧栏。`entry.tsx` 加 `sidebar` 参数，像输入框一样把 AgentDesk 自己的元素放进去；`src/lancer-shell.js` 生成两层菜单并记住当前层和项目，两个面板常驻、只换列表内容，所以刷新不会打断动画；`src/orchestrator.js` 的 `syncLancer` 传入项目列表（`D.projects`、`groupsOf`、`unreadCount`、`taskCount`、`D.sessions`）和打开、新建群聊或单聊的操作（`A.openGroup`、`A.openSession`、`createGroup`、`__providerDirect.choose`）。
+**做法**（已按此实现）：上游界面留了侧栏插槽，用它换掉上游侧栏。`entry.tsx` 加 `sidebar` 参数，像输入框一样把 AgentDesk 自己的元素放进去；`src/lancer-shell.js` 生成两层菜单并记住当前层和项目，两个面板常驻、只换列表内容，所以刷新不会打断动画；`src/orchestrator.js` 的 `syncLancer` 传入项目列表（`D.projects`、`groupsOf`、`unreadCount`、`taskCount`、`D.sessions`）和打开、新建群聊或单聊的操作（`A.openGroup`、`A.openSession`、`createGroup`、`__providerDirect.choose`）。实际代码：`orchestrator.js` 的 `lancerNav()` 汇总数据，`lancer-shell.js` 的 `navFor`/`go`/`drawL1`/`drawL2` 画两层，样式在 `group.css` 末尾的 `.adn-*`。在二级菜单按 Esc 也返回一级。数据只在群聊重画时刷新，单聊列表变化要等下一次群聊重画才出现。
+
+## 从旧界面接过来的部分（0.8.2）
+
+旧标题栏、旧侧栏和左分隔条已从 `index.html` 删除，对应的代码和样式一并删除。仍要用的旧元素放在 `#navParts`（隐藏），由 `lancer-shell.js` 借进菜单：「新建项目」在一级菜单顶部，额度条和底部按钮（工作区、诊断、更新、主控线路、外观、深浅色）在菜单最下方。底部状态栏保持显示（多任务线界面让出底部 31 像素）。`renderSidebar()` 现在只刷新这个菜单。
+
+| 旧入口 | 现在 |
+|---|---|
+| 项目行右键 / ··· 菜单 | 一级菜单项目行右键或 ···，二级菜单标题的 ···（`window.__projectMenu`，projects.js） |
+| 删除群聊 × | 二级菜单群聊行右侧 × |
+| 单聊右键菜单、双击重命名 | 二级菜单单聊行（`data-chat-menu`，live.js 监听整个页面） |
+| Ctrl+K 搜索 | 一级菜单搜索框（`AgentDeskLancer.focusSearch`） |
+| Ctrl+B 切换侧栏、侧栏宽度拖动 | 删除 |
+
+## 0.8.4 补充
+
+- **样式隔离**：上游样式表原来是整个应用的，`*{margin:0;padding:0}`、`button{height:26px;white-space:nowrap}` 和 `:root`/`body` 上的变量在界面显示时作用于整个窗口，把 AgentDesk 自己的按钮和文字挤在一起。`build.mjs` 打包后把元素规则和上游的 `@scope` 都限定为 `@scope (…) to ([data-agentdesk-owned])`，`:root`、`body` 规则移到 `.lancer-process`；`entry.tsx` 给放进插槽的 AgentDesk 元素加 `data-agentdesk-owned`。
+- **任务详情**：标题栏「任务详情 / 任务树」切换；任务详情把经典右侧面板（`#panel`，任务、泳道、改动、输出、成员）放进上游的 `toolPanel` 插槽。待回答框（`lancerActions`）：补丁待审「查看并应用」、权限批准、选接手模型、失败重试；后三个点的是隐藏的经典任务卡片上的同一个按钮（`data-forward`）。
+- **派遣记录**：二级菜单每个群聊下面列出组长派给成员的单聊记录（只读），点开在中间显示。
+- 消息时间用真实时间（`timestampLabel`）；成员汇报去掉 VPS2 工作树路径和 Markdown 粗体；引导线不透明度 0.3。
 
 ## 验证
 

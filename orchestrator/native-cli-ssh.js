@@ -134,6 +134,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     let readyAt = 0;
     let tail = '';
     term.onData((text) => {
+      entry.outputAt = Date.now();
       const data = Buffer.from(text, 'utf8');
       tail = (tail + text).slice(-2000);
       if (!ready) {
@@ -420,9 +421,11 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         default: throw new Error('invalid_cli_operation');
       }
     },
-    // CLI chats with a live connection (for the update gate: an update restart would cut them off).
-    activeCount() {
-      return [...sessions.values()].filter((entry) => entry.term && !entry.closing).length;
+    // CLI chats that are working (for the update gate). Merely connected ones do not count: a restart ends their CLI on
+    // VPS2 and the next connection continues the same conversation, so an idle chat loses nothing. A CLI at work
+    // keeps redrawing its screen (spinner, output), so "printed something in the last 30 s" marks it as busy.
+    activeCount({ now = Date.now(), quietMs = 30000 } = {}) {
+      return [...sessions.values()].filter((entry) => entry.term && !entry.closing && now - (entry.outputAt || 0) < quietMs).length;
     },
     // Quitting AgentDesk disconnects: the CLIs on VPS2 end and continue their conversations next time.
     closeAll() {

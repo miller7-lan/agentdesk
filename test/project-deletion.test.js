@@ -225,3 +225,26 @@ test('a folder that reappears between the confirmation and the deletion stops th
     remote: async () => {}, local: async () => {}, unregister: async () => { removed = true; } }), /项目目录已变化/);
   assert.equal(removed, false);assert.ok(await exists(project.localRoot));
 });
+
+test('task message cleanup deletes inside SQLite by task and leaves other tasks and buckets alone', async t => {
+  const { store } = await stateFixture(t);
+  const gone = '11111111-1111-4111-8111-111111111111', kept = '22222222-2222-4222-8222-222222222222';
+  for (const bucket of ['sent', 'received', 'streams', 'grants']) {
+    store.put(bucket, bucket + '-a', { id: bucket + '-a', taskId: gone });
+    store.put(bucket, bucket + '-b', { id: bucket + '-b', taskId: kept });
+  }
+  store.put('received', 'no-task', { id: 'no-task', state: 'finished' });
+  store.put('settings', 'other', { taskId: gone });
+  // Reading a bucket whole was what ran VPS2 out of memory; the cleanup must not do it.
+  const all = store.all;
+  store.all = () => { throw Error('deleteTaskMessages must not load whole buckets'); };
+  assert.equal(store.deleteTaskMessages([]), 0);
+  assert.equal(store.deleteTaskMessages([gone, gone]), 4);
+  store.all = all;
+  for (const bucket of ['sent', 'received', 'streams', 'grants']) {
+    assert.equal(store.get(bucket, bucket + '-a'), undefined);
+    assert.equal(store.get(bucket, bucket + '-b').taskId, kept);
+  }
+  assert.ok(store.get('received', 'no-task'));
+  assert.ok(store.get('settings', 'other'));
+});

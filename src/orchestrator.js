@@ -261,7 +261,10 @@ window.__groupReady = (async () => {
   }
   for (const project of savedProjects) {
     if (typeof project.id === 'string' && /^group-[a-f0-9-]+$/.test(project.id) && typeof project.name === 'string') {
-      A.D.projects.push(project);
+      // The configured project list (projects.js) may already hold it; listing it twice showed the project twice.
+      const listed = A.D.projects.find((item) => item.id === project.id);
+      if (listed) { if (!listed.serverProject && project.serverProject) listed.serverProject = project.serverProject; }
+      else A.D.projects.push(project);
     }
   }
 
@@ -1505,7 +1508,7 @@ window.__groupReady = (async () => {
     if (projectId) connectProject(projectId).catch((error) => A.toast('连接没有完成：' + error.message));
   });
 
-  // Lancer's 多任务线 interface for the open group chat (src/lancer-shell.js); 经典界面 turns it off.
+  // The window's Lancer interface (src/lancer-shell.js): the open group chat, or a single chat in the same window.
   // Step details in the Lancer conversation: a row's activity record is fetched when the row is opened, and again
   // every few seconds while an open row's step is still running. Lead rows without a step are the plan rounds.
   const lancerActivity = new Map();   // event id -> { activity, at, loading }
@@ -1538,10 +1541,91 @@ window.__groupReady = (async () => {
     return step ? step.state === 'running' : target.task.state === 'planning';
   };
 
+  // The data for the surface's left side (lancer-shell.js navFor): every project with its group chats and the person's
+  // own single chats (the lead's read-only dispatch records stay in the group's task lines), and what to do on a click.
+  const LANCER_RUNNING = new Set(['planning', 'running', 'applying', 'testing', 'triaging']);
+  function lancerNav({ project = projectIdOf(state.group), chat = null } = {}) {
+    const sessions = A.D.sessions || [];
+    const projects = (A.D.projects || []).map((project) => {
+      const list = groupsOf(project.id).map(({ id, name }) => {
+        const records = [...(groups.get(id)?.records.values() || [])].filter((task) => !task.redacted);
+        // The lead's dispatches in this group: each member's own conversation for a step (read-only records).
+        const dispatched = sessions.filter((chat) => chat.agentThread && (chat.group || chat.project) === id)
+          .sort((a, b) => (b.order || 0) - (a.order || 0)).map((chat) => ({ id: chat.id, title: chat.shortTitle || chat.title || '派遣记录',
+            provider: chat.provider || chat.agent || 'codex', status: chat.status, time: chat.time }));
+        return { id, name, unread: unreadCount(id), tasks: records.length, running: records.some((task) => LANCER_RUNNING.has(task.state)), dispatched };
+      });
+      const chats = sessions.filter((chat) => chat.project === project.id && !chat.agentThread).map((chat) => ({
+        id: chat.id, title: chat.title || '单聊', provider: chat.provider || chat.agent || 'codex', status: chat.status, time: chat.time, cli: chat.surface === 'cli' }));
+      return { id: project.id, name: project.name, groups: list, chats, running: list.some((group) => group.running) };
+    });
+    return {
+      projects, project, group: state.group, chat,
+      members: shownMembers().filter((id) => id !== 'you' && id !== 'local'),
+      openGroup: (id) => A.openGroup(id),
+      openChat: (id) => A.openSession(id),
+      newGroup: (project) => {
+        const id = createGroup(project, { another: true });
+        if (!id) return;
+        A.openGroup(id);
+        $('#groupInput')?.focus();
+      },
+      newChat: (project) => (window.__providerDirect ? window.__providerDirect.choose(project) : A.newDirect(project)),
+    };
+  }
+
+  // What a task needs from you besides answering the lead: a patch to review and apply, a permission to approve, a
+  // model to pick for a step that did not finish, a failed task to retry. Buttons marked data-forward click the same
+  // button of the (hidden) classic task card, so they run exactly the classic code.
+  function lancerActions(group, selected) {
+    const visible = [...group.records.values()].filter((item) => !item.redacted && belongs(group, item));
+    const patch = (selected?.detail === 'patches_ready' ? selected : null) || visible.filter((item) => item.detail === 'patches_ready').at(-1);
+    const task = patch || selected;
+    if (!task) return '';
+    const label = taskLabel(task);
+    const parts = [];
+    if (patch) parts.push(`<p>任务 ${label} 的改动已经做好、通过验收，等你审核后应用到这台电脑。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-lancer-detail="tasks" data-lancer-task="${esc(patch.id)}">查看并应用</button>
+      <button type="button" class="btn" data-lancer-detail="diff" data-lancer-task="${esc(patch.id)}">改动文件</button></div>`);
+    for (const step of (task.steps || []).filter((item) => item.state === 'waiting_permission')) parts.push(`<p>组长申请给 ${esc(memberName(step.role))} 临时开「${esc(ACCESS_NAMES[step.permissionRequest?.kind] || '')}」。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-permission-open" data-forward-value="${esc(task.id + ':' + step.id)}">查看并批准</button></div>`);
+    for (const step of (task.steps || []).filter((item) => item.state === 'waiting_choice')) parts.push(`<p>${esc(memberName(step.role))} 这一步没完成，等你选接手的模型。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-handover-open" data-forward-value="${esc(task.id + ':' + step.id)}">选择接手的模型</button></div>`);
+    if (!patch && ['failed', 'cancelled'].includes(task.state)) parts.push(`<p>任务 ${label} ${task.state === 'failed' ? '没有完成' : '已取消'}${task.detail ? '：' + esc(textOf(task.detail)) : ''}</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-retry-task" data-forward-value="${esc(task.id)}">让组长重新来</button>
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
+    return parts.length ? `<div class="lancer-actions">${parts.join('')}</div>` : '';
+  }
+  $('#groupPending')?.addEventListener('click', (event) => {
+    const group = currentGroup();
+    const detail = event.target.closest('[data-lancer-detail]');
+    if (detail && group) {
+      if (group.records.has(detail.dataset.lancerTask)) { group.selected = detail.dataset.lancerTask; setRecipient(group); }
+      window.AgentDeskLancer?.showDetail(detail.dataset.lancerDetail);
+      repaint();
+      return;
+    }
+    const forward = event.target.closest('[data-forward]');
+    if (!forward) return;
+    const target = timeline.querySelector(`[${forward.dataset.forward}="${CSS.escape(forward.dataset.forwardValue)}"]`);
+    if (target) target.click(); else A.toast('这个操作现在不可用，请刷新任务后再试');
+  });
+
   function syncLancer() {
     const shell = window.AgentDeskLancer;
     const group = state.group && currentGroup();
-    if (!shell || !group) { shell?.hide(); return; }
+    if (!shell) return;
+    if (!group) {
+      // A single chat stays in the same window: the menu on the left, the chat in the middle.
+      // With nothing open the menu shows all projects and the middle the classic empty state.
+      const chat = !state.group && state.active && A.sess(state.active);
+      shell.showDirect({
+        projectName: A.proj(chat?.project)?.name || '',
+        memberName: (id) => (id === 'you' ? '你' : id === 'lead' ? '组长' : memberName(id)),
+        nav: lancerNav({ project: chat?.project || '', chat: chat?.id || null }),
+      });
+      return;
+    }
     const project = A.proj(state.group);
     // What the selected task waits for from you (the lead's questions, the plan to confirm), with its buttons; the
     // Lancer conversation shows the history, this box above the composer is where you act.
@@ -1549,7 +1633,7 @@ window.__groupReady = (async () => {
     if (pending) {
       const task = group.records.get(group.selected) || [...group.records.values()].filter((item) => !item.redacted && belongs(group, item)).at(-1);
       const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state);
-      const html = waiting ? planMessages(task).at(-1) || '' : '';
+      const html = waiting ? planMessages(task).at(-1) || '' : lancerActions(group, task);
       if (pending.renderedHtml !== html) { setHtml(pending, html); pending.renderedHtml = html; }
       pending.hidden = !html;
     }
@@ -1562,6 +1646,7 @@ window.__groupReady = (async () => {
       groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
       selected: group.selected,
       sessionKey: 'group:' + state.group,
+      nav: lancerNav(),
       activities: Object.fromEntries([...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
       onToggle: (id, open) => {
         if (open) { lancerOpen.add(id); if (!lancerActivity.get(id)?.activity || lancerRunning(group, id)) loadLancerActivity(group, id); }
@@ -1584,15 +1669,10 @@ window.__groupReady = (async () => {
     }
   }
 
-  const lancerOn = document.getElementById('groupLancerOn');
-  const showLancerToggle = () => { if (lancerOn) lancerOn.hidden = !window.LancerProcess || window.AgentDeskLancer?.enabled !== false; };
-  lancerOn?.addEventListener('click', () => { window.AgentDeskLancer?.setEnabled(true); showLancerToggle(); });
-  document.addEventListener('agentdesk:lancer-shell', showLancerToggle);
 
   function render() {
     drawRoutes();
     syncLancer();
-    showLancerToggle();
     if (!state.group) return;
     setTimeout(offerChoices, 0);
     const count = taskCount();
@@ -3393,7 +3473,7 @@ window.__groupReady = (async () => {
     group.panel = panel;
     saveWorkbench(group);
   }
-  window.__group = { removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
+  window.__group = { syncLancer: () => syncLancer(), removeProject, panelFor, rememberPanel, demoUpdate, addFiles, createGroup, deleteGroup, clearGroup, hasGroup, switchGroup, taskCount, unreadCount, acceptApproval, refresh, render, renderPanel,
     projects: () => [...groups.keys()], isExample, groupsOf, nameOf, projectOf: projectIdOf,
     // Full status fetched for members' conversations also feeds the group's summaries.
     merge(project, task) {

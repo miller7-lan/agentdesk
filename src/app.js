@@ -64,7 +64,6 @@
     groupPanel: 'lanes',
     directPanel: 'diff',
     panelOpen: store.get('panelOpen', true),
-    sideOpen: true,
     collapsed: new Set(store.get('collapsed', LIVE ? ['p1', 'p2', 'p3'] : [])),
     attachments: [],
     busy: false,
@@ -188,79 +187,9 @@
   }
 
   /* ---------- 侧栏 ---------- */
-  function renderSidebar() {
-    const q = $('#sessionSearch').value.trim().toLowerCase();
-    const list = $('#sessionList');
-    let html = '';
-    for (const p of D.projects) {
-      const items = D.sessions.filter((s) => s.project === p.id && (!q || s.title.toLowerCase().includes(q) || p.name.toLowerCase().includes(q)));
-      const projectGroups = G()?.groupsOf?.(p.id) || [];
-      const hasGroup = projectGroups.length > 0;
-      const showGroup = hasGroup && (!q || p.name.toLowerCase().includes(q) || '群聊'.includes(q) || projectGroups.some((g) => g.name.toLowerCase().includes(q)));
-      if (q && !items.length && !showGroup && !p.name.toLowerCase().includes(q)) continue;
-      // Work the lead handed out in the group sits under the group; the person's own conversations come after.
-      const dispatched = items.filter((s) => s.agentThread).sort((a, b) => (b.order || 0) - (a.order || 0));
-      const own = items.filter((s) => !s.agentThread);
-      const row = (s) => `
-          <div class="sess ${s.agentThread ? 'sess-dispatched ' : ''}${!state.group && s.id === state.active ? 'active' : ''}" data-id="${s.id}" title="${esc(s.agentThread ? s.title + '（只读记录）' : s.title)}" role="button" tabindex="0">
-            ${avatars.html(s.provider || s.agent || 'codex', { size: s.agentThread ? 20 : 24, key: 'direct:' + s.id, state: directAvatarState(s) })}<span class="status-dot ${s.status}"></span><span class="s-title">${esc(s.agentThread ? (s.shortTitle || s.title || window.__providerDirect?.names[s.provider] || s.provider) : s.title)}</span>${s.agentThread ? '<span class="s-badge">派遣</span>' : `${s.surface === 'cli' ? '<span class="s-badge">CLI</span>' : ''}<span class="s-time">${esc(s.time)}</span>`}
-          </div>`;
-      const col = state.collapsed.has(p.id) && !q;
-      html += `<div class="group ${col ? 'collapsed' : ''}" data-proj="${p.id}">
-        <div class="project-head-row">
-          <button class="group-head" type="button" aria-expanded="${!col}">${svg('chevDown').replace('<svg', '<svg class="chev"')}${svg('folder')}<span class="group-name">${esc(p.name)}</span><span class="count">${hasGroup ? projectGroups.reduce((sum, g) => sum + G().taskCount(g.id), 0) || '' : items.length}</span></button>
-          <span class="project-quick" role="group" aria-label="${esc(p.name)}：新建">
-            <button type="button" data-new-direct="${esc(p.id)}" title="新建单聊" aria-label="${esc(p.name)}：新建单聊"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H9l-4 4z"/><path d="M12 8v4M10 10h4"/></svg></button>
-            ${G() ? `<button type="button" data-new-group="${esc(p.id)}" title="新建群聊" aria-label="${esc(p.name)}：新建群聊"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4 7 20M17 4l-2 16M4 9h16M3 15h16"/></svg></button>` : ''}
-            ${p.configured || (LIVE && !p.example && hasGroup && p.id.startsWith('group-')) ? `<button type="button" data-project-menu="${esc(p.id)}" title="更多操作" aria-label="${esc(p.name)}：更多操作" aria-haspopup="menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12h.01M12 12h.01M18 12h.01"/></svg></button>` : ''}
-          </span>
-        </div>
-        <div class="group-items">
-          ${showGroup ? projectGroups.map((g) => {
-            // Each group chat, with the records of work its lead handed out right under it.
-            const records = dispatched.filter((s) => (s.group || s.project) === g.id);
-            return `<div class="group-link-row"><button class="sess group-link ${state.group === g.id ? 'active' : ''}" type="button" data-open-group="${esc(g.id)}" aria-pressed="${state.group === g.id}">
-            <span class="channel-mark">#</span><span class="s-title">${esc(g.name)}</span>${G().unreadCount(g.id) ? `<span class="group-unread">${G().unreadCount(g.id)}</span>` : ''}
-          </button><button type="button" class="group-delete" data-delete-group="${esc(g.id)}" title="删除「${esc(g.name)}」" aria-label="删除群聊 ${esc(g.name)}">×</button></div>
-          ${records.length ? `<div class="sess-section dispatched" aria-label="${esc(g.name)} 的派遣记录">${records.map(row).join('')}</div>` : ''}`;
-          }).join('') : ''}${own.length && showGroup ? '<div class="sess-divider" role="separator"></div>' : ''}${own.map(row).join('')}
-        </div></div>`;
-    }
-    list.innerHTML = html || '<div class="empty-note">没有匹配的会话</div>';
-  }
-  $('#sessionList').addEventListener('click', (e) => {
-    const direct = e.target.closest('[data-new-direct]');
-    if (direct) return window.__providerDirect ? window.__providerDirect.choose(direct.dataset.newDirect) : newDirect(direct.dataset.newDirect);
-    const create = e.target.closest('[data-new-group]');
-    if (create) {
-      const id = G()?.createGroup(create.dataset.newGroup, { another: true });
-      if (id) {
-        openGroup(id);
-        $('#groupInput').focus();
-      }
-      return;
-    }
-    const remove = e.target.closest('[data-delete-group]');
-    if (remove) { G()?.deleteGroup(remove.dataset.deleteGroup); return; }
-    const group = e.target.closest('[data-open-group]');
-    if (group) return openGroup(group.dataset.openGroup);
-    const s = e.target.closest('.sess');
-    if (s && !e.target.closest('input')) return openSession(s.dataset.id);
-    const g = e.target.closest('.group-head');
-    if (g) {
-      const id = g.parentElement.dataset.proj;
-      state.collapsed.has(id) ? state.collapsed.delete(id) : state.collapsed.add(id);
-      store.set('collapsed', [...state.collapsed]);
-      renderSidebar();
-    }
-  });
-  $('#sessionSearch').addEventListener('input', renderSidebar);
-  $('#sessionList').addEventListener('keydown', (event) => {
-    if (!event.target.matches('.sess[data-id]') || !['Enter', ' '].includes(event.key)) return;
-    event.preventDefault();
-    openSession(event.target.dataset.id);
-    $('#sessionList').querySelector('.sess.active')?.focus();
-  });
+  // The left side is the two-level menu of the group chat surface (lancer-shell.js, data from orchestrator.js
+  // lancerNav); "render the sidebar" refreshes it.
+  function renderSidebar() { G()?.syncLancer?.(); }
 
   async function newDirect(project = (state.group && projectIdOf(state.group)) || sess(state.active)?.project || (LIVE ? 'live' : 'p1'), agent = 'codex', options = {}) {
     // Every outcome is visible: a failure on the way (setting up the project, the worktree) says why.
@@ -334,7 +263,6 @@
       G().switchGroup(null);
       state.group = null;
       state.panel = state.directPanel;
-      window.AgentDeskLancer?.hide();
     }
     const prev = state.active;
     if (prev !== id) {
@@ -798,18 +726,14 @@
   });
 
   /* ---------- 布局与拖拽 ---------- */
-  const defaultWidths = { sideW: 232, panelW: 420 };
-  const sideW = store.get('sideW', defaultWidths.sideW), panelW = store.get('panelW', defaultWidths.panelW);
-  $('#sidebar').style.width = sideW + 'px';
+  const defaultWidths = { panelW: 420 };
+  const panelW = store.get('panelW', defaultWidths.panelW);
   $('#panel').style.width = panelW + 'px';
 
   function applyLayout() {
-    $('#sidebar').classList.toggle('hidden', !state.sideOpen);
-    $('#leftSplit').classList.toggle('hidden', !state.sideOpen);
     $('#panel').classList.toggle('hidden', !state.panelOpen);
     $('#rightSplit').classList.toggle('hidden', !state.panelOpen);
     $('#sbPanel').setAttribute('aria-expanded', String(state.panelOpen));
-    $('#toggleSidebar').setAttribute('aria-expanded', String(state.sideOpen));
   }
 
   function drag(handle, el, key, dir, min, max) {
@@ -827,16 +751,11 @@
     });
     handle.addEventListener('dblclick', () => { el.style.width = defaultWidths[key] + 'px'; store.set(key, el.offsetWidth); });
   }
-  drag($('#leftSplit'), $('#sidebar'), 'sideW', 1, 180, 460);
   drag($('#rightSplit'), $('#panel'), 'panelW', -1, 280, 900);
 
-  function toggleSidebar() { state.sideOpen = !state.sideOpen; applyLayout(); }
-  $('#toggleSidebar').addEventListener('click', toggleSidebar);
-  $('#railProjects')?.addEventListener('click', toggleSidebar);
   function focusSearch() {
-    state.sideOpen = true;
     applyLayout();
-    $('#sessionSearch').focus();
+    window.AgentDeskLancer?.focusSearch();
   }
   $('#railSearch')?.addEventListener('click', focusSearch);
   $('#themeToggle').addEventListener('click', toggleTheme);
@@ -850,7 +769,7 @@
       e.preventDefault();
       if (previous.group) openGroup(previous.group);
       else if (sess(previous.direct)) openSession(previous.direct);
-    } else if (k === 'b') { e.preventDefault(); toggleSidebar(); }
+    }
     else if (k === 'j') { e.preventDefault(); togglePanel(); }
     else if (k === 'n') { e.preventDefault(); newDirect(undefined, sess(state.active)?.agent || 'codex'); }
     else if (k === 'k') { e.preventDefault(); focusSearch(); }
@@ -879,7 +798,6 @@
   function renderAll() {
     const s = sess(state.active);
     const project = proj(state.group || s?.project);
-    $('#titleProject').textContent = project?.name || 'AgentDesk';
     $('#sbBranch').textContent = project?.branch || '—';
     renderSidebar();
     for (const selector of ['#directBreadcrumb', '#timeline', '[data-direct].composer', '#sbMode', '#sbState']) {
@@ -913,6 +831,7 @@ const provider = s?.provider || s?.agent || 'codex';
       }
     }
     window.__live?.syncSession?.(s);
+    G()?.syncLancer?.();
     window.__worktreeBar?.(s);
     window.__stageStrip?.(s);
     if (s?.live) setBusy(!!s.busy);

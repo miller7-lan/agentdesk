@@ -9,12 +9,12 @@ const NEGATIVE = new Set(['rework', 'blocked', 'reject']);
 const SEVERITIES = new Set(['blocker', 'major', 'minor', 'nit']);
 const MAX_FINDINGS = 50;
 
-const REVIEW_INSTRUCTION = 'End your reply with one fenced JSON object and nothing after it: ' +
+const REVIEW_INSTRUCTION = 'Write everything a person reads (your reply, summary, issue, suggestion, tests) in the language of the person\u2019s request: Chinese when they wrote Chinese. Keep the JSON keys and verdict words in English. End your reply with one fenced JSON object and nothing after it: ' +
   '{"verdict":"pass|rework|blocked","summary":"one short paragraph","findings":[{"severity":"blocker|major|minor|nit",' +
   '"file":"path","line":1,"issue":"what is wrong","suggestion":"how to fix it"}],"tests":"what you ran or observed"}. ' +
   'Use rework when the change needs another edit and blocked when it cannot be judged. At most 50 findings.';
 
-const ACCEPTANCE_INSTRUCTION = 'Judge the brief against the request, not against unstated preferences. ' +
+const ACCEPTANCE_INSTRUCTION = 'Write everything a person reads (your reply, summary, issue, suggestion, tests) in the language of the person\u2019s request: Chinese when they wrote Chinese. Keep the JSON keys and verdict words in English. Judge the brief against the request, not against unstated preferences. ' +
   'End your reply with one fenced JSON object and nothing after it: ' +
   '{"verdict":"accept|rework|reject","summary":"one short paragraph","findings":[{"severity":"blocker|major|minor|nit",' +
   '"file":"path","line":1,"issue":"what is wrong","suggestion":"how to fix it"}],"tests":"what you ran or observed"}. ' +

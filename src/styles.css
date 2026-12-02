@@ -84,44 +84,44 @@ code, pre, .mono { font-family: var(--mono, ui-monospace, "Cascadia Code", Conso
 ::-webkit-scrollbar-track { background: transparent; }
 
 /* 标题栏和会话侧栏 */
-.titlebar { height: 49px; flex: none; display: flex; align-items: center; background: var(--bg); border-bottom: 1px solid var(--border); -webkit-app-region: drag; padding-left: 17px; }
+
 .brand { display: flex; align-items: center; flex: none; gap: 9px; font-weight: 700; font-size: 15px; letter-spacing: -.3px; width: 236px; }
 .brand-mark { width: 26px; height: 26px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; }
 .brand-mark svg { width: 17px; height: 17px; stroke-width: 2; }
-.title-center { min-width: 0; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 10px; }
-.title-center span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.title-center svg { width: 14px; height: 14px; }
-.title-spacer { flex: 1; min-width: 150px; }
+
+
+
+
 
 .workbench { flex: 1; display: flex; min-height: 0; position: relative; }
-.sidebar { width: 254px; max-width: min(32vw, 460px); flex: none; background: var(--side); display: flex; flex-direction: column; min-width: 0; }
-.sidebar.hidden { display: none; }
-.side-search { margin: 15px 12px 0; min-width: 0; display: flex; align-items: center; gap: 7px; background: var(--raised); border: 1px solid var(--border); border-radius: 8px; padding: 0 9px; color: var(--faint); }
-.side-search:focus-within { border-color: var(--accent); }
-.side-search input { flex: 1; min-width: 0; height: 34px; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit; font-size: 12px; }
-.side-search input::placeholder { color: var(--faint); }
-.side-search kbd { font-size: 10px; line-height: 17px; border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; }
-.side-title { font-size: 11px; font-weight: 650; letter-spacing: .08em; color: var(--faint); padding: 23px 17px 8px; }
-.side-list { flex: 1; overflow-y: auto; padding: 0 9px 12px; }
+
+
+
+
+
+
+
+
+
 .group + .group { margin-top: 9px; }
 .group-head { display: flex; align-items: center; text-align: left; gap: 6px; padding: 6px; width: 100%; font-weight: 650; font-size: 12px; border-radius: 7px; }
 .group-head:hover, .side-action:hover { background: var(--hover); }
 .group-head .chev { transition: transform .15s; color: var(--faint); width: 12px; height: 12px; }
 .group-head svg { color: var(--muted); width: 15px; height: 15px; }
 .group.collapsed .chev { transform: rotate(-90deg); }
-.group.collapsed .group-items { display: none; }
+
 .group-head .count { margin-left: auto; color: var(--faint); font-weight: 450; font-size: 11px; padding: 0 3px; }
 .project-conversation-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; padding: 4px 4px 5px 20px; }
 .project-conversation-actions button { min-height: 27px; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px; color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .project-conversation-actions button:hover { background: var(--hover); color: var(--text); }
 .project-conversation-actions [data-new-group] { color: var(--accent); }
-.group-name { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.sess { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 5px 8px 5px 24px; cursor: pointer; border: 1px solid transparent; border-radius: 7px; }
-.sess:hover { background: var(--hover); }
-.sess.active { background: var(--accent-soft); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 17%, transparent); }
-.sess .s-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
-.sess.active .s-title { font-weight: 650; }
-.sess .s-time { color: var(--faint); font-size: 10px; white-space: nowrap; }
+
+
+
+
+
+
+
 .side-footer { flex: none; border-top: 1px solid var(--border); padding: 8px 10px; display: grid; gap: 2px; }
 .side-action { min-height: 34px; display: flex; align-items: center; gap: 9px; color: var(--muted); text-align: left; border-radius: 7px; padding: 0 9px; }
 #sbOrchestrator { color: var(--accent); font-weight: 650; }
@@ -218,7 +218,7 @@ code, pre, .mono { font-family: var(--mono, ui-monospace, "Cascadia Code", Conso
 .ctx-menu button.danger { color: var(--danger); }
 .ctx-menu button.danger:not(:first-child) { margin-top: 4px; position: relative; }
 .ctx-menu button.danger:not(:first-child)::before { content: ''; position: absolute; left: 6px; right: 6px; top: -3px; border-top: 1px solid var(--border); }
-.project-quick [data-project-menu] svg { stroke-width: 3; }
+
 .approval .remember { margin-left: auto; color: var(--muted); font-size: 12px; display: flex; gap: 6px; align-items: center; }
 .approval.resolved { border-color: var(--border); background: var(--panel); }
 .approval.resolved .approval-title { color: var(--muted); }
@@ -448,10 +448,10 @@ body.dragging iframe, body.dragging .timeline { pointer-events: none; }
 [hidden] { display: none !important; }
 
 /* macOS traffic lights sit inside the 49px titlebar; Windows caption buttons overlay the right edge. */
-:root[data-os="mac"] .titlebar { padding-left: 78px; }
-:root[data-os="mac"] .titlebar .brand { width: 169px; }
-:root[data-os="mac"] .title-spacer { min-width: 20px; }
-:root[data-os="win"] .titlebar { padding-right: 146px; }
+
+
+
+
 .orchestrator-dialog { width: min(560px, calc(100vw - 50px)); padding: 22px; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); }
 .orchestrator-dialog::backdrop { background: rgba(16, 17, 29, .48); backdrop-filter: blur(3px); }
 .orchestrator-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px; }
@@ -491,12 +491,12 @@ body.dragging iframe, body.dragging .timeline { pointer-events: none; }
 #enrollmentStatus { margin: 0; min-height: 16px; color: var(--warn); font-size: 12px; }
 
 @media (max-width: 1050px) {
-  .sidebar { max-width: 27vw; }
+
   .panel { max-width: 32vw; }
-  .side-search kbd { display: none; }
+
 }
 @media (max-width: 880px) {
-  .sidebar { min-width: 170px; max-width: 32vw; }
+
   .panel { position: absolute; top: 49px; bottom: 0; right: 0; width: min(360px, 65vw) !important; max-width: none; border-left: 1px solid var(--border); box-shadow: var(--shadow); z-index: 35; }
   #rightSplit { display: none; }
 }
@@ -518,21 +518,21 @@ dialog.provider-picker::backdrop, dialog.stage-picker::backdrop, dialog.stage-ed
 .checkpoint-card .cp-state { color: var(--muted, #667); font-weight: 400; }
 
 /* 侧栏精简：项目行右侧的「新建单聊 / 新建群聊」小按钮，悬停或聚焦时出现 */
-.project-head-row { position: relative; display: flex; align-items: center; }
-.project-head-row .group-head { flex: 1; min-width: 0; }
-.project-quick { position: absolute; z-index: 2; right: 4px; top: 50%; transform: translateY(-50%); display: flex; gap: 2px; opacity: 0; pointer-events: none; transition: opacity .12s; }
-.project-head-row:hover .project-quick, .project-head-row:focus-within .project-quick { opacity: 1; pointer-events: auto; }
-.project-head-row:hover .count, .project-head-row:focus-within .count { visibility: hidden; }
-.project-quick button { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; color: var(--muted); }
-.project-quick button:hover { background: var(--hover); color: var(--accent); }
-.project-quick svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-.sess-divider { height: 1px; margin: 6px 10px; background: var(--border); }
+
+
+
+
+
+
+
+
+
 /* 底部设置收成一行图标 */
 .side-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .side-footer .side-action { width: auto; flex: none; }
 .side-footer #appearanceBtn, .side-footer #themeToggle { padding: 6px; }
 .visually-hidden { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-.title-center { visibility: hidden; }
+
 .msg-body.thinking { position: relative; }
 
 /* 单聊独立工作树 */

@@ -1047,7 +1047,7 @@
     if (s.threadId && (await ensureReady(s))) { const r = await apiFor(agentOf(s)).request('thread/name/set', { threadId: s.threadId, name }); if (!r.ok) toast('重命名失败：' + r.error); }
   }
   function startRename(s) {
-    const row = document.querySelector(`.sess[data-id="${s.id}"] .s-title`); if (!row) return;
+    const row = document.querySelector(`[data-chat-menu][data-id="${s.id}"] .s-title`); if (!row) return;
     const inp = document.createElement('input'); inp.className = 'rename-input'; inp.value = s.title;
     row.replaceWith(inp); inp.focus(); inp.select();
     const done = (save) => { if (save && inp.value.trim()) renameSession(s, inp.value.trim()); else A.renderAll(); };
@@ -1092,8 +1092,9 @@
   }
   // 侧栏右键菜单
   const ctx = document.createElement('div'); ctx.className = 'ctx-menu'; ctx.hidden = true; document.body.appendChild(ctx);
-  $('#sessionList').addEventListener('contextmenu', (e) => {
-    const row = e.target.closest('.sess'); const s = row && sess(row.dataset.id);
+  // Single chat rows of the two-level menu (lancer-shell.js) carry data-chat-menu.
+  document.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('[data-chat-menu]'); const s = row && sess(row.dataset.id);
     if (!s || !s.live || s.agentThread) return;
     e.preventDefault();
     const provider = window.__providerDirect?.handles(s);
@@ -1108,7 +1109,7 @@
     else if (c === 'copy') { navigator.clipboard.writeText(s.threadId); toast('已复制'); }
   });
   window.addEventListener('click', () => { ctx.hidden = true; });
-  $('#sessionList').addEventListener('dblclick', (e) => { const row = e.target.closest('.sess'); const s = row && sess(row.dataset.id); if (s?.live) startRename(s); });
+  document.addEventListener('dblclick', (e) => { const row = e.target.closest('[data-chat-menu]'); const s = row && sess(row.dataset.id); if (s?.live) startRename(s); });
 
   /* ---------- 模型 / 推理强度 / 速度 ---------- */
   let models = [];

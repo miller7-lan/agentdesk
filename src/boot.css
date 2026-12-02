@@ -94,10 +94,10 @@ html[data-bootplay="yes"] #boot { display: block; }
 
 /* through the portal: while the intro's light spreads out from the centre, the app comes out of it — bright, slightly
    enlarged and soft at first, settling as the light fades (same length as the spread, ~2.2 s at the intro's speed) */
-html[data-boot-enter] .titlebar, html[data-boot-enter] .workbench { animation: boot-enter 2.2s cubic-bezier(.33, 0, .2, 1) both; }
+ html[data-boot-enter] .workbench{ animation: boot-enter 2.2s cubic-bezier(.33, 0, .2, 1) both; }
 @keyframes boot-enter {
   from { transform: scale(1.045); filter: blur(10px) brightness(1.6) saturate(.7); }
   55% { filter: blur(2px) brightness(1.15) saturate(.95); }
   to { transform: none; filter: none; }
 }
-@media (prefers-reduced-motion: reduce) { html[data-boot-enter] .titlebar, html[data-boot-enter] .workbench { animation: none; } }
+@media (prefers-reduced-motion: reduce) {  html[data-boot-enter] .workbench{ animation: none; } }

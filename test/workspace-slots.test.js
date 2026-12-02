@@ -80,6 +80,25 @@ test('VPS2 builds the mirror of a workspace that has none yet from the Bridge ba
   assert.deepEqual(calls, ['git_baseline:mac-2']);
 });
 
+test('planning without a snapshot recreates a deleted mirror as an empty repository and keeps the rebuild marker', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ws-empty-'));
+  const repo = path.join(dir, 'repos', 'windows.git');
+  const settings = new Map();
+  const self = { store: { get: (bucket, key) => settings.get(key), put: (bucket, key, value) => settings.set(key, value) } };
+  const task = { id: 't1', workspace: 'windows' };
+  await Scheduler.prototype.ensureEmptyRepository.call(self, task, repo);
+  assert.ok(fs.existsSync(path.join(repo, 'HEAD')));
+  // The empty base for a plan without a snapshot works in it.
+  const tree = execFileSync('git', ['hash-object', '-t', 'tree', '-w', '/dev/null'], { cwd: repo, encoding: 'utf8' }).trim();
+  assert.match(tree, /^[0-9a-f]{40}$/);
+  // The first snapshot later still rebuilds the mirror from the Bridge baseline.
+  assert.deepEqual(settings.get('deleted-repository:windows'), { repository: repo });
+  // An existing mirror is left alone and gets no marker.
+  settings.clear();
+  await Scheduler.prototype.ensureEmptyRepository.call(self, task, repo);
+  assert.equal(settings.size, 0);
+});
+
 test('the Bridge control socket uses a workspace named like the project; Windows picks up a new slot live', () => {
   const service = fs.readFileSync(path.join(__dirname, '..', 'orchestrator', 'service.js'), 'utf8');
   assert.match(service, /Object\.hasOwn\(config\.workspaces \|\| \{\}, body\.project\) \? body\.project : config\.controlWorkspace/);

@@ -144,6 +144,18 @@ function projectProblemText(code) {
   return '读取本机项目时出错（' + clip(String(code), 120) + '）：请确认项目文件夹还在、这台电脑的 AgentDesk 在线。';
 }
 
+// What an earlier try's failure means, for the lead. projectProblemText reads every ENOENT as "no Git on this
+// computer" and anything unknown as "reading the project failed" — right for the Bridge's project checks, wrong for
+// VPS2's own errors and for planning failures, which made the lead blame the person's computer (2026-12-02).
+function failureMeaning(detail, systemError) {
+  const code = detail.split(':')[0];
+  if (systemError) return 'VPS2 上的系统错误（' + clip(detail, 120) + '），不是这台电脑的问题';
+  if (planningFailure(code)) return { plan_failed: '组长这次没能给出可用的方案', plan_failed_repeatedly: '组长连续多次没能给出可用的方案',
+    invalid_plan: '组长给出的方案没通过主控的检查（格式、成员或模型不对）' }[code] || '组长没能给出方案（' + clip(code, 60) + '）';
+  if (/^(git_|project_|plan_workspace|command_timeout)/.test(code)) return projectProblemText(code);
+  return undefined;
+}
+
 // A commit with no files in the mirror: the lead plans on it when the person's project has no snapshot yet.
 async function emptyBase(repo, signal) {
   const tree = (await git(repo, ['hash-object', '-t', 'tree', '-w', '/dev/null'], signal)).trim();
@@ -1025,9 +1037,13 @@ event(task, state, detail) {
   previousAttempt(parent) {
     const failed = (parent.steps || []).filter((step) => step.error || step.state === 'failed').slice(-3);
     const done = (parent.steps || []).filter((step) => step.state === 'completed').slice(-6);
+    // A system error before any step ran ("spawn git ENOENT", "EACCES: …") came from VPS2 itself; without saying so the
+    // lead told the person their computer had no Git (2026-12-02, after a project delete removed the VPS2 mirror).
+    const systemError = !failed.length && /^(spawn \S+ )?E[A-Z]{2,}\b/.test(String(parent.detail || ''));
     return {
       state: parent.state, detail: clip(String(parent.detail || ''), 300),
-      ...(parent.detail && { meaning: projectProblemText(String(parent.detail).split(':')[0]) }),
+      ...(systemError && { where: 'This error happened on VPS2 (the AgentDesk orchestrator) before any member ran, not on the person\u2019s computer. Do not tell the person to install or fix anything on their computer because of it; plan the request again as usual.' }),
+      ...(parent.detail && { meaning: failureMeaning(String(parent.detail), systemError) }),
       ...(failed.length && { failedSteps: failed.map((step) => ({ id: step.id, role: step.role, error: clip(String(step.error || ''), 300),
         output: clip(String(step.output || ''), 1200) })) }),
       ...(done.length && { finishedSteps: done.map((step) => ({ id: step.id, role: step.role, output: clip(String(step.output || ''), 600) })) }),
@@ -2268,6 +2284,9 @@ event(task, state, detail) {
       }
     } else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
     if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
+    // A project that is not a Git repository with a commit yet still gets a plan (on the empty base), which needs the
+    // mirror folder to exist — after a project delete removed it, git failed here with "spawn git ENOENT".
+    else await this.ensureEmptyRepository(task, repo, signal);
     const root = path.join(this.config.stateDir, 'worktrees', task.id);
     await mkdir(path.join(this.config.stateDir, 'logs', task.id), { recursive: true, mode: 0o700 });
     if (task.groupPlan && !task.groupPlan.approved) {
@@ -2504,6 +2523,16 @@ event(task, state, detail) {
     this.save(task, 'queued', action === 'init' ? 'project_initialized' : 'git_installed', true, { revision });
     this.pump();
     return this.status(task.id);
+  }
+
+  // An empty bare mirror for planning without a snapshot. The workspace stays marked as deleted, so the first snapshot
+  // still rebuilds the mirror from the Bridge baseline (restoreDeletedRepository) instead of trusting this empty one.
+  async ensureEmptyRepository(task, repo, signal) {
+    if (await stat(path.join(repo, 'HEAD')).then(() => true, () => false)) return;
+    const key = 'deleted-repository:' + task.workspace;
+    if (!this.store.get('settings', key)) this.store.put('settings', key, { repository: repo });
+    await mkdir(repo, { recursive: true, mode: 0o700 });
+    await git(repo, ['init', '--bare', '--quiet'], signal);
   }
 
   async restoreDeletedRepository(task, repo, signal) {
@@ -2937,12 +2966,23 @@ event(task, state, detail) {
       steps[0].write = task.provider !== 'gemini';
     }
     for (const [index, step] of steps.entries()) {
-      const selected = (index === 0 ? task.model : undefined) || result.steps[index]?.model;
       const { models } = context.models[step.role];
-      if (selected !== undefined && (typeof selected !== 'string' || !Object.hasOwn(models, selected))) throw new Error('invalid_plan');
+      // The person's own model choice must fit. The lead's choices only apply to the member it named: a step moved to
+      // someone else (quota, login, owner cap) keeps no model or effort meant for another CLI, and a model the member
+      // does not have is dropped. Either used to fail the whole plan with invalid_plan (2026-12-02: Codex at 96 %,
+      // the summary step went to another member with gpt-6.2-sol).
+      const own = index === 0 ? task.model : undefined;
+      if (own !== undefined && (typeof own !== 'string' || !Object.hasOwn(models, own))) throw new Error('invalid_plan');
+      const asked = result.steps.find((item) => item?.id === step.id);
+      const moved = typeof asked?.role === 'string' && asked.role !== step.role;
+      // Same reading of the lead's model names as for revisions (exact id, label, or shorthand like "4hy").
+      const resolved = !moved && typeof asked?.model === 'string' ? (this.resolveModel ? this.resolveModel(step.role, asked.model) : asked.model) : null;
+      const leadModel = resolved && Object.hasOwn(models, resolved) ? resolved : undefined;
+      if (asked?.model !== undefined && !leadModel) step.modelDropped = String(asked.model).slice(0, 80);
+      const selected = own || leadModel;
       step.model = selected || this.orderModels(task, step.capability, step.role)[0] || this.defaultModelFor(step.role);
       // The lead picks each member's reasoning effort too; an unknown level is dropped, not an error.
-      const effort = result.steps[index]?.effort;
+      const effort = moved ? undefined : asked?.effort;
       if (typeof effort === 'string' && effortsFor(step.role, this.config.adapters[step.role], step.model).includes(effort)) step.effort = effort;
     }
     const deliveries = steps.filter((item) => item.intentPath || item.fileIntent?.action === 'chat').map((item) => {

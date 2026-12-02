@@ -54,11 +54,13 @@ class Store {
     return list.length;
   }
 
+  // Matches inside SQLite: the message buckets hold every cached reply (hundreds of MB on VPS2), and reading them all
+  // into memory to filter by task ran the orchestrator out of heap on every project delete (2026-12-01).
   deleteTaskMessages(ids) {
-    const selected = new Set(ids);
-    for (const bucket of ['sent', 'received', 'streams', 'grants']) {
-      for (const record of this.all(bucket)) if (selected.has(record.taskId)) this.delete(bucket, record.id);
-    }
+    const list = [...new Set(ids)].filter((id) => typeof id === 'string');
+    if (!list.length) return 0;
+    return Number(this.db.prepare(`DELETE FROM records WHERE bucket IN ('sent', 'received', 'streams', 'grants')
+      AND json_extract(document, '$.taskId') IN (SELECT value FROM json_each(?))`).run(JSON.stringify(list)).changes);
   }
 
   // SQLite keeps the pages of deleted rows until a VACUUM. Run it only after a history prune, not hourly.
