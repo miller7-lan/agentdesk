@@ -1135,3 +1135,5 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 .merge-notice .merge-danger { border-left-color: #cf222e; background: rgba(207, 34, 46, .08); color: #cf222e; }
 .merge-notice .merge-files > summary { cursor: pointer; font-size: 12px; opacity: .8; }
 .merge-notice .merge-status { display: inline-block; min-width: 3em; opacity: .65; }
+/* Live work of a running member (lancer-shell.js liveText): one line per command/edit. */
+#lancerShell .process-assistant[data-running] .tx { white-space: pre-wrap; font-size: 12.5px; }

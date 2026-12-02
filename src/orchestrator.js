@@ -1536,6 +1536,31 @@ window.__groupReady = (async () => {
     if (rest === 'start' || rest.startsWith('hand:')) return null;
     return { task, stepId: rest.startsWith('#') ? '' : rest };
   }
+  // What the members' CLIs do runs on VPS2: their commands, edits and tool calls name VPS2's working trees
+  // (<state>/worktrees/<task>/<step>/…) and the read-only mount of your home folder (<state>/mounts/<device>/…).
+  // Shown here as the same files on this computer: the project folder the task started from, and ~ for home.
+  const SANDBOX_TREE = /(?:file:\/\/)?\/[^\s'"`()]*?\/agentdesk-orchestrator\/worktrees\/[0-9a-f-]{36}(?:\/(?:[^/\s'"`()]+\/(?:\.git-views\/[^/\s'"`()]+\/)?)?|(?=[\s'"`);&|]|$))/g;
+  const SANDBOX_HOME = /(?:file:\/\/)?\/[^\s'"`()]*?\/agentdesk-orchestrator\/mounts\/[A-Za-z0-9_-]+(?:\/|(?=[\s'"`)]|$))/g;
+  function localRootOf(group, task) {
+    const root = task?.localStart?.root || A.proj(projectIdOf(group.id))?.localRoot || '';
+    return String(root).replace(/\\/g, '/').replace(/\/+$/, '');
+  }
+  function localize(value, root) {
+    if (typeof value === 'string') {
+      if (!value.includes('agentdesk-orchestrator/')) return value;
+      return value.replace(SANDBOX_TREE, (match) => (match.endsWith('/') ? (root ? root + '/' : '') : root || '.')).replace(SANDBOX_HOME, '~/');
+    }
+    if (Array.isArray(value)) return value.map((item) => localize(item, root));
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, localize(item, root)]));
+    return value;
+  }
+  // For the dispatch records (activity-view.js): the task's own start folder when known, else the project's folder.
+  window.__groupLocalize = (value, { projectId, taskId } = {}) => {
+    let task = null;
+    for (const group of groups.values()) { task = group.records.get(taskId); if (task) break; }
+    const root = String(task?.localStart?.root || A.proj(projectId)?.localRoot || '').replace(/\\/g, '/').replace(/\/+$/, '');
+    return localize(value, root);
+  };
   async function loadLancerActivity(group, eventId) {
     const target = lancerStepOf(group, eventId);
     if (!target || target.task.redacted || isExample(state.group)) return;
@@ -1546,7 +1571,7 @@ window.__groupReady = (async () => {
       const { task, stepId } = target;
       const activity = stepId ? await control('task_activity', { taskId: task.id, stepId })
         : await control('task_activity', { taskId: task.id, stepId: 'group-planner' }).catch(() => control('task_activity', { taskId: task.id, stepId: 'planner' }));
-      lancerActivity.set(eventId, { activity, at: Date.now(), loading: false });
+      lancerActivity.set(eventId, { activity: localize(activity, localRootOf(group, task)), at: Date.now(), loading: false });
       repaint();
     } catch { lancerActivity.set(eventId, { ...entry, at: Date.now(), loading: false }); }
   }
@@ -1742,10 +1767,39 @@ window.__groupReady = (async () => {
         if (task && task.id !== group.selected) { group.selected = task.id; setRecipient(group); repaint(); }
       },
     });
-    for (const id of lancerOpen) {
+    for (const id of new Set([...lancerOpen, ...lancerLive(group)])) {
       const entry = lancerActivity.get(id);
-      if (lancerRunning(group, id) && !entry?.loading && Date.now() - (entry?.at || 0) > 3000) loadLancerActivity(group, id);
+      if (lancerRunning(group, id) && !entry?.loading && Date.now() - (entry?.at || 0) > LIVE_EVERY) loadLancerActivity(group, id);
     }
+    liveTimer(group);
+  }
+  // Live: what every running member is doing right now is fetched every few seconds while the group is open, without
+  // opening its row first (the conversation shows it as it happens, as the earlier group view did).
+  const LIVE_EVERY = 2500;
+  function lancerLive(group) {
+    const ids = [];
+    for (const task of group.records.values()) {
+      if (task.redacted || !LANCER_RUNNING.has(task.state) || !belongs(group, task)) continue;
+      for (const step of task.steps || []) if (step.state === 'running') ids.push(task.id + ':' + step.id);
+      if (task.state === 'planning') {
+        const nodes = window.AgentDeskLanes?.groupModel(task, laneHelpers)?.nodes || [];
+        nodes.forEach((node, row) => { if (node.state === 'running' && !node.stepId) ids.push(task.id + ':#' + row); });
+      }
+    }
+    return ids;
+  }
+  let liveTick = null;
+  function liveTimer(group) {
+    const wanted = lancerLive(group).length > 0;
+    if (wanted && !liveTick) liveTick = setInterval(() => {
+      const current = currentGroup();
+      if (!current || !lancerLive(current).length || document.hidden) { if (!current || !lancerLive(current).length) { clearInterval(liveTick); liveTick = null; } return; }
+      for (const id of lancerLive(current)) {
+        const entry = lancerActivity.get(id);
+        if (!entry?.loading && Date.now() - (entry?.at || 0) > LIVE_EVERY) loadLancerActivity(current, id);
+      }
+    }, LIVE_EVERY);
+    else if (!wanted && liveTick) { clearInterval(liveTick); liveTick = null; }
   }
 
 
@@ -2882,7 +2936,7 @@ window.__groupReady = (async () => {
         const project = A.proj(projectIdOf(group.id));
         const sent = await api.groupStart({ projectId: project?.id, taskId: id, workspace: request.project }).catch((error) => ({ ok: false, error: error.message }));
         if (sent.ok) {
-          localStart = { commit: sent.commit, branch: sent.branch, detached: sent.detached };
+          localStart = { commit: sent.commit, branch: sent.branch, detached: sent.detached, ...(typeof sent.root === 'string' && { root: sent.root }) };
           startedSnapshots.set(id, localStart);
           const left = sent.skipped?.length ? `；这几个没送进云端：${sent.skipped.map((item) => item.path).slice(0, 6).join('、')}${sent.skipped.length > 6 ? ' 等' : ''}（像密钥或超过 10 MB）` : '';
           A.toast(sent.busy ? `项目正在${sent.busy === 'merge' ? '合并' : '变基'}，这项任务只读${left}` : `项目已送到云端${left}`);

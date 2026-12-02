@@ -32,3 +32,29 @@ test('0.8.6: a follow-up (继续, 让组长重新来) joins the task line it ans
   assert.ok(asks.includes('继续'));                       // what the person typed, without the context for the lead
   assert.ok(!asks.some((text) => text.includes('上次任务（') || text.includes('上一次没完成')));
 });
+
+test('0.8.11: a running member’s work shows live, on its own line and on the lead’s', () => {
+  const { toFixture } = load();
+  const task = { id: 'eeeeeeee-5', prompt: '修一下测试', state: 'running', createdAt: '2026-12-02T03:00:00Z' };
+  const groupModel = () => ({ nodes: [
+    { role: 'claude', kind: 'plan', label: '规划', state: 'completed', at: '2026-12-02T03:00:01Z' },
+    { role: 'codex', kind: 'step', label: '改代码', stepId: 'fix', state: 'running', at: '2026-12-02T03:00:05Z' },
+  ] });
+  const activities = { 'eeeeeeee-5:fix': { items: [
+    { kind: 'command', command: 'npm test', status: 'completed', exitCode: 1 },
+    { kind: 'edit', files: [{ path: '/Users/me/proj/src/a.js' }] },
+    { kind: 'command', command: 'npm test -- a', status: 'running' },
+    { kind: 'message', text: '再跑一次看看' },
+  ] } };
+  const fixture = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel, activities });
+  const own = fixture.messages['ai:codex'].find((row) => row.id === 'eeeeeeee-5:fix:live');
+  assert.ok(own, 'live row on the member line');
+  assert.equal(own.running, true);
+  assert.equal(own.text, '▶ npm test（失败）\n✎ 修改 /Users/me/proj/src/a.js\n▶ npm test -- a（运行中）\n再跑一次看看');
+  const lead = fixture.messages['ai:lead'].find((row) => row.id === 'eeeeeeee-5:fix:live');
+  assert.ok(lead.text.startsWith('codex 正在做：\n'));
+  // Finished: no live row.
+  const done = toFixture({ projectName: 'p', tasks: [{ ...task, state: 'completed' }], memberName: (id) => id,
+    groupModel: () => ({ nodes: [{ role: 'codex', kind: 'step', label: '改代码', stepId: 'fix', state: 'completed' }] }), activities });
+  assert.equal(Object.values(done.messages).flat().some((row) => String(row.id).endsWith(':live')), false);
+});

@@ -95,11 +95,14 @@
         const log = await api.control({ operation: 'task_log', ...scope });
         if (log?.ok && /"step_update"\s*:/.test(log.value?.text || '')) {
           const parsed = parseAntigravity(log.value.text);
-          if (parsed.items.length) return { ...parsed, truncated: Boolean(log.value.truncated), state: result.value.state, fallback: true };
+          if (parsed.items.length) {
+            const value = { ...parsed, truncated: Boolean(log.value.truncated), state: result.value.state, fallback: true };
+            return window.__groupLocalize ? window.__groupLocalize(value, { projectId: project, taskId }) : value;
+          }
         }
       } catch { /* keep the activity record */ }
     }
-    return result.value;
+    return window.__groupLocalize ? window.__groupLocalize(result.value, { projectId: project, taskId }) : result.value;
   }
 
   const preview = (text, limit = 90) => {

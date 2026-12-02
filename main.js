@@ -2174,7 +2174,7 @@ ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {
     if (commit !== snap.commit) throw new Error('group_put_mismatch');
     await gg.markSynced(root, taskId, workspace);
     logger?.audit('group_start', { taskId, status: 'ok', skipped: snap.skipped.length });
-    return { ok: true, commit, branch: snap.branch, detached: snap.detached, busy: snap.busy,
+    return { ok: true, commit, branch: snap.branch, detached: snap.detached, busy: snap.busy, root: snap.root,
       skipped: snap.skipped.slice(0, 30).map(({ path: file, reason }) => ({ path: file, reason })) };
   } catch (error) {
     logger?.audit('group_start', { taskId, status: 'failed', error: String(error.code || error.message).slice(0, 80) });

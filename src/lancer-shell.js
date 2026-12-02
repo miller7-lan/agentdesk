@@ -53,6 +53,28 @@
     });
   }
 
+  // A running member's latest work as a live message (refreshed every few seconds, orchestrator.js lancerLive): the
+  // last few commands, edits and tool calls, then what it last said or thought, like the earlier group view showed it.
+  const ICONS = { command: '▶', tool: '⚙', edit: '✎', search: '🔍' };
+  function liveText(activity) {
+    const items = activity?.items || [];
+    const work = items.filter((item) => ICONS[item.kind]).slice(-6).map((item) => {
+      const failed = item.status === 'failed' || (Number.isFinite(item.exitCode) && item.exitCode !== 0);
+      const state = item.status === 'running' || item.status === 'in_progress' ? '（运行中）' : failed ? '（失败）' : '';
+      switch (item.kind) {
+        case 'command': return `${ICONS.command} ${short(item.command, 120)}${state}`;
+        case 'edit': return `${ICONS.edit} 修改 ${short((item.files || []).map((file) => file.path).join('、'), 120)}`;
+        case 'search': return `${ICONS.search} ${short(item.text, 120)}`;
+        default: return `${ICONS.tool} ${[item.name, short(item.input, 100)].filter(Boolean).join(' · ')}${state}`;
+      }
+    });
+    const said = [...items].reverse().find((item) => item.kind === 'message' || item.kind === 'thinking');
+    const lines = [...work];
+    if (said?.text) lines.push((said.kind === 'thinking' ? '思考：' : '') + short(said.text, 200));
+    if (!lines.length) return '';
+    return (activity.dropped ? `（前面还有 ${activity.dropped} 条）\n` : '') + lines.join('\n');
+  }
+
   // Each member's colour on the task tree (the avatar's main colour: Claude orange, Codex green, Antigravity blue-purple,
   // Grok grey so it shows in both themes).
   const MEMBER_COLOR = { lead: '#D97757', claude: '#D97757', codex: '#10A37F', grok: '#6B7280', antigravity: '#6366F1', gemini: '#4285F4', local: '#64748B' };
@@ -169,6 +191,12 @@
         const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
           timestampLabel: clocks.get(event.id) || '', steps: steps.length ? steps : details[event.id] || [] });
+      }
+      // Live work of running steps: on the member's own line and on the lead's (the lane shown by default).
+      for (const event of events.filter((item) => item.running && activities[item.id] && (item.lane === laneId || laneId === 'ai:lead'))) {
+        const text = liveText(activities[event.id]);
+        if (text) list.push({ id: event.id + ':live', kind: 'assistant', actor: event.actor, running: true, time: event.time + 0.3,
+          text: (laneId === event.lane ? '' : memberName(event.actor) + ' 正在做：\n') + text, timestampLabel: '实时' });
       }
       list.sort((a, b) => a.time - b.time);
       messages[laneId] = list;
