@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 22:50（北京时间）· 0.9.7 群聊详情滚动（第二次修）
+
+- 起因：Mac 自动更新到 0.9.5 后用户反馈「还是会拉回去」。0.9.5 在 Cg 搬动节点前读 scrollTop，但旧插槽先被 React 移除，面板此时已脱离文档（脱离文档的元素 scrollTop 读作 0），之后 lancer-shell `toolElement()` 先把它挂回 body，再被 Cg 搬进新插槽，所以读到的、还原的都是 0。
+- 修复：`lancer-shell.js` 在 document 上捕获 scroll 事件，只记仍在文档里、位于 `[data-agentdesk-owned]` 插槽内的元素位置（`window.AgentDeskScrolled`，最多 40 个）；`bundle-patches.mjs` 的 Cg 补丁改成 appendChild 之后按记录还原。
+- 验证：npm test 748 通过；装到 Mac 后用 CDP 复测（scrollTop=300 后观察 5 秒）。
+- 另：0.9.6 两次 upload-vps2 都被断开（sshd 受扫描流量影响），release.yml 已加 4 次重试（613439c）。
+
 ## 2026-12-02 22:30（北京时间）· 0.9.6 成员标签前加 AI 公司 logo
 
 - 起因：用户要求群聊里成员前加 AI 公司 logo（抠掉背景），更容易分清。

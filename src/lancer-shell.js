@@ -10,6 +10,19 @@
 //   events             every step, handoff, test, wait and acceptance, interleaved by time across task lines
 //   messages           per task line: your request, the lead's plan, each member's report, and one row per event
 (() => {
+  // 0.9.7: scroll positions inside the surface's slots, recorded as the person scrolls. Lancer recreates a slot about
+  // once a second and moves our panel into the new one, which resets its scroll; the bundle (bundle-patches.mjs) puts
+  // these positions back after the move. A detached element reports 0, so those readings are ignored.
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function' && typeof Element === 'function' && !window.AgentDeskScrolled) {
+    const scrolled = window.AgentDeskScrolled = new Map();
+    document.addEventListener('scroll', (event) => {
+      const element = event.target;
+      if (!(element instanceof Element) || !element.isConnected || !element.closest('[data-agentdesk-owned]')) return;
+      scrolled.delete(element);
+      scrolled.set(element, [element.scrollTop, element.scrollLeft]);
+      if (scrolled.size > 40) scrolled.delete(scrolled.keys().next().value);
+    }, { capture: true, passive: true });
+  }
   const ICON = { you: 'you', lead: 'claude', claude: 'claude', codex: 'codex', grok: 'grok', antigravity: 'gemini', gemini: 'gemini', local: 'you' };
   const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', rework: 'rework', merge: 'merge', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
   const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;

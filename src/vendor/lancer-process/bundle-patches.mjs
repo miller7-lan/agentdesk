@@ -18,11 +18,12 @@ export const PATCHES = [
   // line. lancer-shell.js sets `html` (AgentDesk's escaping md() renderer) and the bubble uses it when present.
   ['(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})',
     'A.html&&!A.nativeBody?(0,J.jsx)("div",{className:"tx tx-md",dangerouslySetInnerHTML:{__html:A.html}}):(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})'],
-  // Scroll (0.9.4): the slot div can be recreated while the app's own node (群聊详情 panel, conversation) stays the same,
-  // and moving a node to a new parent resets every scroll position inside it, so 群聊详情 jumped back to the top about
-  // once a second (screenshot 21.51.18). Keep the scroll positions across the move.
+  // Scroll (0.9.7): the slot div is recreated about once a second; the old slot leaves the page first, so the panel is
+  // briefly detached (a detached element reads scrollTop 0) and then moved into the new slot, which resets its scroll:
+  // 群聊详情 jumped back to the top (screenshot 21.51.18; the 0.9.5 fix read the positions too late). lancer-shell.js
+  // records every scroll as it happens (window.AgentDeskScrolled); after the move the recorded positions come back.
   ['A.parentElement!==t.current&&t.current.appendChild(A)',
-    'A.parentElement!==t.current&&(()=>{let k=[A,...A.querySelectorAll(".panel-body,[data-agentdesk-scroll],.flow-viewport,.process-tree-viewport,.tl,.timeline,pre")].filter(x=>x.scrollTop||x.scrollLeft).map(x=>[x,x.scrollTop,x.scrollLeft]);t.current.appendChild(A);for(let[x,y,z]of k)x.scrollTop=y,x.scrollLeft=z})()'],
+    'A.parentElement!==t.current&&(t.current.appendChild(A),window.AgentDeskScrolled?.forEach((p,x)=>{A.contains(x)&&(x.scrollTop=p[0],x.scrollLeft=p[1])}))'],
   // Company marks (0.9.6): the member tag in the conversation list and the thread title get the AI company's logo in
   // front of them, outside the coloured tag so an orange mark never sits on the orange lead tag.
   ['o?(0,J.jsx)("span",{className:"lt",style:{background:s.color},children:s.name}):null',
