@@ -51,3 +51,68 @@ test('0.8.18: GitTree lane labels follow the same rule', () => {
   assert.ok(labels.length >= 2, JSON.stringify(labels));
   assert.ok(labels.every((label) => !label.includes('失败')), JSON.stringify(labels));
 });
+
+function fixture() {
+  const window = load();
+  const f = window.AgentDeskLancer.toFixture({ projectName: '测试', tasks: [task], memberName: (id) => id,
+    groupModel: (item) => window.AgentDeskLanes.groupModel(item, { memberName: (id) => id }), selected: task.id });
+  const label = new Map(f.events.map((event) => [event.id, event.label]));
+  return { f, label, window };
+}
+
+test('0.8.19: GitTree nodes — hand-overs come from the latest step, reassignment and rework are drawn', () => {
+  const { f, label } = fixture();
+  const hands = f.events.filter((event) => event.kind === 'handoff').map((event) => [label.get(event.reference), event.targetActor]);
+  // Codex ran out of quota: the line goes from its reassignment to Grok, which starts on its own lane.
+  assert.ok(hands.some(([from, to]) => /^改派 → grok/.test(from) && to === 'grok'), JSON.stringify(hands));
+  assert.ok(f.events.some((event) => event.lane === 'ai:grok' && event.kind === 'start' && /接手执行 · 改代码 · 清理/.test(event.label)));
+  // Before each acceptance the line comes from the step just before (复核, then 返工), not from 扫描 at the top.
+  const toLead = hands.filter(([, to]) => to === 'lead').map(([from]) => from);
+  assert.deepEqual([...toLead], ['审查 · 复核', '返工 · 第 1 轮']);
+  // The rework builds on the acceptance that asked for it, not on the start of the task.
+  assert.ok(hands.some(([from, to]) => from === '验收 · 第 1 轮' && to === 'grok'), JSON.stringify(hands));
+});
+
+test('0.8.19: node labels hold no internal ids and 「要求返工」 is not an error', () => {
+  const { f } = fixture();
+  for (const event of f.events) assert.doesNotMatch(event.label, /accept-\d|rework-\d|group_shell/, event.label);
+  const sentBack = f.events.filter((event) => event.kind === 'rework');
+  assert.deepEqual([...sentBack.map((event) => event.label)], ['审查 · 复核', '验收 · 第 1 轮']);
+  assert.ok(sentBack.every((event) => !event.fail));
+});
+
+test('0.8.19: commands show what ran; old group_shell records read as words and merge', () => {
+  const { window } = fixture();
+  const L = window.AgentDeskLanes;
+  assert.equal(L.workLine({ kind: 'command', command: 'du -sh ~/Library/Caches/*', output: '1G' }).label, 'du -sh ~/Library/Caches/*');
+  assert.equal(L.workLine({ kind: 'command', command: 'echo a', script: 'cd /Users/someone/x\necho a' }).label, 'cd ~/x');
+  assert.equal(L.workLine({ kind: 'tool', name: 'mcp__agentdesk__group_shell', input: '{"script":"ls /Users/someone/Desktop"}' }).label, '在你电脑上运行命令 · ls ~/Desktop');
+  const old = Array.from({ length: 7 }, () => ({ kind: 'run', ...L.workLine({ kind: 'command', command: 'group_shell', output: 'x' }), duration: '' }));
+  const merged = L.mergeRuns(old);
+  assert.equal(merged.length, 1);
+  assert.equal(merged[0].label, '在你电脑上运行命令 ×7');
+});
+
+test('0.8.19: the old English rework order reads as a Chinese list', () => {
+  const { window } = fixture();
+  const text = window.AgentDeskLanes.reworkBrief('Address the acceptance findings and finish the task.\nAcceptance summary: 只释放约 41 MiB。\n' +
+    'Findings:\nmajor: /Users/someone/Library/Caches/x/update.zip: 1: 释放总量不够。: 重新扫描：先清不在运行的应用缓存。\nminor: /Users/someone/.npm/_cacache: 1: npm 缓存没清。: 执行 npm cache clean --force');
+  assert.match(text, /^验收没通过，组长要求返工。/);
+  assert.match(text, /\*\*验收结论\*\*　只释放约 41 MiB。/);
+  assert.match(text, /- 【重要】 `~\/Library\/Caches\/x\/update.zip`\n  问题：释放总量不够。\n  建议：重新扫描：先清不在运行的应用缓存。/);
+  assert.match(text, /- 【次要】 `~\/.npm\/_cacache`/);
+  assert.doesNotMatch(text, /Address|Findings|someone/);
+});
+
+test('0.8.19: a member step card from the report', () => {
+  const { window } = fixture();
+  const card = window.AgentDeskLanes.stepCard({ state: 'completed', report: { goal: '清理缓存', result: 'done', summary: '释放 1.1 GB',
+    changes: ['~/Library/Caches/a · 删除', '/Users/someone/.npm/_cacache · 清空'], needsYou: '重启 Antigravity' } });
+  assert.match(card, /\*\*目标\*\*　清理缓存/);
+  assert.match(card, /\*\*结果\*\*　完成 · 释放 1.1 GB/);
+  assert.match(card, /- ~\/.npm\/_cacache · 清空/);
+  assert.match(card, /> \*\*要你做\*\*　重启 Antigravity/);
+  // No report (older tasks): the lead's order and the first lines of the output.
+  const fallback = window.AgentDeskLanes.stepCard({ state: 'completed', brief: '扫描缓存目录，列出最大的', output: '共 3 个目录\n合计 1.2 GB\n细节…' });
+  assert.match(fallback, /\*\*目标\*\*　扫描缓存目录，列出最大的\n\*\*结果\*\*　完成 · 共 3 个目录 合计 1.2 GB/);
+});

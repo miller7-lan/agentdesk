@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 19:35（北京时间）· 0.8.19 群聊信息分层（成员汇报卡片、过程折叠、真实命令）与 GitTree 节点修正
+
+- 起因：Mac 截屏 19.16.05（0.8.17 Grok 派遣记录）——组长返工派遣是一整段英文模板加冒号拼接的发现，命令只显示 `group_shell` ×7。用户定：隐藏内部编号和工具名；结果由成员按格式交汇报；过程默认折叠；派遣记录和群聊主时间线都改；返工节点单独样式。
+- 服务器（`scheduler.js`、`activity.js`、`service.js`）：成员步骤（scout/implement/research 等，不含 review/accept/triage）提示末尾加 `MEMBER_REPORT`，回复里的 ```agentdesk-report 块解析成 `step.report`（逐字段检查，坏块忽略）并从 output 去掉；返工步骤另存中文 `brief`（`reworkBriefText`）和 `reworkAfter`；公开快照 `brief` 只取字符串（验收步骤的对象 brief 不再外泄）；在你电脑上运行命令的记录存实际脚本首行和前 2000 字（`command`/`script`），不再只存 `group_shell`。
+- 客户端：`src/lanes.js` 新增 `workLine`/`mergeRuns`/`reworkBrief`/`stepCard`/`home`；节点：`accept-N`/`rework-N` → 「验收/返工 · 第 N 轮」，未命名步骤用指派首句，rework 判定改 `kind: 'rework'`（fail=false），额度改派后补「接手执行」开始节点，返工依赖要求返工的验收。`src/lancer-shell.js` 交接来源取最晚完成的依赖；成员完成行显示卡片；错误码前缀翻成文字。`src/agent-threads.js` 过程折叠、卡片、中文返工派遣。Lancer 包：`bundle-patches.mjs` 给打包好的 `process.js` 加 `rework` 图标（橙色盾牌）、图例和标签，`build.mjs` 重新打包时自动再打。测试：用真实任务夹具断言 5 处节点修正；新增 `test/member-report.test.js`；更新 3 个按 0.8.17 行为写的旧断言。本地 750 项，743 通过、7 跳过。
+- VPS2：线上三文件与 main 一致（无漂移），维护排空（无运行任务）后替换，重启、关闭维护。回滚副本 `/var/backups/agentdesk/{scheduler,activity,service}.pre-0.8.19.20261202T113352Z.js`。成员汇报从部署后的新步骤开始出现。
+
 ## 2026-12-02 19:10（北京时间）· 0.8.18 完成任务不再显示「有失败」、派遣记录阶段总结、Grok 续跑锁、删除项目进度
 
 - 起因（Mac 0.8.17 验收截图）：群聊 2「整机全局扫描」任务已验收通过，GitTree 三条泳道仍显示「有失败」；Grok 派遣记录结束后没有总结；Grok 一次卡住记了两次失败。查任务 `14182802` 事件：09:34:31 无输出 10 分钟被停（stalled）→ 4 ms 后续跑原会话 → Grok 报 `Session ID … is already in use`（旧进程还持有会话目录的锁）→ 换 grok-4.7-build-fast 完成。Codex 只是额度用尽改派；组长泳道的「失败」是一次验收返工。

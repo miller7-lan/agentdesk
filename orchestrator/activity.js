@@ -242,8 +242,11 @@ function commandProgress(stateDir, taskId, stepId, validation) {
     const records = commandRecords(stateDir, taskId, stepId);
     const previous = records.find(({ requestId }) => requestId === run.requestId);
     const output = [run.stdout, run.stderr && '[stderr]\n' + run.stderr].filter(Boolean).join('\n');
+    const script = typeof run.script === 'string' ? run.script.trim() : '';
     const command = {
-      kind: 'command', location: 'local', requestId: run.requestId, command: run.name || previous?.command,
+      kind: 'command', location: 'local', requestId: run.requestId,
+      command: (script && script.split('\n').find((line) => line.trim())?.trim().slice(0, 200)) || previous?.command || run.name,
+      ...((script || previous?.script) && { script: script ? script.slice(0, 2000) : previous.script }),
       cwd: run.cwd || previous?.cwd, status: run.state, exitCode: run.code,
       output: tailClip([output || previous?.output, run.error].filter(Boolean).join('\n')),
       ...(run.truncated && { truncated: true }),

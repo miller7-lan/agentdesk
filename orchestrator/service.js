@@ -450,8 +450,10 @@ function start(config) {
           if (!scope.anyCommand) throw new Error('mcp_permission_denied: this step cannot run commands on the person\'s computer');
           if (scope.currentPlan && !scope.currentPlan()) throw Error('plan_superseded');
           const applyWait = await scheduler.waitForApply(scope.workspace, scope.signal);   // O2
+          // The record shows the command the member ran, not the operation's name (group_shell).
+          const progress = commandProgress(config.stateDir, scope.taskId, scope.stepId);
           value = await scheduler.groupShell(scope, frame, (body) => files.runCommand(() => scheduler.bridgeRoute(scope.workspace), scope.taskId, body,
-            { signal: scope.signal, onStatus: commandProgress(config.stateDir, scope.taskId, scope.stepId) }));
+            { signal: scope.signal, onStatus: (run) => progress({ ...run, script: body.script }) }));
           const tail = (text) => typeof text === 'string' && text.length > 8000 ? '…' + text.slice(-8000) : text;
           value = { ...value, stdout: tail(value.stdout), stderr: tail(value.stderr),
             ...(applyWait.waited && { applyPause: applyWait.outcome === 'timeout' ? '补丁应用超时，命令已开始' : '补丁应用中，命令已等待' }) };

@@ -165,11 +165,114 @@
   STEP_STATE.waiting_choice = '等你选接手';
   STEP_STATE.waiting_permission = '等你批权限';
   const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+  // ---------- readable text for people (shared by the GitTree, the group timeline and dispatch records) ----------
+  // Internal names stay out of what people read: tool names (group_shell, mcp__agentdesk__…) become words, the
+  // command a member ran is shown instead of the operation that carried it, and home folders read as ~/.
+  const home = (text) => String(text || '')
+    .replace(/\/Users\/[^/\s]+\//g, '~/').replace(/\/home\/[^/\s]+\//g, '~/').replace(/[A-Z]:\\Users\\[^\\\s]+\\/gi, '~\\');
+  const TOOL_WORDS = { group_shell: '在你电脑上运行命令', local_shell_run: '在你电脑上运行命令', shell: '运行命令', bash: '运行命令',
+    run_command: '运行命令', read_file: '读取文件', windows_read_file: '读取文件', write_file: '写入文件', windows_write_file: '写入文件',
+    edit_file: '修改文件', windows_edit_file: '修改文件', list_dir: '查看文件夹', list_directory: '查看文件夹', glob: '查找文件',
+    grep: '搜索文件内容', search: '搜索', web_search: '上网搜索', fetch: '读取网页', web_fetch: '读取网页' };
+  function toolWords(name) {
+    const last = String(name || '').split(/__|\.|\//).pop().toLowerCase();
+    return TOOL_WORDS[last] || (/shell|exec|run|command/.test(last) ? '运行命令' : /read|get|list|stat|find|search/.test(last) ? '读取'
+      : /write|edit|patch|move|delete|mkdir|create/.test(last) ? '修改文件' : '调用工具');
+  }
+  // The useful part of a tool's input: the command, path, query or address in it.
+  function toolInput(input) {
+    let value = input;
+    if (typeof input === 'string') { try { value = JSON.parse(input); } catch { return home(input); } }
+    if (!value || typeof value !== 'object') return '';
+    return home(String(value.script || value.command || value.cmd || value.path || value.file || value.query || value.url || value.pattern || '').trim());
+  }
+  const firstLine = (text) => String(text || '').split('\n').map((line) => line.trim()).find(Boolean) || '';
+  // One command or tool record as { label, detail } for a step row.
+  function workLine(item) {
+    if (item.kind === 'command') {
+      const raw = String(item.command || '').trim();
+      const script = home(item.script || (raw && raw !== 'group_shell' ? raw : ''));
+      const label = script ? home(firstLine(script)) : '在你电脑上运行命令';
+      return { label, detail: [script && script.includes('\n') ? '$ ' + script : '', item.cwd ? '# ' + home(item.cwd) : '', item.output || '没有输出'].filter(Boolean).join('\n') };
+    }
+    const input = toolInput(item.input);
+    return { label: toolWords(item.name) + (input ? ' · ' + firstLine(input) : ''), detail: [input.includes('\n') ? input : '', String(item.output || '没有返回内容')].filter(Boolean).join('\n') };
+  }
+  // Rows with the same label in a row become one 「… ×N」 row (old records only kept the name group_shell).
+  function mergeRuns(rows) {
+    const out = [];
+    for (const row of rows) {
+      const last = out.at(-1);
+      if (last && last.kind === row.kind && last.base === row.label && !row.duration && !last.duration) {
+        last.times += 1;
+        last.label = row.label + ' ×' + last.times;
+        last.detail += '\n\n— 第 ' + last.times + ' 次 —\n' + row.detail;
+      } else out.push({ ...row, base: row.label, times: 1 });
+    }
+    return out.map(({ base, times, ...row }) => row);
+  }
+
+  // The lead's rework order as people read it. New tasks carry it in Chinese already (scheduler appendRework); older
+  // ones only have the English prompt for the member, which is parsed here.
+  const SEVERITY = { critical: '严重', blocker: '严重', major: '重要', minor: '次要', info: '提示', nit: '提示' };
+  function reworkBrief(text) {
+    const value = String(text || '');
+    if (!value.startsWith('Address the acceptance findings')) return value;
+    const summary = (/Acceptance summary:\s*([\s\S]*?)(?:\nFindings:|$)/.exec(value)?.[1] || '').trim();
+    const findings = (/\nFindings:\n([\s\S]*)$/.exec(value)?.[1] || '').split('\n').filter((line) => line.trim()).map((line) => {
+      const parts = line.split(': ');
+      const severity = SEVERITY[parts[0]?.toLowerCase()] ? SEVERITY[parts.shift().toLowerCase()] : '';
+      const file = parts[0] && /[\/\\]|\.\w+$/.test(parts[0]) ? parts.shift() : '';
+      if (/^\d+$/.test(parts[0] || '')) parts.shift();
+      const [issue, ...rest] = parts;
+      return { severity, file, issue, suggestion: rest.join(': ') };
+    });
+    return reworkText({ summary, findings });
+  }
+  function reworkText({ round, summary, findings = [] }) {
+    const lines = [(round ? '第 ' + round + ' 轮' : '') + '验收没通过，组长要求返工。'];
+    if (summary) lines.push('', '**验收结论**　' + home(summary));
+    if (findings.length) {
+      lines.push('', '**需要处理**');
+      for (const item of findings) {
+        lines.push('- ' + [item.severity ? '【' + item.severity + '】' : '', item.file ? '`' + home(item.file) + '`' : ''].join(' ').trim());
+        if (item.issue) lines.push('  问题：' + home(item.issue));
+        if (item.suggestion) lines.push('  建议：' + home(item.suggestion));
+      }
+    }
+    return lines.join('\n');
+  }
+
+  // A member's step as a card: what it was for, how it ended, what it changed and what it needs from the person. From
+  // the member's own report (scheduler MEMBER_REPORT) when there is one, else from the lead's order and the output.
+  const RESULT = { done: '完成', partial: '部分完成', failed: '没完成' };
+  function stepCard({ report, brief, output, state }) {
+    const lines = [];
+    const goal = report?.goal || firstLine(reworkBrief(brief).replace(/\*\*/g, ''));
+    if (goal) lines.push('**目标**　' + home(goal));
+    const ended = RESULT[report?.result] || STEP_STATE[state] || '';
+    const said = report?.summary || String(output || '').split('\n').map((line) => line.trim()).filter(Boolean).slice(0, 2).join(' ');
+    if (ended || said) lines.push('**结果**　' + [ended, home(said)].filter(Boolean).join(' · '));
+    const changes = Array.isArray(report?.changes) ? report.changes.filter((item) => typeof item === 'string' && item.trim()) : [];
+    if (changes.length) {
+      lines.push('**改动**');
+      for (const item of changes.slice(0, 5)) lines.push('- ' + home(item));
+      if (changes.length > 5) lines.push('- 另 ' + (changes.length - 5) + ' 条');
+    }
+    if (report?.needsYou) lines.push('', '> **要你做**　' + home(report.needsYou));
+    return lines.join('\n');
+  }
+
+  // A step's name when the plan gave it no title: the first clause of what the lead asked, without the parts that
+  // are only for the member (paths, commands in brackets).
+  function firstClause(text) {
+    const clause = String(text || '').replace(/[（(][^）)]*[）)]/g, '').split(/[，。；：,.;:\n]/).map((part) => part.trim()).find(Boolean) || '';
+    return /[\u4e00-\u9fff]/.test(clause) ? clause.slice(0, 16) : '';
+  }
   // "返工 1 次 · 重试 2 次": what a lane went through before it came right, counted from its recovered failures.
   function recoveredNote(nodes) {
-    const made = nodes.filter((node) => node.fail && node.recovered);
-    const rework = made.filter((node) => node.rework).length;
-    const retry = made.length - rework;
+    const rework = nodes.filter((node) => node.rework).length;
+    const retry = nodes.filter((node) => node.fail && node.recovered).length;
     return [rework ? '返工 ' + rework + ' 次' : '', retry ? '重试 ' + retry + ' 次' : ''].filter(Boolean).join(' · ');
   }
   // A failed step stays on the graph even after the lead handed it to someone else: its error is the record of
@@ -226,11 +329,22 @@
     const add = (node) => nodes.push({ model: '', meta: '', summary: '', fail: false, ...node });
     const planAt = eventTime('plan_proposed') || eventTime('planning_started') || time(task.createdAt) || 0;
     const plannedById = new Map(planned.map((step) => [step.id, step]));
+    // Step ids (accept-2, rework-1, fix-login…) are internal: a node says what the step is, in words.
     const stepLabel = (step) => {
+      const round = /^(accept|rework)-(\d+)$/.exec(step.id || '');
+      if (round) return (round[1] === 'accept' ? '验收' : '返工') + ' · 第 ' + round[2] + ' 轮';
       const brief = String(step.title || plannedById.get(step.id)?.title || '').trim();
       const builtin = { scan: '扫描', clean: '清理', verify: '复核' };
-      const name = brief || builtin[step.id] || step.id;
-      return (capability[step.capability] || '步骤') + ' · ' + (name.length > 28 ? name.slice(0, 27) + '…' : name);
+      const name = brief || builtin[step.id] || firstClause(plannedById.get(step.id)?.prompt || step.brief);
+      const kind = capability[step.capability] || '步骤';
+      return name ? kind + ' · ' + (name.length > 28 ? name.slice(0, 27) + '…' : name) : kind;
+    };
+    // What a step builds on, for the graph: a rework round builds on the acceptance that asked for it.
+    const shownDeps = (step) => {
+      if (Array.isArray(step.dependsOn) && step.dependsOn.length) return step.dependsOn;
+      const round = /^rework-(\d+)$/.exec(step.id || '');
+      const after = step.reworkAfter || (round && 'accept-' + round[1]);
+      return after && allSteps.some((other) => other.id === after) ? [after] : [];
     };
 
     // Plan milestones stay in the lead's lane and always start the graph.
@@ -269,16 +383,18 @@
       const files = Array.isArray(step.paths) ? step.paths.length : 0;
       const tries = step.history?.length || step.reassigns || 0;
       const verdict = step.verdict?.verdict ? VERDICT[step.verdict.verdict] : '';
-      const failed = failedRecord(step, state) || Boolean(verdict && !['pass', 'accept', 'accept_with_risk'].includes(step.verdict.verdict));
+      // A review or acceptance that sent the work back is 「要求返工」, not an error; a rejection still is one.
+      const sentBack = !failedRecord(step, state) && step.verdict?.verdict === 'rework';
+      const failed = failedRecord(step, state) || Boolean(!sentBack && verdict && !['pass', 'accept', 'accept_with_risk'].includes(step.verdict.verdict));
       const count = Math.max(step.attempts || 0, tries + 1);
       const meta = [STEP_STATE[state] || state, took, files ? files + ' 个文件' : '', count > 1 ? '第 ' + count + ' 次' : '', verdict].filter(Boolean).join(' · ');
       const summary = String(step.error || step.verdict?.summary || step.output || step.brief || '').trim();
       const finished = ['completed', 'accepted', 'failed', 'replaced', 'stopped'].includes(state);
       add({ role: step.role || 'claude', memberStep: !['plan', 'accept', 'triage'].includes(step.capability), label, stepId: step.id, state, model: step.model || '',
-        dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
-        kind: failed ? 'error' : step.capability === 'review' || step.capability === 'accept' ? 'review'
+        dependsOn: shownDeps(step), report: step.report || null, brief: step.brief || '', output: step.output || '',
+        kind: failed ? 'error' : sentBack ? 'rework' : step.capability === 'review' || step.capability === 'accept' ? 'review'
           : step.capability === 'triage' ? 'retry' : state === 'completed' ? 'commit' : 'start',
-        meta, summary, at: (finished ? ended : started) || started || 0, fail: failed, rework: failed && !failedRecord(step, state),
+        meta, summary, at: (finished ? ended : started) || started || 0, fail: failed, rework: sentBack,
         flight: !failed && ['completed', 'accepted'].includes(state) });
     }
 
@@ -346,15 +462,22 @@
       }
       if (kind) add({ recordId, role, model, memberStep: !['plan', 'accept', 'triage'].includes(step.capability),
         kind, label: label + ' · ' + stepLabel(step), state: kind === 'error' ? 'failed' : 'completed',
-        ...(kind === 'start' && { dependsOn: step.dependsOn || [] }),
+        ...(kind === 'start' && { dependsOn: shownDeps(step) }),
         summary: summary || '', historyStep: step.id, fail: kind === 'error', at });
+      // The member that took over a reassigned step starts on its own lane (the scheduler logs no new "started"),
+      // so the graph shows the hand-over instead of a finished node appearing from nowhere.
+      if (reassigned && !events.slice(index + 1).some((later) => later.detail === step.id + ':started')) {
+        add({ recordId: recordId + ':takeover', role: reassigned[2], model: plannedById.get(step.id)?.role === reassigned[2] ? step.model || '' : '',
+          memberStep: true, kind: 'start', label: '接手执行 · ' + stepLabel(step), state: 'completed', summary: '',
+          historyStep: step.id, fail: false, at: at + 1 });
+      }
     }
 
     if (task.acceptance && !steps.some((step) => step.capability === 'accept' && step.state === 'completed')) {
       const verdict = task.acceptance.verdict;
       const ok = ['accept', 'pass', 'accept_with_risk'].includes(verdict);
       add({ role: 'claude', kind: 'review', label: '验收', stepId: 'accept', model: steps.find((step) => step.capability === 'accept')?.model || '',
-        state: ok ? 'completed' : 'failed', fail: !ok, rework: !ok, meta: VERDICT[verdict] || '', at: 0,
+        state: ok ? 'completed' : 'failed', fail: !ok && verdict !== 'rework', rework: verdict === 'rework', ...(verdict === 'rework' && { kind: 'rework' }), meta: VERDICT[verdict] || '', at: 0,
         summary: String(task.acceptance.summary || '').replace(/\s+/g, ' ').slice(0, 220) });
     }
     if (task.testResult) {
@@ -641,5 +764,5 @@
     };
   }
 
-  window.AgentDeskLanes = { model, recoveredNote, groupModel, gitTreeData, tree, groupTree, list, pipeline, KINDS, modelShort, STEP_STATE };
+  window.AgentDeskLanes = { model, recoveredNote, workLine, mergeRuns, reworkBrief, reworkText, stepCard, home, groupModel, gitTreeData, tree, groupTree, list, pipeline, KINDS, modelShort, STEP_STATE };
 })();

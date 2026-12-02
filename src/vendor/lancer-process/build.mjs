@@ -87,6 +87,9 @@ await esbuild.build({
     },
   }],
 });
+// AgentDesk glyph, legend and label for 「要求返工」 (bundle-patches.mjs), applied to the built bundle.
+const { patchBundle } = await import("./bundle-patches.mjs");
+patchBundle(path.join(here, "process.js"));
 // Upstream's stylesheet was a whole app's: universal and element rules (`*{margin:0;padding:0}`, `button{height:26px;
 // white-space:nowrap}`) and variables on :root and body applied to all of AgentDesk while the surface showed, which
 // squeezed AgentDesk's own buttons and lines on top of each other (2026-12-02). Element and universal rules now apply

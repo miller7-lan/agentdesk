@@ -11,7 +11,7 @@
 //   messages           per task line: your request, the lead's plan, each member's report, and one row per event
 (() => {
   const ICON = { you: 'you', lead: 'claude', claude: 'claude', codex: 'codex', grok: 'grok', antigravity: 'gemini', gemini: 'gemini', local: 'you' };
-  const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', merge: 'merge', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
+  const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', rework: 'rework', merge: 'merge', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
   const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;
   const time = (value) => (typeof value === 'number' ? value : Date.parse(value || '')) || 0;
   // What the person typed: a follow-up carries the earlier attempt for the lead (orchestrator.js groupDraft, retry), which
@@ -33,7 +33,7 @@
   // A step's activity record (task_activity: thinking, commands, edits, tools, searches, replies) as Lancer's step rows.
   const VERB = { thinking: 'think', message: 'think', plan: 'think', command: 'run', tool: 'run', edit: 'edit', search: 'search', error: 'run' };
   function stepsOf(eventId, activity) {
-    return (activity?.items || []).flatMap((item, index) => {
+    return window.AgentDeskLanes.mergeRuns((activity?.items || []).flatMap((item, index) => {
       const kind = VERB[item.kind];
       if (!kind) return [];
       const id = eventId + ':s' + index;
@@ -44,14 +44,14 @@
         case 'message': return [{ id, kind, label: '回复 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
         case 'plan': return [{ id, kind, label: '计划 · ' + (item.steps || []).length + ' 项', duration: '',
           detail: (item.steps || []).map((step) => (step.done ? '✓ ' : '· ') + step.text).join('\n') }];
-        case 'command': return [{ id, kind, label: String(item.command || ''), duration: status, detail: [item.cwd ? '# ' + item.cwd : '', item.output || '没有输出'].filter(Boolean).join('\n') }];
-        case 'tool': return [{ id, kind, label: [item.name, short(item.input, 60)].filter(Boolean).join(' · '), duration: status, detail: String(item.output || '没有返回内容') }];
+        case 'command':
+        case 'tool': { const line = window.AgentDeskLanes.workLine(item); return [{ id, kind, label: short(line.label, 90), duration: status, detail: line.detail }]; }
         case 'edit': return [{ id, kind, label: (item.files || []).map((file) => file.path).join('、') || '文件', duration: '', detail: item.error || (item.files || []).map((file) => file.path + (file.change ? '  ' + file.change : '')).join('\n') }];
         case 'search': return [{ id, kind, label: String(item.text || ''), duration: '', detail: String(item.text || '') }];
         case 'error': return [{ id, kind, label: '错误 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
         default: return [];
       }
-    });
+    }));
   }
 
   // A running member's latest work as a live message (refreshed every few seconds, orchestrator.js lancerLive): the
@@ -63,10 +63,10 @@
       const failed = item.status === 'failed' || (Number.isFinite(item.exitCode) && item.exitCode !== 0);
       const state = item.status === 'running' || item.status === 'in_progress' ? '（运行中）' : failed ? '（失败）' : '';
       switch (item.kind) {
-        case 'command': return `${ICONS.command} ${short(item.command, 120)}${state}`;
+        case 'command': return `${ICONS.command} ${short(window.AgentDeskLanes.workLine(item).label, 120)}${state}`;
         case 'edit': return `${ICONS.edit} 修改 ${short((item.files || []).map((file) => file.path).join('、'), 120)}`;
         case 'search': return `${ICONS.search} ${short(item.text, 120)}`;
-        default: return `${ICONS.tool} ${[item.name, short(item.input, 100)].filter(Boolean).join(' · ')}${state}`;
+        default: return `${ICONS.tool} ${short(window.AgentDeskLanes.workLine(item).label, 120)}${state}`;
       }
     });
     const said = [...items].reverse().find((item) => item.kind === 'message' || item.kind === 'thinking');
@@ -85,7 +85,16 @@
   // recent tasks. Your requests and the lead's planning sit on the lead's line; a handoff, a dependency or a retry is
   // a dashed line to the other member's node.
   function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected, activities = {}, dispatch }) {
-    const words = (text) => { const value = String(text || '').trim(); if (!CODE.test(value)) return value; return describe(value) || value; };
+    // Error codes read as words: a bare code is described, a code before a message ("cli_exit_1: Error: …") keeps
+    // the message and drops or describes the code.
+    const words = (text) => {
+      const value = String(text || '').trim();
+      if (CODE.test(value)) return describe(value) || value;
+      const coded = /^([a-z][a-z0-9_]*): ([\s\S]+)$/.exec(value);
+      if (!coded) return value;
+      const said = describe(coded[1]);
+      return said && said !== coded[1] ? said + '：' + coded[2] : coded[2];
+    };
     const dispatchItems = (dispatch?.items || []).filter((item) => item.t === 'dispatch-step');
     const dispatchTasks = new Set(dispatchItems.map((item) => item.taskId));
     const recent = [...tasks].sort((a, b) => time(b.createdAt) - time(a.createdAt));
@@ -132,7 +141,10 @@
         const starts = stepKey && (node.kind === 'start' || node.state === 'running');
         const final = node.stepId && !starts && lastStart.has(stepKey);
         const previous = starts && lastAttempt.get(stepKey);
-        const origins = final ? [] : previous ? [previous] : (node.dependsOn || []).map((stepId) => byStep.get(stepId)).filter(Boolean);
+        // The hand-over comes from the dependency that finished last (the review or rework just before), not the
+        // first one listed, which drew long lines back to the start of the task.
+        const origins = final ? [] : previous ? [previous] : (node.dependsOn || []).map((stepId) => byStep.get(stepId)).filter(Boolean)
+          .sort((a, b) => b.at - a.at);
         if (!final && (node.stepId || node.dependsOn) && !origins.length && !node.dependsOn?.length) origins.push({ id: lastPlan, actor: 'lead' });
         const origin = origins.find((entry) => entry.actor !== actor);
         if (origin && origin.actor !== actor && actor !== 'you' && !['queued', 'pending', 'proposed', 'skipped'].includes(node.state)) {
@@ -150,8 +162,8 @@
         if (node.stepId && actor !== 'you') lane.steps += 1;
         if (node.state === 'running') lane.running = true;
         if (node.fail && !node.recovered) lane.failed = true;
-        else if (node.fail) lane.made.push(node);
-        if (node.stepId) byStep.set(node.stepId, { id, actor });
+        else if (node.fail || node.rework) lane.made.push(node);
+        if (node.stepId) byStep.set(node.stepId, { id, actor, at });
         if (starts) lastStart.add(stepKey);
         if (starts || (stepKey && ['retry', 'error'].includes(node.kind))) lastAttempt.set(stepKey, { id, actor });
         if (!node.recordId && !node.stepId && node.kind === 'checkpoint') lastPlan = id;
@@ -161,7 +173,9 @@
         if (said || node.model) details[id] = [{ id: id + ':brief', kind: node.fail ? 'run' : 'think', label: [memberName(actor), node.model].filter(Boolean).join(' · '),
           duration: node.fail ? '失败' : '', detail: [said, node.meta].filter(Boolean).join('\n') || '还没有记录' }];
         if (node.stepId && said && ['completed', 'accepted', 'failed'].includes(node.state)) {
-          rows.push({ lane: laneOf(actor), id: id + ':say', kind: 'assistant', at: at + 1, after: id, actor, text: said, timestampLabel: clockText(at) });
+          // A member's finished step reads as a card (目标/结果/改动/要你做); its full report stays in the node's details.
+          const card = node.memberStep && !node.fail && window.AgentDeskLanes?.stepCard?.({ ...node, output: node.output || said });
+          rows.push({ lane: laneOf(actor), id: id + ':say', kind: 'assistant', at: at + 1, after: id, actor, text: card || said, timestampLabel: clockText(at) });
         }
       }
       const roundAnswer = [...(task.plan?.rounds || [])].reverse().find((r) => r?.answer)?.answer;
@@ -238,15 +252,15 @@
         const event = events.find((entry) => dispatchEventIds.has(entry.id) && entry.id.startsWith(item.taskId + ':') && entry.hash === item.stepId);
         const at = event?.time || 0;
         const timestampLabel = clocks.get(event?.id) || clockText(time(item.at));
-        if (snap.brief) messages[lane].push({ id: id + ':assigned', kind: 'assistant', actor: 'lead', time: at - 0.2, timestampLabel, text: '组长派遣\n' + snap.brief });
+        if (snap.brief) messages[lane].push({ id: id + ':assigned', kind: 'assistant', actor: 'lead', time: at - 0.2, timestampLabel, text: '**组长派遣**\n\n' + window.AgentDeskLanes.reworkBrief(snap.brief) });
         for (const [i, guide] of (snap.guidance || []).entries()) {
           messages[lane].push({ id: id + ':guidance:' + i, kind: 'user', time: at - 0.1, timestampLabel: clockText(time(guide.at || guide.time)) || timestampLabel, text: guide.text });
         }
         if (snap.state === 'switched') {
           messages[lane].push({ id: id + ':switched', kind: 'assistant', actor: dispatch.provider, time: at + 0.1, timestampLabel,
-            text: [snap.error, '已改派 → ' + memberName(snap.switchedRole || dispatch.provider), snap.switchedTo].filter(Boolean).join(' · ') });
+            text: [words(snap.error), '已改派 → ' + memberName(snap.switchedRole || dispatch.provider), snap.switchedTo].filter(Boolean).join(' · ') });
         }
-        if (!event && snap.output) messages[lane].push({ id: id + ':output', kind: 'assistant', actor: dispatch.provider, time: at + 0.2, timestampLabel, text: readable(snap.output) });
+        if (!event && snap.output) messages[lane].push({ id: id + ':output', kind: 'assistant', actor: dispatch.provider, time: at + 0.2, timestampLabel, text: snap.report ? window.AgentDeskLanes.stepCard(snap) : readable(snap.output) });
       }
       messages[lane].sort((a, b) => a.time - b.time);
       titles[lane] = { title: dispatch.shortTitle || dispatch.title || memberName(dispatch.provider), branch: '群聊派遣记录' };

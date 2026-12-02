@@ -16,6 +16,7 @@
 - 标题栏产品名：`Lancer … Chat` 改成 `AgentDesk`。
 - 头像：成员出现的地方（事件图标、会话行、对话头像、侧栏顶部和底部）优先用 `window.AgentDeskAvatarImages[成员]`，即 AgentDesk 自己的头像；侧栏「AI 助手」改成「成员」，列表用 `window.AgentDeskAssistants`；侧栏顶部文字用 `window.AgentDeskSidebarTitle`（项目名）。
 - 等待行：上游展开后显示它演示用的标题选择（「标题 A · 一周通勤穿搭」），去掉；AgentDesk 在输入框上方的待回答框里回答组长。
+- 「要求返工」节点：审查或验收要求返工不再画成红色错误，用橙色盾牌加回退箭头，图例和标签都叫「要求返工」（`bundle-patches.mjs`，打包后直接改 `process.js`，重新打包会自动再打一次）。
 - 引导线：点中节点后，节点到对话行的连线上游在鼠标移开后降到 0.18 不透明度，改成 0.3，一直看得见又不压住对话文字。
 
 ## 重新打包

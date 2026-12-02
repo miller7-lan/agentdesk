@@ -1154,3 +1154,10 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .adn-dispatch-composer { width: 100%; }
 #lancerShell .adn-dispatch-composer .thread-banner { margin: 0 0 8px; }
 #lancerShell .adn-dispatch-composer .composer { padding: 0; }
+/* 「过程」: a member's work folded under one row in a dispatch record (0.8.19); rows inside open on their own. */
+.tool.work-fold > .tool-body { padding: 6px 8px; display: none; }
+.tool.work-fold.open > .tool-body { display: block; }
+.tool.work-fold .tool:not(.open) > .tool-body { display: none; }
+.tool.work-fold .tool { margin: 4px 0; }
+.dispatch-ask p, .dispatch-ask ul { margin: 4px 0; }
+.dispatch-card .msg-body blockquote { margin: 6px 0 0; padding: 6px 10px; border-left: 3px solid var(--warn, #d9822b); background: color-mix(in srgb, var(--warn, #d9822b) 10%, transparent); }

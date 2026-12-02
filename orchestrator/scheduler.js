@@ -61,6 +61,48 @@ const SANDBOX_WRITERS_RULE = 'In this task every implement step works on its own
   'A step that builds on another writer\u2019s change depends on it. A small change (one writer, few files) needs no separate review step: the writer reports it.';
 const WRITER_BRIEF = '\nWhen you finish, end your reply with a short brief for the lead: what you changed and why, the files and the rough size of the change, ' +
   'the tests or checks you ran here and their results, and which test or build scripts you changed (if any).';
+// The person reads every member's step as a card (目标/结果/改动/要你做): the member ends with a fixed-format report
+// that the program takes out of the reply (memberReport) instead of guessing it from free text.
+const MEMBER_REPORT = '\nEnd your reply with a report block for the person, written in the language of the request, exactly in this form:\n' +
+  '```agentdesk-report\n{"goal":"what this step was for, one sentence","result":"done|partial|failed","summary":"the outcome in one or two sentences, with the key numbers",' +
+  '"changes":["each file or folder you changed, created or deleted, and what happened to it"],"needsYou":"what the person must do now, or empty"}\n```\n' +
+  'Use ~ for the home folder. No step ids, tool names or internal codes in it.';
+const REPORT_BLOCK = /```agentdesk-report[ \t]*\r?\n([\s\S]*?)```/g;
+// The last report block in a reply, checked field by field; the reply without the block. A missing or broken block
+// leaves the reply as it was and no report.
+function memberReport(output) {
+  const text = String(output || '');
+  const blocks = [...text.matchAll(REPORT_BLOCK)];
+  if (!blocks.length) return { output: text, report: null };
+  const rest = text.replace(REPORT_BLOCK, '').replace(/\n{3,}/g, '\n\n').trim();
+  let value;
+  try { value = JSON.parse(blocks.at(-1)[1]); } catch { return { output: rest, report: null }; }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return { output: rest, report: null };
+  const line = (item, limit) => typeof item === 'string' ? item.replace(/\s+/g, ' ').trim().slice(0, limit) : '';
+  const report = {
+    goal: line(value.goal, 200), summary: line(value.summary, 600),
+    result: ['done', 'partial', 'failed'].includes(value.result) ? value.result : '',
+    changes: Array.isArray(value.changes) ? value.changes.map((item) => line(item, 300)).filter(Boolean).slice(0, 30) : [],
+    needsYou: line(value.needsYou, 400),
+  };
+  return { output: rest, report: report.goal || report.summary || report.changes.length ? report : null };
+}
+const SEVERITY_WORDS = { critical: '严重', blocker: '严重', major: '重要', minor: '次要', info: '提示', nit: '提示' };
+const homeWords = (text) => String(text || '').replace(/\/Users\/[^/\s]+\//g, '~/').replace(/\/home\/[^/\s]+\//g, '~/');
+// The lead's rework order as the person reads it (the member still gets the English prompt).
+function reworkBriefText(round, acceptance) {
+  const lines = ['第 ' + round + ' 轮验收没通过，组长要求返工。'];
+  if (acceptance.summary) lines.push('', '**验收结论**　' + homeWords(acceptance.summary));
+  const findings = acceptance.findings || [];
+  if (findings.length) lines.push('', '**需要处理**');
+  for (const item of findings) {
+    const where = item.file ? '`' + homeWords(item.file) + (Number(item.line) > 1 ? '` 第 ' + item.line + ' 行' : '`') : '';
+    lines.push('- ' + [SEVERITY_WORDS[String(item.severity || '').toLowerCase()] ? '【' + SEVERITY_WORDS[String(item.severity).toLowerCase()] + '】' : '', where].join(' ').trim());
+    if (item.issue) lines.push('  问题：' + homeWords(item.issue));
+    if (item.suggestion) lines.push('  建议：' + homeWords(item.suggestion));
+  }
+  return lines.join('\n').slice(0, 4000);
+}
 const REVIEW_BRIEF = '\nIn your summary also name which test and build scripts the change touches, so the lead can judge them.';
 const PLANNER_PROMPT = 'Plan this development task. Return only a JSON array of steps {id, capability, prompt, dependsOn (earlier step IDs)} with at most 12 steps. ' +
   CAPABILITY_GUIDE + ' The CLIs run on subscriptions, so quota is what runs out; spread work so that no member\u2019s quota runs out while another\u2019s sits unused. Task: ';
@@ -1080,7 +1122,7 @@ event(task, state, detail) {
         ...(groupPlan.approved && { approved: groupPlan.approved }),
       } }),
       // brief: what the lead asked this member to do, shown at the top of that member's own conversation.
-      steps: steps.map(({ prompt, output, ...step }) => ({ ...step, brief: prompt?.slice(0, 800), output: output?.slice(0, 1600),
+      steps: steps.map(({ prompt, output, ...step }) => ({ ...step, brief: typeof step.brief === 'string' ? step.brief : prompt?.slice(0, 800), output: output?.slice(0, 1600),
         paths: step.paths?.slice(0, 20) })),
       events: this.store.events(id, after),
       live: this.liveState(task),
@@ -3388,6 +3430,7 @@ event(task, state, detail) {
       const configured = (this.router.routes.implement || []).filter((candidate) => this.router.configured(candidate));
       throw new Error(configured.length ? 'executor_waiting:implement' : 'no_executor:implement');
     }
+    const acceptStep = [...task.steps].reverse().find((step) => step.capability === 'accept' && step.state === 'completed');
     const findings = (acceptance.findings || []).map((finding) =>
       [finding.severity, finding.file, finding.line, finding.issue, finding.suggestion].filter(Boolean).join(': ')).join('\n');
     const step = {
@@ -3396,6 +3439,8 @@ event(task, state, detail) {
       prompt: 'Address the acceptance findings and finish the task.' +
         (acceptance.summary ? '\nAcceptance summary: ' + acceptance.summary : '') +
         (findings ? '\nFindings:\n' + findings : ''),
+      brief: reworkBriefText((task.reworkRounds || 0) + 1, acceptance),
+      ...(acceptStep && { reworkAfter: acceptStep.id }),
       ...(parent && { reworkOf: parent.id }),
       ...(parent?.localDrives && { localDrives: parent.localDrives, localTools: 'files' }),
       ...(parent?.fileIntent && { fileIntent: parent.fileIntent, intentPath: parent.intentPath, intentDestination: parent.intentDestination }),
@@ -3541,6 +3586,7 @@ event(task, state, detail) {
           prompt += `\nContinue in the existing working tree of ${sharedWriter.id}; your change builds on it.`;
         }
         if (task.start && step.write) prompt += WRITER_BRIEF;
+        if (!['plan', 'accept', 'triage', 'review'].includes(step.capability) && !step.usesBrief) prompt += MEMBER_REPORT;
         if (task.start && step.capability === 'review') prompt += REVIEW_BRIEF;
         if (step.usesBrief) {
           const stage = step.capability === 'accept' ? 'acceptance'
@@ -3585,7 +3631,9 @@ event(task, state, detail) {
           const rows = await readReceipts(path.join(this.config.stateDir, 'logs', task.id, step.id + '.receipts.jsonl'));
           if (!rows.some((row) => row.ok && row.phase !== 'pending')) throw new Error('direct_edit_not_written');
         }
-        step.output = output;
+        const reported = ['review', 'accept'].includes(step.capability) ? { output, report: null } : memberReport(output);
+        step.output = reported.output;
+        if (reported.report) step.report = reported.report; else delete step.report;
         const verdict = ['review', 'accept'].includes(step.capability) ? parseReviewVerdict(output) : null;
         if (verdict) step.verdict = verdict;
         if (readonlyStep) {
@@ -4831,4 +4879,4 @@ event(task, state, detail) {
 // Group chat v7, second tranche (group-stages.js), each part behind its own switch.
 Object.assign(Scheduler.prototype, require('./group-stages').stageMethods);
 
-module.exports = { Scheduler, parsePlan, publicTask };
+module.exports = { Scheduler, parsePlan, publicTask, memberReport, reworkBriefText };

@@ -82,7 +82,8 @@ test('a Claude member keeps its lane and a direct answer has exactly one tree ev
       { role: 'claude', label: '实现', memberStep: true, stepId: 'write', state: 'completed', summary: 'member report' },
     ] }) });
   assert.equal(fixture.events.filter((e) => e.label === '组长答复').length, 1);
-  assert.ok(fixture.messages['ai:claude'].some((row) => row.text === 'member report'));
+  // 0.8.19: a member's finished step reads as a card; its report is in the 结果 line.
+  assert.ok(fixture.messages['ai:claude'].some((row) => String(row.text || '').includes('**结果**') && String(row.text).includes('member report')));
 });
 
 test('GitTree keeps a timed-out attempt, its CLI error, retry, and failed verdict after recovery', () => {
@@ -114,7 +115,9 @@ test('GitTree keeps a timed-out attempt, its CLI error, retry, and failed verdic
   assert.equal(failed?.lane, 'ai:grok');
   assert.ok(f.events.some((e) => e.kind === 'retry' && e.retryTarget === stalled.id));
   assert.ok(f.events.some((e) => e.lane === 'ai:codex' && e.summary.includes('额度')));
-  assert.ok(f.events.find((e) => e.id === 'qa:verify')?.fail);
+  // 0.8.19: a review that sent the work back is 「要求返工」 (its own node), not an error.
+  assert.equal(f.events.find((e) => e.id === 'qa:verify')?.kind, 'rework');
+  assert.equal(f.events.find((e) => e.id === 'qa:verify')?.fail, false);
   assert.ok(f.events.find((e) => e.id === 'qa:verify')?.summary.includes('只释放 41 MiB'));
   assert.equal(f.events.find((e) => e.id === 'qa:scan')?.fail, false);
 });
@@ -128,6 +131,6 @@ test('opening a particular dispatch preserves the group tree and filters the con
   const f = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel,
     dispatch: { provider: 'grok', items: [{ t: 'dispatch-step', taskId: 'qa', stepId: 'b', snap: {} }] } });
   assert.ok(f.events.some((e) => e.id === 'qa:a'), 'A is still in the group tree');
-  assert.ok(f.messages['ai:grok'].some((row) => row.text === 'dispatch B'));
-  assert.ok(!f.messages['ai:grok'].some((row) => row.text === 'dispatch A'));
+  assert.ok(f.messages['ai:grok'].some((row) => String(row.text || '').includes('dispatch B')));
+  assert.ok(!f.messages['ai:grok'].some((row) => String(row.text || '').includes('dispatch A')));
 });

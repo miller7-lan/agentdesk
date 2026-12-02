@@ -279,7 +279,7 @@ window.__agentThreadsReady = (async () => {
         brief: step.brief, output: step.output, error: step.error, files: step.paths?.length || 0,
         verdict: step.verdict?.summary, taskState: task.state, detail: String(task.detail || '').split(':')[0],
         replacedByStep: replacement?.id, replacedByModel: replacement ? modelName(replacement.model) : '',
-        guidance: step.guidance || [], outcome: taskOutcome(task),
+        guidance: step.guidance || [], outcome: taskOutcome(task), report: step.report || null,
       };
       if (JSON.stringify(snap) !== JSON.stringify(item.snap)) {
         item.snap = snap;
@@ -407,6 +407,13 @@ window.__agentThreadsReady = (async () => {
 
   // The member's work in the look of a single chat (like a Grok Bot teammate's own thread): the lead's brief
   // and the person's guidance as messages, then thinking blocks, command and file rows, and the member's replies.
+  // "cli_exit_1: Error: …" reads as the message (with the code described when there are words for it).
+  function errorWords(error) {
+    const value = String(error || '');
+    if (P.errors[value]) return P.errors[value];
+    const coded = /^([a-z][a-z0-9_]*): ([\s\S]+)$/.exec(value);
+    return coded ? (P.errors[coded[1]] ? P.errors[coded[1]] + '：' : '') + coded[2] : value;
+  }
   const md = (text) => window.__live?.md ? window.__live.md(text) : `<p>${esc(text)}</p>`;
   function chatWork(activity, key, s, running, scope) {
     const role = s?.provider || 'codex';
@@ -416,7 +423,7 @@ window.__agentThreadsReady = (async () => {
         <span class="tool-kind">${esc(kind)}</span><span class="tool-arg mono">${esc(arg)}</span><span class="tool-meta">${esc(meta || '')}</span></div>
       <div class="tool-body">${body}</div></div>`;
     const items = activity?.items || [];
-    const html = items.map((item, index) => {
+    const parts = items.map((item, index) => {
       const id = key + ':' + index;
       const last = index === items.length - 1;
       switch (item.kind) {
@@ -433,15 +440,16 @@ window.__agentThreadsReady = (async () => {
           const failed = item.status === 'failed' || (Number.isFinite(item.exitCode) && item.exitCode !== 0);
           const meta = window.__activity.commandState(item, running, failed);
           const stop = window.__activity.commandStop(item, running && scope);
-          return row(id, item.location === 'local' ? '本机命令' : 'VPS 命令', 'term', item.command, meta,
-            `<div class="io-label${item.cwd ? ' command-cwd' : ''}">${esc(item.cwd || '输出')}</div><pre class="io">${esc(item.output || '（没有输出）')}</pre>${stop}`,
+          const line = window.AgentDeskLanes.workLine(item);
+          return row(id, item.location === 'local' ? '本机命令' : 'VPS 命令', 'term', line.label, meta,
+            `${item.script && item.script.includes('\n') ? `<pre class="io">${esc(window.AgentDeskLanes.home(item.script))}</pre>` : ''}<div class="io-label${item.cwd ? ' command-cwd' : ''}">${esc(window.AgentDeskLanes.home(item.cwd) || '输出')}</div><pre class="io">${esc(item.output || '（没有输出）')}</pre>${stop}`,
             opened(id, failed || (running && last)), failed);
         }
         case 'edit':
           return (item.files || []).map((file, n) => row(id + ':' + n, file.change === 'add' || file.change === 'create' ? '新建文件' : file.change === 'delete' ? '删除文件' : '编辑文件',
             'edit', file.path, '', item.error ? `<pre class="io">${esc(item.error)}</pre>` : '<p class="act-empty">已修改</p>', false, Boolean(item.error))).join('');
         case 'tool':
-          return row(id, '工具', 'shield', `${item.name} ${item.input || ''}`.trim(), item.status === 'failed' ? '失败' : '',
+          return row(id, '工具', 'shield', window.AgentDeskLanes.workLine(item).label, item.status === 'failed' ? '失败' : '',
             `<div class="io-label">返回</div><pre class="io">${esc(item.output || '（没有返回内容）')}</pre>`, opened(id, false), item.status === 'failed');
         case 'search':
           return row(id, '搜索', 'file', item.text, '', '', false, false);
@@ -453,7 +461,28 @@ window.__agentThreadsReady = (async () => {
         default:
           return '';
       }
-    }).join('');
+    });
+    // The member's replies stay in view; its thinking, commands, edits and tool calls fold into one 「过程」 row per
+    // stretch between replies (open while it runs), so the result is not buried under the work.
+    const folds = [];
+    let html = '';
+    const flush = () => {
+      if (!folds.length) return;
+      const counts = { command: 0, edit: 0, tool: 0, thinking: 0 };
+      for (const { item } of folds) counts[item.kind] = (counts[item.kind] || 0) + (item.kind === 'edit' ? (item.files || []).length || 1 : 1);
+      const what = [counts.command && counts.command + ' 条命令', counts.edit && counts.edit + ' 处修改', counts.tool && counts.tool + ' 次工具', counts.thinking && counts.thinking + ' 段思考']
+        .filter(Boolean).join(' · ');
+      const id = key + ':fold:' + folds[0].index;
+      const open = opened(id, running && folds.at(-1).index === items.length - 1);
+      html += `<div class="tool work-fold ${open ? 'open' : ''}" data-act-toggle="${esc(id)}"><div class="tool-head">${svg('chev').replace('<svg', '<svg class="chev"')}<span class="tool-kind">过程</span><span class="tool-arg">${esc(what)}</span></div>
+        <div class="tool-body">${folds.map((entry) => entry.html).join('')}</div></div>`;
+      folds.length = 0;
+    };
+    items.forEach((item, index) => {
+      if (['message', 'error', 'plan'].includes(item.kind)) { flush(); html += parts[index]; }
+      else if (parts[index]) folds.push({ item, index, html: parts[index] });
+    });
+    flush();
     const live = running ? `<div class="msg-assist"><span class="direct-avatar">${avatars.html(role, { size: 32, still: true })}</span>
       <div class="msg-body thinking">${window.AgentDeskLight?.border(role) || ''}<i></i><i></i><i></i>正在工作…</div></div>` : '';
     return html + live;
@@ -483,8 +512,9 @@ window.__agentThreadsReady = (async () => {
     // the right, the member's thinking, commands, files and replies flow below on the left, nothing folded. When
     // the step ends, a note says its result went back to the group.
     const extra = [
-      snap.error ? `<p class="err-note">${esc(P.errors[snap.error] || snap.error)}</p>` : '',
-      snap.output && !window.__activity?.hasReply(it.activity) ? `<div class="msg-assist"><span class="direct-avatar">${avatars.html(s?.provider || 'codex', { size: 32, still: true })}</span><div class="msg-body">${md(snap.output)}</div></div>` : '',
+      snap.error ? `<p class="err-note">${esc(errorWords(snap.error))}</p>` : '',
+      snap.report ? `<div class="msg-assist dispatch-card"><span class="direct-avatar">${avatars.html(s?.provider || 'codex', { size: 32, still: true })}</span><div class="msg-body">${md(window.AgentDeskLanes.stepCard({ ...snap, state: effectiveState }))}</div></div>` : '',
+      snap.output && !snap.report && !window.__activity?.hasReply(it.activity) ? `<div class="msg-assist"><span class="direct-avatar">${avatars.html(s?.provider || 'codex', { size: 32, still: true })}</span><div class="msg-body">${md(snap.output)}</div></div>` : '',
       snap.verdict ? `<p class="dispatch-verdict">结论：${esc(snap.verdict)}</p>` : '',
       snap.files ? `<p class="dispatch-files">涉及 ${snap.files} 个文件</p>` : '',
       it.applied ? '<p class="dispatch-files">已写入本机。</p>' : '',
@@ -498,7 +528,7 @@ window.__agentThreadsReady = (async () => {
     return `<div class="dispatch-step chat${failedRecord ? ' failed-record' : ''}" data-state="${esc(snap.state || 'queued')}" data-dispatch="${esc(it.taskId + ':' + (s?.provider || ''))}">
       <div class="dispatch-meta"><span class="dispatch-from">组长派遣</span><span class="mono">#${esc(snap.label || it.taskId.slice(0, 8))}</span>
         ${what ? `<span>${esc(what)}</span>` : ''}<span class="dispatch-state">${esc(state)}</span></div>
-      ${snap.brief ? `<div class="msg-user dispatch-ask"><span class="steer-tag lead">组长</span>${esc(snap.brief)}</div>` : ''}
+      ${snap.brief ? `<div class="msg-user dispatch-ask"><span class="steer-tag lead">组长</span>${md(window.AgentDeskLanes.reworkBrief(snap.brief))}</div>` : ''}
       ${guidance}
       ${work}
       ${extra}
@@ -607,8 +637,10 @@ window.__agentThreadsReady = (async () => {
   };
   // Expanding and collapsing the rows of a dispatched conversation.
   $('#timeline').addEventListener('click', (event) => {
-    const row = event.target.closest('[data-act-toggle]');
-    if (!row || event.target.closest('.tool-body')) return;
+    // Only a row's head toggles it; rows folded inside 「过程」 have their own heads.
+    const head = event.target.closest('.tool-head');
+    const row = head?.closest('[data-act-toggle]');
+    if (!row || head.parentElement !== row) return;
     const s = D.sessions.find((session) => session.id === A.state.active);
     if (!s?.agentThread) return;
     (s.actOpen ||= new Map()).set(row.dataset.actToggle, !row.classList.contains('open'));
