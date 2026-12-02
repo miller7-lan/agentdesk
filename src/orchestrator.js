@@ -2549,7 +2549,9 @@ window.__groupReady = (async () => {
     checking = (async () => {
       let routes;
       try {
-        routes = await control('routes');
+        // A request sent while the network was down may never answer; without a limit `checking` stayed set and
+        // the bar showed 主控离线 for minutes after reconnecting (0.9.3).
+        routes = await Promise.race([control('routes'), new Promise((_, reject) => setTimeout(() => reject(new Error('线路检查超时，正在重试')), 15000))]);
       } catch (error) {
         if (dialog.open && current === generation) routeMessage.textContent = error.message;
       }

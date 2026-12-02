@@ -17,6 +17,13 @@
   // What the person typed: a follow-up carries the earlier attempt for the lead (orchestrator.js groupDraft, retry), which
   // is not shown as if the person had written it.
   const typed = (text) => String(text || '').split(/\n\n(?:上次任务（|（上一次没完成：)/)[0].trim();
+  // 0.9.3: a task line is titled by its newest real request, not by the first one: a new request sent while an old
+  // line was selected joins that line, and its old title hid what was running. 继续 / 让组长重新来 keep the line's title.
+  const FOLLOW_UP = /^(?:继续|接着做|接着|重新来|让组长重新来|重试|再试一次|continue)[。.!！\s]*$/i;
+  const lineTitle = (root, chain) => {
+    const real = [...chain].reverse().find((task) => { const text = typed(task.prompt); return text && !FOLLOW_UP.test(text); });
+    return short(typed((real || root).prompt), 22) || '任务';
+  };
   const short = (text, n) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > n ? value.slice(0, n) + '…' : value; };
   const dispatchStepKey = (item) => item.taskId + ':' + item.stepId;
   const actorOf = (role) => (role === 'claude' ? 'lead' : role || 'lead');
@@ -280,6 +287,9 @@
     return {
       nodeLabels: true,
       timelineEnd: Math.max(4, events.length * 0.4 + 1),
+      // 0.9.3: nodes are spread over the canvas height; give each event at least ~36 px so retries and red dots stop
+      // piling up on long tasks (the tree scrolls instead).
+      minimumGraphHeight: events.length * 36 + 60,
       laneSummary: `${lanes.length} 位成员`,
       statusLabel: running ? `${running} 个任务运行中` : '空闲',
       clockLabel: new Date().toTimeString().slice(0, 8),
@@ -292,7 +302,7 @@
         { id: 'tasks', name: projectName + ' · 群聊', count: `${running}/${shown.length}`,
           sessions: [...lines.values()].sort((a, b) => time(b.tasks.at(-1).createdAt) - time(a.tasks.at(-1).createdAt)).slice(0, 6).map(({ root, tasks: chain }) => {
             const last = chain.at(-1);
-            return { id: last.id, actor: 'lead', title: short(typed(root.prompt), 22) || '任务', branch: '#' + last.id.slice(0, 8),
+            return { id: last.id, actor: 'lead', title: lineTitle(root, chain), branch: '#' + last.id.slice(0, 8),
               status: statusOf(last), selected: chain.some((task) => task.id === selected), count: chain.length };
           }) },
         ...(chats.length ? [{ id: 'chats', name: '单聊', count: String(chats.length),

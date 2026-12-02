@@ -134,3 +134,18 @@ test('opening a particular dispatch preserves the group tree and filters the con
   assert.ok(f.messages['ai:grok'].some((row) => String(row.text || '').includes('dispatch B')));
   assert.ok(!f.messages['ai:grok'].some((row) => String(row.text || '').includes('dispatch A')));
 });
+
+test('0.9.3: a task line shows its newest real request; 继续 keeps the title; long tasks get room in the tree', () => {
+  const { toFixture } = load();
+  const tasks = [
+    { id: 'aaaaaaaa-1', prompt: 'calc.py 里的 add 函数算错了，请修好它', state: 'needs_review', createdAt: '2026-12-02T10:00:00Z' },
+    { id: 'bbbbbbbb-2', prompt: '新写一个命令行工具 src/cli.js', state: 'running', replyTo: 'aaaaaaaa-1', createdAt: '2026-12-02T12:39:00Z' },
+    { id: 'cccccccc-3', prompt: '另一个问题', state: 'failed', createdAt: '2026-12-02T12:40:00Z' },
+    { id: 'dddddddd-4', prompt: '继续\n\n上次任务（失败）：另一个问题', state: 'running', replyTo: 'cccccccc-3', createdAt: '2026-12-02T12:41:00Z' },
+  ];
+  const fixture = toFixture({ projectName: '测试', tasks, memberName: (id) => id, groupModel: () => null, selected: 'bbbbbbbb-2' });
+  const lines = fixture.sidebar.find((item) => item.id === 'tasks').sessions;
+  assert.equal(lines.find((line) => line.id === 'bbbbbbbb-2').title, '新写一个命令行工具 src/cli.js');
+  assert.equal(lines.find((line) => line.id === 'dddddddd-4').title, '另一个问题');
+  assert.ok(fixture.minimumGraphHeight >= fixture.events.length * 36);
+});

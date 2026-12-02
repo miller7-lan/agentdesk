@@ -1,7 +1,7 @@
 /* Project chat */
 [data-theme="dark"] {
   --member-you: #8e99ab;
-  --member-lead: #b6a1f6;
+  --member-lead: #eca57d;   /* 0.9.3: same as Claude (orange) everywhere; was purple in the details drawer */
   --member-codex: #6bd6a9;
   --member-claude: #eca57d;
   --member-grok: #b9c6da;
@@ -10,7 +10,7 @@
 
 [data-theme="light"] {
   --member-you: #5d6c7f;
-  --member-lead: #7958ca;
+  --member-lead: #a6502b;
   --member-codex: #16835e;
   --member-claude: #a6502b;
   --member-grok: #485970;
@@ -1170,3 +1170,6 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .tx.tx-md code { font: 11.5px/1.5 var(--mono, ui-monospace, monospace); padding: 0 4px; border-radius: 4px; background: color-mix(in srgb, currentColor 10%, transparent); overflow-wrap: anywhere; }
 #lancerShell .tx.tx-md pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 11.5px/1.55 var(--mono, ui-monospace, monospace); margin: 4px 0; }
 #lancerShell .tx.tx-md strong { font-weight: 600; }
+
+/* 0.9.3: lane heads showed the member twice (dot + name, then avatar + the same name); keep one line. */
+.lhc > .a { display: none; }

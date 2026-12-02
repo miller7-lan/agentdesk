@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 21:40（北京时间）· 0.9.3 泳道间距与标题、组长颜色、任务线标题、重连后线路检查
+
+- 起因：Mac 截屏 18.58.37（泳道挤）、21.17.29（组长变紫、像换了界面）；真机测试时侧栏任务线标题显示旧的「calc.py 里…」；断网重连后「主控离线」持续约 4 分钟。
+- 客户端：`lancer-shell.js` 输出 `minimumGraphHeight = 事件数 × 36 + 60`（process.js 按画布高度均分节点，原来只有视口高度）；任务线标题取链上最新的非「继续/重新来」请求（`lineTitle`）。`group.css`：`--member-lead` 改为 Claude 橙（深 #eca57d / 浅 #a6502b）；`.lhc > .a` 隐藏（两个 GitTree 组件的列标题重复行）。`orchestrator.js` 线路检查 `control('routes')` 加 15 秒超时，避免断网时挂起的请求一直占着 `checking`。
+- 额度接力真机 E2E（0.9.2，mac-5 + ~/Desktop/测试）：VPS2 临时把 codex.bin 换成一次性故障脚本，Codex 干 150 秒后报额度用完 → `impl-cli:reassigned:codex->antigravity:quota`，`step.handoffs` 列出 4 个改动文件；Antigravity 先 `git status && git diff`、读文件、跑测试，只小改 cli.js/cli.test.js（接着做，没有重做）。断网测试：Mac 断网期间第 3 轮验收照常完成（Mac 上的命令报 `ssh:mac_unavailable`，组长用前几轮记录判断），重连后事件补齐，任务未重跑。该任务因「返工时快照不跟上用户已合并的改动」三轮未过（已知缺口，未修）。测试后 config.json 已从 config.json.bak-20261202-faulttest 还原并重启主控。
+- 验证：新增 lancer-lines 测试（任务线标题、最小画布高度）；全量测试 0 失败。VPS2 无改动。
+
 ## 2026-12-02 20:45（北京时间）· 0.9.2 重发 0.9.1（修正偶发测试）
 
 - v0.9.1 发布运行 Mac 打包的 npm test 失败：`group-branches.test.js`「two writers on their own branches」peak 1 !== 2——两个写入步骤用固定 50 ms 窗口判断是否同时运行，Mac 打包机建第二个工作区慢于 50 ms。0.9.0 和本机都通过。改为等另一写入者开始（最多 5 s）。0.9.1 未上传，标签保留不动。VPS2 无改动。
