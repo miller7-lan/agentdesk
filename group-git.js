@@ -145,6 +145,130 @@ async function mergeTrees(top, base, ours, theirs) {
   throw new Error('git_merge_tree_failed');
 }
 
+// ---- §4.1 checks on what the AI changed (start → result), before it reaches the person's folder ----
+// Nothing here stops a merge except an unsafe symbolic link, which is left out on its own.
+const SECRET_LINES = [
+  ['private_key', /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----/],
+  ['aws_key', /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/],
+  ['github_token', /\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})\b/],
+  ['gitlab_token', /\bglpat-[A-Za-z0-9_-]{20,}\b/],
+  ['slack_token', /\bxox[abposr]-[A-Za-z0-9-]{10,}\b/],
+  ['api_key', /\b(?:sk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}|AIza[0-9A-Za-z_-]{35})\b/],
+  ['password', /(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[:=]\s*["'][^"'\s]{8,}["']/i],
+];
+const ENTROPY_CANDIDATE = /["'`]([A-Za-z0-9+/=_-]{32,})["'`]/g;
+function entropy(text) {
+  const counts = new Map();
+  for (const char of text) counts.set(char, (counts.get(char) || 0) + 1);
+  let bits = 0;
+  for (const count of counts.values()) { const p = count / text.length; bits -= p * Math.log2(p); }
+  return bits;
+}
+// One finding per line; the secret itself is never returned, only where it is and what it looks like.
+function secretKind(line) {
+  for (const [kind, pattern] of SECRET_LINES) if (pattern.test(line)) return kind;
+  for (const match of line.matchAll(ENTROPY_CANDIDATE)) {
+    const value = match[1];
+    if (/^[0-9a-f]+$/i.test(value)) continue;   // hashes, commit ids
+    if (/[A-Z]/.test(value) && /[a-z]/.test(value) && /[0-9]/.test(value) && entropy(value) > 4.5) return 'high_entropy';
+  }
+  return '';
+}
+
+const SENSITIVE = [
+  ['git_hooks', /(?:^|\/)(?:\.husky\/|\.githooks\/|\.pre-commit-config\.ya?ml$|lefthook\.ya?ml$|\.lefthook\.ya?ml$)/],
+  ['ci', /^(?:\.github\/workflows\/|\.github\/actions\/|\.gitlab-ci\.yml$|\.circleci\/|azure-pipelines\.ya?ml$|Jenkinsfile$|\.travis\.yml$|\.buildkite\/|bitbucket-pipelines\.yml$)/],
+  ['build_script', /(?:^|\/)(?:setup\.py|setup\.cfg|Makefile|GNUmakefile|CMakeLists\.txt|[^/]*\.gradle(?:\.kts)?|gradlew|build\.sh|install\.sh|binding\.gyp|build\.rs|Rakefile|\.npmrc|\.yarnrc(?:\.yml)?)$/],
+  ['dependencies', /(?:^|\/)(?:requirements[^/]*\.txt|Pipfile(?:\.lock)?|pyproject\.toml|poetry\.lock|uv\.lock|go\.mod|go\.sum|Cargo\.toml|Cargo\.lock|Gemfile(?:\.lock)?|composer\.(?:json|lock)|package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Podfile(?:\.lock)?|Package\.swift|Package\.resolved|pom\.xml)$/],
+];
+const LIFECYCLE = ['preinstall', 'install', 'postinstall', 'prepare', 'prepublish', 'prepack', 'postpack'];
+const DEP_FIELDS = ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies', 'bundledDependencies', 'overrides', 'resolutions'];
+
+async function blob(top, rev, file) {
+  const { code, stdout } = await git(top, ['cat-file', 'blob', `${rev}:${file}`], { allowFail: true });
+  return code === 0 ? stdout : null;
+}
+
+function packageChanges(before, after) {
+  const parse = (text) => { try { return JSON.parse(text || '{}') || {}; } catch { return {}; } };
+  const a = parse(before), b = parse(after);
+  const out = [];
+  const scripts = LIFECYCLE.filter((name) => (a.scripts || {})[name] !== (b.scripts || {})[name]);
+  if (scripts.length) out.push({ kind: 'build_script', detail: scripts.join(', ') });
+  const deps = DEP_FIELDS.filter((name) => JSON.stringify(a[name] || null) !== JSON.stringify(b[name] || null));
+  if (deps.length) out.push({ kind: 'dependencies', detail: deps.join(', ') });
+  return out;
+}
+
+// A link is unsafe when its target is absolute or climbs out of the project with "..".
+function linkEscapes(file, target) {
+  if (!target || path.posix.isAbsolute(target) || /^[A-Za-z]:[\\/]/.test(target) || target.startsWith('\\')) return true;
+  const joined = path.posix.normalize(path.posix.join(path.posix.dirname(file), target.replace(/\\/g, '/')));
+  return joined === '..' || joined.startsWith('../');
+}
+
+// What the AI changed: the files, unsafe links taken out (a new tree without them), secrets and sensitive changes.
+async function inspectResult(top, start, result) {
+  const raw = (await git(top, ['diff-tree', '-r', '-z', '--no-renames', '--raw', start, result])).split('\0');
+  const files = [];
+  const links = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const meta = raw[i].replace(/^:/, '').split(' ');
+    const file = raw[i + 1];
+    if (!file || meta.length < 5) continue;
+    const [, newMode, , newSha, status] = meta;
+    files.push({ path: file, status: status[0] });
+    if (newMode === '120000' && status[0] !== 'D') {
+      const target = (await git(top, ['cat-file', 'blob', newSha])).toString();
+      if (linkEscapes(file, target)) links.push({ path: file, target: target.slice(0, 200) });
+    }
+  }
+  let clean = result;
+  if (links.length) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-index-'));
+    const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
+    try {
+      await git(top, ['read-tree', result], { env });
+      for (const link of links) {
+        const old = (await git(top, ['ls-tree', '-z', start, '--', link.path])).split('\0')[0];
+        if (old) {
+          const [mode, , sha] = old.split('\t')[0].split(' ');
+          await git(top, ['update-index', '--add', '--cacheinfo', `${mode},${sha},${link.path}`], { env });
+        } else await git(top, ['update-index', '--force-remove', '--', link.path], { env });
+      }
+      const tree = (await git(top, ['write-tree'], { env })).trim();
+      clean = await commitTree(top, tree, [result], 'AgentDesk: unsafe links left out\n');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // Secrets: only lines the AI added, with file and line number.
+  const secrets = [];
+  const patch = await git(top, ['diff', '--no-color', '--no-ext-diff', '-U0', '--no-renames', start, clean, '--'], { maxBuffer: 256 * 1024 * 1024 });
+  let file = '', line = 0;
+  for (const text of patch.split('\n')) {
+    if (text.startsWith('+++ ')) { file = text.startsWith('+++ b/') ? text.slice(6) : ''; continue; }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(text);
+    if (hunk) { line = Number(hunk[1]); continue; }
+    if (text.startsWith('+') && file) {
+      const kind = text.length < 4000 ? secretKind(text.slice(1)) : '';
+      if (kind && secrets.length < 50) secrets.push({ path: file, line, kind });
+      line += 1;
+    }
+  }
+  // Newly added files that look like keys count too, whatever their content.
+  for (const item of files) if (item.status === 'A' && SECRET.test(item.path) && !secrets.some((s) => s.path === item.path)) secrets.push({ path: item.path, line: 0, kind: 'secret_file' });
+  const sensitive = [];
+  for (const item of files) {
+    if (links.some((link) => link.path === item.path)) continue;
+    if (/(?:^|\/)package\.json$/.test(item.path)) {
+      for (const change of packageChanges(await blob(top, start, item.path), await blob(top, clean, item.path))) sensitive.push({ path: item.path, ...change });
+      continue;
+    }
+    const hit = SENSITIVE.find(([, pattern]) => pattern.test(item.path));
+    if (hit) sensitive.push({ path: item.path, kind: hit[0] });
+  }
+  return { clean, files: files.filter((item) => !links.some((link) => link.path === item.path)), links, secrets, sensitive };
+}
+
 async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   checkTask(taskId);
   const top = await topLevel(root);
@@ -169,7 +293,8 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
     const beforeTree = (await git(top, ['rev-parse', before + '^{tree}'])).trim();
     if (folder.tree !== beforeTree) save = await commitTree(top, folder.tree, [before], `AgentDesk 保存点：${title} 合并前\n`);
   }
-  const merged = await mergeTrees(top, start, save, result);
+  const checked = await inspectResult(top, start, result);
+  const merged = await mergeTrees(top, start, save, checked.clean);
   if (merged.conflicts) return { ok: false, error: 'merge_conflict', conflicts: merged.conflicts.slice(0, 50) };
   if (merged.tree === (await git(top, ['rev-parse', save + '^{tree}'])).trim()) return { ok: false, error: 'nothing_to_merge' };
   const message = `AgentDesk：${title}\n\n${String(body).trim()}\n`.replace(/\n{3,}$/, '\n');
@@ -187,7 +312,8 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   await git(top, ['update-ref', 'refs/tags/agentdesk/save/' + taskId, save]);
   await git(top, ['update-ref', 'refs/agentdesk/pre/' + taskId, before]);
   await git(top, ['update-ref', 'refs/agentdesk/merged/' + taskId, commit]);
-  return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped };
+  return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped,
+    files: checked.files.slice(0, 500), fileCount: checked.files.length, links: checked.links, secrets: checked.secrets, sensitive: checked.sensitive };
 }
 
 async function undoMerge(root, { taskId, title = '', branch }) {
@@ -238,4 +364,4 @@ async function undoMerge(root, { taskId, title = '', branch }) {
   return { ok: true, mode: 'revert', commit, branch, keptAt: keep };
 }
 
-module.exports = { startSnapshot, bundleStart, markSynced, mergeBack, undoMerge, SECRET, MAX_NEW_FILE, git, SHA };
+module.exports = { startSnapshot, bundleStart, markSynced, mergeBack, undoMerge, inspectResult, linkEscapes, secretKind, SECRET, MAX_NEW_FILE, git, SHA };

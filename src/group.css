@@ -1129,3 +1129,9 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .adn-records-fold > summary::-webkit-details-marker { display: none; }
 #lancerShell .adn-records-fold > summary::before { content: '▸'; display: inline-block; width: 1em; transition: transform .15s; }
 #lancerShell .adn-records-fold[open] > summary::before { transform: rotate(90deg); }
+/* Merge notification (GROUP-SSH-BRANCHES §3.4 step 6, §4.1) */
+.merge-notice ul { margin: 4px 0 6px 1.2em; padding: 0; font-size: 12px; }
+.merge-notice .merge-warn { border-left: 3px solid #d29922; padding: 4px 8px; margin: 6px 0; font-size: 12px; background: rgba(210, 153, 34, .08); border-radius: 4px; }
+.merge-notice .merge-danger { border-left-color: #cf222e; background: rgba(207, 34, 46, .08); color: #cf222e; }
+.merge-notice .merge-files > summary { cursor: pointer; font-size: 12px; opacity: .8; }
+.merge-notice .merge-status { display: inline-block; min-width: 3em; opacity: .65; }

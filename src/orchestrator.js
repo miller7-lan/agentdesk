@@ -1614,12 +1614,31 @@ window.__groupReady = (async () => {
       <div class="task-actions">${where ? `<button type="button" class="btn primary" data-group-merge="${esc(task.id)}">合并到我的分支</button>` : ''}
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     }
-    if (task.localMerge && !task.localMerge.undone) parts.push(`<p>任务 ${label} 的改动已合并到「${esc(task.localMerge.branch)}」（提交 ${esc(String(task.localMerge.commit || '').slice(0, 8))}）。</p>
-      <div class="task-actions"><button type="button" class="btn" data-group-undo="${esc(task.id)}">撤销这项任务的改动</button></div>`);
+    if (task.localMerge && !task.localMerge.undone) parts.push(mergeNotice(task, label));
     if (!patch && ['failed', 'cancelled'].includes(task.state)) parts.push(`<p>任务 ${label} ${task.state === 'failed' ? '没有完成' : '已取消'}${task.detail ? '：' + esc(textOf(task.detail)) : ''}</p>
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-retry-task" data-forward-value="${esc(task.id)}">让组长重新来</button>
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     return parts.length ? `<div class="lancer-actions">${parts.join('')}</div>` : '';
+  }
+  // The merge notification (GROUP-SSH-BRANCHES §3.4 step 6, §4.1 items 4–6): what changed, what to look at, undo.
+  const SECRET_KINDS = { private_key: '私钥', aws_key: 'AWS 密钥', github_token: 'GitHub 令牌', gitlab_token: 'GitLab 令牌', slack_token: 'Slack 令牌',
+    api_key: 'API 密钥', password: '密码/令牌赋值', high_entropy: '像密钥的随机串', secret_file: '像密钥的文件' };
+  const SENSITIVE_KINDS = { build_script: '安装/构建脚本', git_hooks: 'Git 钩子', ci: 'CI 工作流', dependencies: '依赖' };
+  const FILE_STATUS = { A: '新增', M: '修改', D: '删除', T: '类型变化' };
+  function mergeNotice(task, label) {
+    const m = task.localMerge;
+    const files = m.files || [];
+    const list = files.slice(0, 30).map((f) => `<li><span class="merge-status">${esc(FILE_STATUS[f.status] || f.status)}</span> ${esc(f.path)}</li>`).join('')
+      + (m.fileCount > 30 ? `<li>……还有 ${m.fileCount - 30} 个</li>` : '');
+    const secrets = (m.secrets || []).map((s) => `<li>${esc(s.path)}${s.line ? ' 第 ' + s.line + ' 行' : ''}：${esc(SECRET_KINDS[s.kind] || s.kind)}</li>`).join('');
+    const sensitive = (m.sensitive || []).map((s) => `<li>${esc(SENSITIVE_KINDS[s.kind] || s.kind)}：${esc(s.path)}${s.detail ? '（' + esc(s.detail) + '）' : ''}</li>`).join('');
+    const links = (m.links || []).map((l) => `<li>${esc(l.path)} → ${esc(l.target)}</li>`).join('');
+    return `<div class="merge-notice"><p>任务 ${label} 的改动已合并到「${esc(m.branch)}」（提交 ${esc(String(m.commit || '').slice(0, 8))}${m.fileCount ? '，' + m.fileCount + ' 个文件' : ''}）${m.onTarget === false ? '，你现在在别的分支上，切回去就能看到' : ''}。</p>
+      ${secrets ? `<div class="merge-warn merge-danger"><strong>改动里像是有密钥，推送前请检查：</strong><ul>${secrets}</ul></div>` : ''}
+      ${sensitive ? `<div class="merge-warn"><strong>这些改动会在你下次装依赖、构建或提交时自动执行，看一眼：</strong><ul>${sensitive}</ul></div>` : ''}
+      ${links ? `<div class="merge-warn"><strong>指向项目外的符号链接没有合进来：</strong><ul>${links}</ul></div>` : ''}
+      ${list ? `<details class="merge-files"><summary>改了哪些文件</summary><ul>${list}</ul></details>` : ''}
+      <div class="task-actions"><button type="button" class="btn" data-group-undo="${esc(task.id)}">撤销这项任务的改动</button></div></div>`;
   }
   const MERGE_ERRORS = {
     merge_conflict: 'AI 改的地方和你这期间改的地方撞了，你的文件夹没有动。', repository_busy: '项目正在合并或变基，先处理完再合并。',
@@ -1643,8 +1662,9 @@ window.__groupReady = (async () => {
         const result = await api.groupMerge({ projectId: project?.id, taskId: task.id, workspace: projectOf(group), title: task.result?.title || String(task.prompt || '').split('\n')[0].slice(0, 80),
           body: task.result?.summary || '', branch: task.localStart.branch });
         if (!result.ok) { A.toast('没有合并：' + (MERGE_ERRORS[result.error] || result.error) + (result.conflicts?.length ? '（' + result.conflicts.slice(0, 5).join('、') + '）' : '')); return; }
-        updateTask(group, task.id, { localMerge: { branch: task.localStart.branch, commit: result.commit, savePoint: result.savePoint, at: Date.now() }, ...(result.reported && { state: 'completed', detail: 'merged' }) }, true);
-        A.toast(`已合并到「${task.localStart.branch}」${result.onTarget ? '' : '（你现在在别的分支上，切回去就能看到）'}${result.savedChanges ? '；合并前没提交的改动存成了保存点' : ''}`);
+        updateTask(group, task.id, { localMerge: { branch: task.localStart.branch, commit: result.commit, savePoint: result.savePoint, at: Date.now(), onTarget: result.onTarget,
+          fileCount: result.fileCount, files: (result.files || []).slice(0, 200), secrets: (result.secrets || []).slice(0, 20), sensitive: (result.sensitive || []).slice(0, 20), links: (result.links || []).slice(0, 20) }, ...(result.reported && { state: 'completed', detail: 'merged' }) }, true);
+        A.toast(`已合并到「${task.localStart.branch}」${result.onTarget ? '' : '（你现在在别的分支上，切回去就能看到）'}${result.savedChanges ? '；合并前没提交的改动存成了保存点' : ''}${result.secrets?.length ? '；改动里像是有密钥，看一下通知' : ''}`);
       } else {
         if (!confirm('撤销这项任务对你项目的改动？撤销前会把现在的样子另存一份。')) return;
         const result = await api.groupUndo({ projectId: project?.id, taskId: task.id, title: task.result?.title || '', branch: task.localMerge?.branch || task.localStart.branch });
