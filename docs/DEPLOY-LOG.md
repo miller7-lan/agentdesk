@@ -2,6 +2,27 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 02:20（北京时间）· 0.10.0 状态条、动作按钮、删除项目修复与冻结、合并覆盖、成员切换、图例分类
+
+- 断网可见性：src/orchestrator.js 新增状态条（statusTask/nowLine/eventLine/trackConnection）、离线横幅和回来后的补报卡片；真机断网测试（任务 8bb8 accept-10：computer_offline → waiting_computer → 电脑连上后在原会话继续）通过。
+- 人工操作按钮：STOPPED_REVIEW（acceptance_limit 等）卡片、proposed steps、通用 needs_review 卡片；retryTask 共用。
+- 删除项目：
+  - main.js 把 CHAT_AGENTS（Set）当数组用（0.8.18 引入），所有本机项目一删就报错，已修，并加测试防止再犯。
+  - windows-native-desktop.js projectBusy 遇到启动失败的会话不再抛错。
+  - 确认后服务端 freeze（frozen-project 标记，submit 拒绝，取消运行中任务），再重新取任务清单后 delete，不再出现「项目任务已变化」。
+  - releaseWorkspace：项目是该主控位置最后一个时，清掉该位置全部任务和 Git 副本。
+  - 单聊工作区（removeCliWorkspace）总是删除。
+  - 确认前只在状态行显示核对进度，确认后才弹提示；每秒刷新步骤耗时。
+  - 删除期间及之后 15 秒锁住所有删除入口（倒计时）。
+  - 服务端以 GPT 直接改在 VPS2 上的 project-delete.js/service.js（批量删分支、超时、removeCliWorkspace、preserveRepository）为底，已收进仓库。
+- 合并：group-git.js mergeBack 支持 preferAi（临时索引里把冲突路径换成 AI 的版本，保存点保留你的版本），界面在冲突时询问。
+- 新建项目：下拉框列出全部主控位置并标空闲/占用；本机项目的 orchestratorWorkspace 也算占用。
+- 成员栏：bundle 补丁让点击调用 onSelectLane；← / → 由 lancer-shell.js 处理并立即重画；高亮跟随选中的泳道；动画加快。Mac 实测切换 8–15ms、点击 <100ms（以前 1.7–3s）。
+- 图例与分类：lancer-shell KIND 补上 done/handoff/switch/artifact/fork（以前落成 commit）；改派→handoff、换模型→switch（带 switchTo，图上显示具体 AI，图例用中性 ⇄）；组长验收通过→done（金色星标）；activity.js 识别 Claude compact_boundary 和 Codex 压缩项；去掉 xref 图例。用 VPS2 最近 26 个任务核对：done 7、handoff 48、switch 1。
+- 主控（VPS2）已部署：project-delete.js、service.js、scheduler.js、activity.js（备份 *.bak-20261202-17xx-freeze / -release / -compact；部署时无执行中任务，home-mount 仍 active）。
+- 验证：npm test 753 通过；Mac 上用解包的测试版（Resources/app，app.asar 临时改名）实测删除、冻结、主控列表、成员切换、图例。
+- 回滚：重装 0.9.9；主控拷回备份并重启。
+
 ## 2026-12-03 00:15（北京时间）· 0.9.9 全部会话显示你的消息
 
 - 起因：用户问「为什么我或者刚刚机器发的消息没有在全部会话出现」。两个原因：① Lancer 的全部会话（process.js `wk`，lane==="all"）只取与事件对应的消息行，user 行从不进入；② 任务开始后的追加消息只进 `task.userMessages`（publicTask 不公开、也没有时间），客户端只画第一条 prompt 和 guidance。

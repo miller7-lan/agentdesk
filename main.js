@@ -503,7 +503,7 @@ for (const operation of ['list', 'add', 'update', 'remove', 'select']) {
         await appConfig.saveProject(operation === 'update' ? id : undefined, { name, kind, remoteCwd, orchestratorWorkspace,
           ...(verifyCommand !== undefined && { verifyCommand }), ...(verifyPolicy !== undefined && { verifyPolicy }) }, localRoot, request.groupId);
       } else if (operation === 'remove') {
-        const removed = await removeProjectData(id);
+        const removed = await removeProjectData(id, { releaseWorkspace: request.releaseWorkspace === true });
         if (removed.cancelled) return { ok: false, cancelled: true };
       } else await appConfig[operation](id);
       activateProject();
@@ -536,7 +536,7 @@ function removeFailure(message) {
   return rules.find(([pattern]) => pattern.test(text))?.[1] || 'other';
 }
 
-async function removeProjectData(id) {
+async function removeProjectData(id, { releaseWorkspace = false } = {}) {
   const project = appConfig.value.projects.find(item => item.id === id);
   if (!project) throw new Error('找不到该项目。');
   if (deletingProjects.has(id)) throw new Error('项目正在删除。');
@@ -546,10 +546,26 @@ async function removeProjectData(id) {
   const nativeIds = new Set(nativeRecords.map(record => record.threadId));
   const projects = appConfig.value.projects;
   const cwd = project.remoteCwd || remote.cfg.workspace;
+  // The window says whether another project (including group-only ones it alone knows) uses this workspace; the
+  // configured projects are checked here too. Only then is the whole slot emptied.
+  const release = releaseWorkspace && Boolean(project.orchestratorWorkspace) &&
+    !projects.some(other => other.id !== id && other.orchestratorWorkspace === project.orchestratorWorkspace);
   const call = async (frame) => {
-    const result = await orchestratorControl({ ...frame, projectId: id, group: id, operation: 'project_delete' });
+    const result = await orchestratorControl({ ...frame, projectId: id, group: id, operation: 'project_delete', ...(release && { releaseWorkspace: true }) });
     if (!result.ok) throw new Error('远程项目清理未完成：' + result.error);
     return result.value;
+  };
+  // All of this project's group tasks on VPS2, page by page, with the revision the delete must match.
+  const listTasks = async () => {
+    const tasks = await call({ action: 'preview' });
+    let nextOffset = tasks.nextOffset;
+    while (nextOffset !== null && nextOffset !== undefined) {
+      const page = await call({ action: 'preview', after: nextOffset });
+      if (page.revision !== tasks.revision) throw new Error('项目任务已变化，请重新删除。');
+      tasks.taskIds.push(...page.taskIds);
+      nextOffset = page.nextOffset;
+    }
+    return tasks;
   };
   deletingProjects.add(id);
   // Each phase goes to the window as it starts (deleting talks to VPS2 many times and used to look frozen), and
@@ -558,12 +574,24 @@ async function removeProjectData(id) {
     folder: '删除本机文件夹', done: '完成' };
   const timings = {};
   let phase = null, phaseAt = Date.now();
-  const tell = (text, extra = {}) => { if (win && !win.isDestroyed()) win.webContents.send('projects:removeProgress', { id, phase, text, ...extra }); };
+  // The latest line is sent again every second with how long the step and the whole deletion have run, so a slow
+  // step shows it is still going instead of looking frozen.
+  const startedAt = Date.now();
+  let last = null;
+  const send = () => { if (last && win && !win.isDestroyed()) win.webContents.send('projects:removeProgress',
+    { ...last, stepSeconds: Math.round((Date.now() - phaseAt) / 1000), seconds: Math.round((Date.now() - startedAt) / 1000) }); };
+  const tell = (text, extra = {}) => {
+    // Before the person confirmed (check, preview) nothing is removed; the window shows those lines quietly.
+    last = { id, phase, text, step: Object.keys(PHASES).indexOf(phase) + 1, steps: Object.keys(PHASES).length,
+      confirmed: !['check', 'preview'].includes(phase), ...extra };
+    send();
+  };
+  const ticker = setInterval(send, 1000);
   const progress = (next) => {
     const now = Date.now();
     if (phase) timings[phase] = now - phaseAt;
     phase = next; phaseAt = now;
-    tell(PHASES[next] || next, { step: Object.keys(PHASES).indexOf(next) + 1, steps: Object.keys(PHASES).length });
+    tell(PHASES[next] || next);
   };
   try {
     return await removal.deleteProject({
@@ -576,10 +604,13 @@ async function removeProjectData(id) {
           nativeIds.has(turn.threadId) || codexCommandRoots.get(turn.threadId)?.projectId === id)) {
           throw new Error('这个项目的单聊仍在执行，请先停止后再删除。');
         }
+        tell(PHASES.preview + '：连接 VPS');
         if (!await remote.wake()) throw new Error('VPS 未连接，暂时无法完整删除项目。');
         const codexIds = new Set([...codexCommandRoots].filter(([, entry]) => entry.projectId === id).map(([threadId]) => threadId));
         const directories = new Set(cwd ? [cwd] : []);
-        for (const record of nativeRecords.filter(record => record.provider === 'codex')) {
+        const codexRecords = nativeRecords.filter(record => record.provider === 'codex');
+        for (const [index, record] of codexRecords.entries()) {
+          tell(PHASES.preview + `：单聊会话 ${index + 1}/${codexRecords.length}`);
           try {
             const info = await remote.request('thread/read', { threadId: record.threadId, includeTurns: false });
             if (info.thread?.cwd) directories.add(info.thread.cwd);
@@ -591,6 +622,7 @@ async function removeProjectData(id) {
         const sharedCwd = Boolean(cwd) && projects.some(other => other.id !== id && (other.remoteCwd || remote.cfg.workspace) === cwd);
         for (const directory of directories) {
           if (directory === cwd && sharedCwd) continue;
+          tell(PHASES.preview + '：列出 VPS 文件夹里的 Codex 会话（已找到 ' + codexIds.size + ' 个）');
           for (const archived of [false, true]) {
             let cursor;
             do {
@@ -602,19 +634,14 @@ async function removeProjectData(id) {
           }
         }
         // The single-chat services are separate connections: ask them all at once.
-        const chatPlans = await Promise.all(CHAT_AGENTS.map(async (agent) => {
+        tell(PHASES.preview + '：询问 ' + [...CHAT_AGENTS].join('、') + ' 单聊服务');
+        const chatPlans = await Promise.all([...CHAT_AGENTS].map(async (agent) => {
           const link = chatLink(agent);
           if (!await link.wake()) throw new Error(agent + ' 单聊服务未连接，暂时无法删除其项目数据。');
           return { agent, ...await link.request('project/delete', { projectId: id, preview: true }) };
         }));
-        const tasks = await call({ action: 'preview' });
-        let nextOffset = tasks.nextOffset;
-        while (nextOffset !== null && nextOffset !== undefined) {
-          const page = await call({ action: 'preview', after: nextOffset });
-          if (page.revision !== tasks.revision) throw new Error('项目任务已变化，请重新删除。');
-          tasks.taskIds.push(...page.taskIds);
-          nextOffset = page.nextOffset;
-        }
+        tell(PHASES.preview + '：群聊任务');
+        const tasks = await listTasks();
         const threadIds = [...new Set([...nativeIds, ...codexIds, ...chatPlans.flatMap(plan => plan.threadIds)])];
         // Only a folder bound to this project alone is removed on the VPS. The shared default workspace (the Codex
         // app-server's own folder, used by every project without remoteCwd) is never deleted; this project's
@@ -674,14 +701,23 @@ async function removeProjectData(id) {
       },
       savePlan: plan => appConfig.mutate(draft => { draft.projects.find(project => project.id === id).deletionPlan = plan; }),
       remote: async plan => {
-        // The remote task list is checked again using its preview revision before any local data is removed.
-        await call({ action: 'delete', revision: plan.tasks.revision });
+        // Frozen first: VPS2 takes no new task for this project and stops the running ones, so the list read right
+        // after is final (it used to fail with 「项目任务已变化」 when a task arrived while the dialog was open).
+        tell(PHASES.remote + '：冻结项目，停止运行中的任务');
+        const frozen = await call({ action: 'freeze' });
+        const tasks = await listTasks();
+        plan.tasks = { ...tasks, taskIds: [...new Set([...plan.tasks.taskIds, ...tasks.taskIds])] };
+        await appConfig.mutate(draft => { const entry = draft.projects.find(project => project.id === id); if (entry) entry.deletionPlan = plan; });
+        tell(PHASES.remote + `：删除 VPS 上的 ${tasks.tasks} 个群聊任务` + (frozen.stopped ? `（已停止 ${frozen.stopped} 个运行中的）` : '') + '、日志、工作树和 Git 副本');
+        await call({ action: 'delete', revision: tasks.revision });
+        tell(PHASES.remote + '：删除单聊记录');
         await native?.deleteProject(id);
         await Promise.all(plan.chatPlans.map(({ agent }) => chatLink(agent).request('project/delete', { projectId: id })));
         await inBatches(plan.codexIds, 6, async (threadId) => {
           try { await remote.request('thread/delete', { threadId }); }
           catch (error) { if (!/thread.*not (found|loaded)|no rollout found|does not exist/i.test(error.message)) throw error; }
         }, (done, total) => { if (total > 5) tell(PHASES.remote + `：Codex 会话 ${done}/${total}`); });
+        if (plan.remoteDirectory || plan.remoteClear) tell(PHASES.remote + '：删除 VPS 项目目录');
         if (plan.remoteDirectory) await remote.request('fs/remove', { path: plan.remoteDirectory, recursive: true, force: true });
         if (plan.remoteClear) {
           const target = plan.remoteClear;
@@ -693,6 +729,7 @@ async function removeProjectData(id) {
         }
       },
       local: async plan => {
+        tell(PHASES.local + '：群聊补丁和记录');
         for (let offset = 0; offset < plan.tasks.taskIds.length; offset += 1000) {
           await call({ action: 'local', taskIds: plan.tasks.taskIds.slice(offset, offset + 1000) });
         }
@@ -715,6 +752,7 @@ async function removeProjectData(id) {
       unregister: projectId => appConfig.remove(projectId, { purged: true }),
     });
   } finally {
+    clearInterval(ticker);
     if (phase && phase !== 'done') timings[phase] = Date.now() - phaseAt;
     logger?.audit('project_delete_timing', { projectId: id, status: phase || 'none', code: Object.entries(timings).map(([name, ms]) => name + ':' + ms).join('.') });
     deletingProjects.delete(id);
@@ -745,7 +783,7 @@ ipcMain.handle('groupProjects:remove', async (event, request = {}) => {
     if (typeof id !== 'string' || !/^group-[a-f0-9-]{1,64}$/.test(id)) throw new Error('项目编号无效。');
     if (workspace !== undefined && (typeof workspace !== 'string' || !/^[A-Za-z0-9._-]{1,96}$/.test(workspace))) throw new Error('工作区名称无效。');
     if (appConfig?.value.projects.some(project => project.id === id)) throw new Error('这个项目绑定了本机目录，请用「删除项目…」。');
-    if (deletingProjects.has(id)) throw new Error('项目正在删除。');
+    if (deletingProjects.size) throw new Error('正在删除另一个项目，完成前不能再删。');
     deletingProjects.add(id);
     try {
       const call = async (frame) => {
@@ -770,7 +808,21 @@ ipcMain.handle('groupProjects:remove', async (event, request = {}) => {
         message: `彻底删除「${String(name || '群聊项目').slice(0, 80)}」？`, detail,
         buttons: ['取消', '删除全部数据'], defaultId: 0, cancelId: 0, noLink: true });
       if (answer.response !== 1) return { ok: false, cancelled: true };
-      await call({ action: 'delete', revision: tasks.revision });
+      const startedAt = Date.now();
+      const tell = (text, step) => { if (win && !win.isDestroyed()) win.webContents.send('projects:removeProgress',
+        { id, text, step, steps: 3, seconds: Math.round((Date.now() - startedAt) / 1000) }); };
+      tell('冻结项目，停止运行中的任务', 1);
+      const frozen = await call({ action: 'freeze' });
+      const final = await call({ action: 'preview' });
+      for (let after = final.nextOffset; after !== null && after !== undefined;) {
+        const page = await call({ action: 'preview', after });
+        final.taskIds.push(...page.taskIds); after = page.nextOffset;
+      }
+      tasks.taskIds = [...new Set([...tasks.taskIds, ...final.taskIds])];
+      tasks.tasks = final.tasks;
+      tell(`删除 VPS 上的 ${final.tasks} 个群聊任务` + (frozen.stopped ? `（已停止 ${frozen.stopped} 个运行中的）` : '') + '、日志、工作树和 Git 副本', 2);
+      await call({ action: 'delete', revision: final.revision });
+      tell('清理本机记录和补丁', 3);
       for (let offset = 0; offset < tasks.taskIds.length; offset += 1000) {
         await orchestratorControl({ operation: 'project_delete', action: 'local', taskIds: tasks.taskIds.slice(offset, offset + 1000) });
       }
@@ -2173,6 +2225,11 @@ async function orchestratorControl(frame) {
 ipcMain.handle('orchestrator:control', (event, frame) => {
   if (frame?.operation === 'project_delete') return { ok: false, error: '请使用项目菜单中的删除项目。' };
   if (!fromMainWindow(event)) return { ok: false };
+  // A project being deleted is frozen here too: nothing new starts in it (VPS2 refuses as well once it is frozen there).
+  if (deletingProjects.has(String(frame?.group || '').split('~')[0]) &&
+      ['submit', 'start_plan', 'plan_approve', 'broadcast', 'apply', 'approve_addition', 'plan_reply', 'revise_plan'].includes(frame?.operation)) {
+    return { ok: false, error: '项目正在删除，已冻结。' };
+  }
   if (updateLocked() && ['submit', 'start_plan', 'plan_approve', 'broadcast', 'apply', 'approve_addition'].includes(frame?.operation)) {
     return { ok: false, error: UPDATE_LOCKED };
   }
@@ -2222,7 +2279,7 @@ ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {
     return { ok: false, error: error.message };
   } finally { if (file) fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
 });
-ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, title, body, branch } = {}) => {
+ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, title, body, branch, preferAi } = {}) => {
   if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '') ||
       typeof branch !== 'string' || !branch || branch.length > 250) return { ok: false, error: 'invalid_request' };
   const root = groupLocalRoot(projectId);
@@ -2231,7 +2288,7 @@ ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, titl
   const file = groupTemp('result.bundle');
   try {
     await cli.groupGet({ workspace, taskId, file });
-    const result = await require('./group-git').mergeBack(root, { taskId, title: String(title || '').slice(0, 120), body: String(body || '').slice(0, 6000), branch, bundle: file });
+    const result = await require('./group-git').mergeBack(root, { taskId, title: String(title || '').slice(0, 120), body: String(body || '').slice(0, 6000), branch, bundle: file, preferAi: preferAi === true });
     logger?.audit('group_merge', { taskId, status: result.ok ? 'ok' : 'failed', ...(result.error && { error: result.error }) });
     if (!result.ok) return result;
     // VPS2 hears that it is merged (the task completes); the merge itself already happened here.

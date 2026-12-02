@@ -24,7 +24,10 @@
     }, { capture: true, passive: true });
   }
   const ICON = { you: 'you', lead: 'claude', claude: 'claude', codex: 'codex', grok: 'grok', antigravity: 'gemini', gemini: 'gemini', local: 'you' };
-  const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', rework: 'rework', merge: 'merge', error: 'error', retry: 'retry', wait: 'wait', test: 'test' };
+  // lanes.js node kinds → Lancer glyphs. A kind missing here was drawn as a plain commit dot, so 改派 (handoff), 换模型
+  // (switch) and the lead's passing acceptance (done) never showed as what they were.
+  const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', rework: 'rework', merge: 'merge', error: 'error', retry: 'retry',
+    wait: 'wait', test: 'test', done: 'done', handoff: 'handoff', switch: 'switch', artifact: 'artifact', fork: 'fork' };
   const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;
   const time = (value) => (typeof value === 'number' ? value : Date.parse(value || '')) || 0;
   // What the person typed: a follow-up carries the earlier attempt for the lead (orchestrator.js groupDraft, retry), which
@@ -51,7 +54,7 @@
     .replace(/\*\*([^*]+)\*\*/g, '$1');
 
   // A step's activity record (task_activity: thinking, commands, edits, tools, searches, replies) as Lancer's step rows.
-  const VERB = { thinking: 'think', message: 'think', plan: 'think', command: 'run', tool: 'run', edit: 'edit', search: 'search', error: 'run' };
+  const VERB = { thinking: 'think', message: 'think', plan: 'think', command: 'run', tool: 'run', edit: 'edit', search: 'search', error: 'run', compaction: 'think' };
   function stepsOf(eventId, activity) {
     return window.AgentDeskLanes.mergeRuns((activity?.items || []).flatMap((item, index) => {
       const kind = VERB[item.kind];
@@ -69,6 +72,7 @@
         case 'edit': return [{ id, kind, label: (item.files || []).map((file) => file.path).join('、') || '文件', duration: '', detail: item.error || (item.files || []).map((file) => file.path + (file.change ? '  ' + file.change : '')).join('\n') }];
         case 'search': return [{ id, kind, label: String(item.text || ''), duration: '', detail: String(item.text || '') }];
         case 'error': return [{ id, kind, label: '错误 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
+        case 'compaction': return [{ id, kind, label: ')( 上下文压缩 · ' + short(item.text, 60), duration: '', detail: String(item.text || '') }];
         default: return [];
       }
     }));
@@ -190,7 +194,7 @@
         add({ id, kind: KIND[node.kind] || 'commit', actor, label: [node.label, words(node.detail)].filter(Boolean).join(' · '), summary: summary || node.state || '',
           running: node.state === 'running', fail: Boolean(node.fail), unverified: node.state === 'replaced', hash: stepKey || '', at,
           evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined,
-          ...(origin && { reference: origin.id }), ...(retryTarget && { retryTarget }) });
+          ...(origin && { reference: origin.id }), ...(retryTarget && { retryTarget }), ...(node.switchTo && { switchTo: node.switchTo }) });
         const lane = stat(actor);
         if (node.stepId && actor !== 'you') lane.steps += 1;
         if (node.state === 'running') lane.running = true;
@@ -198,7 +202,7 @@
         else if (node.fail || node.rework) lane.made.push(node);
         if (node.stepId) byStep.set(node.stepId, { id, actor, at });
         if (starts) lastStart.add(stepKey);
-        if (starts || (stepKey && ['retry', 'error'].includes(node.kind))) lastAttempt.set(stepKey, { id, actor });
+        if (starts || (stepKey && ['retry', 'error', 'handoff', 'switch'].includes(node.kind))) lastAttempt.set(stepKey, { id, actor });
         if (!node.recordId && !node.stepId && node.kind === 'checkpoint') lastPlan = id;
         if (node.fail && stepKey) lastFailure.set(stepKey, id);
         lastEvent = id;
@@ -351,6 +355,25 @@
 
   // ---- mounting ----
   let host = null, composerHome = null, lastArgs = null, laneChoice = '';
+  // ← / → step through the members in the title-bar reel order (outside text fields, dialogs and single chats).
+  let shown = null;
+  if (typeof window.addEventListener === 'function') window.addEventListener('keydown', (event) => {
+    if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    const target = event.target;
+    if (target?.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target?.tagName || '') || document.querySelector('dialog[open]')) return;
+    if (!host || host.hidden || !shown || shown.direct || shown.dispatch || !lastArgs) return;
+    const { data, lane } = shown;
+    const actorOf = (id) => data.lanes.find((item) => item.id === id)?.relay?.[0];
+    const order = data.reel.filter((actor) => data.lanes.some((item) => item.relay?.[0] === actor));
+    const at = Math.max(0, order.indexOf(actorOf(lane)));
+    const next = order[at + (event.key === 'ArrowRight' ? 1 : -1)];
+    const target2 = next && data.lanes.find((item) => item.relay?.[0] === next);
+    if (!target2) return;
+    event.preventDefault();
+    laneChoice = target2.id;
+    lastArgs.onSelectLane?.(target2.id);
+    show(lastArgs);
+  });
   const css = () => document.getElementById('lancerProcessCss');
   const composer = () => document.getElementById('groupForm');
 
@@ -731,6 +754,7 @@
     // Lanes are members now: default to the lead lane so user & assistant messages render inline (user can still pick 全部会话).
     const lane = dispatch ? 'ai:' + dispatch.provider
       : laneChoice === 'all' ? 'all' : (data.lanes.some((item) => item.id === laneChoice) ? laneChoice : (data.lanes[0]?.id || 'all'));
+    shown = { data, lane, direct, dispatch };
     window.LancerProcess.render(host, {
       data, lane, time: data.timelineEnd + 1, composer: direct ? emptyComposer() : dispatch ? dispatchComposer() : form,
       ...(direct ? { conversation: directElement() } : {}),
@@ -740,7 +764,8 @@
       onSelectSession: (id) => args.onSelectSession?.(id),
       onSelectLane: (id) => {
         if (dispatch && id !== lane) { laneChoice = id; args.nav.openGroup(args.nav.group); return; }
-        laneChoice = id; args.onSelectLane?.(id);
+        // Drawn at once: waiting for the next periodic render made a lane switch (reel click, ← / →) take 1.7–3 s.
+        laneChoice = id; args.onSelectLane?.(id); if (lastArgs) show(lastArgs);
       },
       onSelectEvent: (id) => {
         const event = data.events.find((item) => item.id === id);

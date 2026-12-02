@@ -22,6 +22,7 @@
     switch (event.kind) {
       case 'test': return `<span class="lg lg-test${event.fail ? ' fail' : ''}">${event.fail ? '✕' : '✓'}</span>`;
       case 'review': return `<span class="lg lg-review${event.fail ? ' fail' : ''}"><svg viewBox="0 0 13 14"><path d="M6.5 1 L12 3 V7 C12 10 9.5 12.3 6.5 13 C3.5 12.3 1 10 1 7 V3 Z"/><path class="tick" d="M4 7 L6 9 L9.3 5.2"/></svg></span>`;
+      case 'done': return '<span class="lg lg-done"><svg viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.5"/><path d="M7.00 3.00 L8.12 5.76 L11.09 5.97 L8.81 7.89 L9.53 10.78 L7.00 9.20 L4.47 10.78 L5.19 7.89 L2.91 5.97 L5.88 5.76 Z"/></svg></span>';
       case 'error': return '<span class="lg lg-error">!</span>';
       case 'retry': return '<span class="lg lg-retry">↻</span>';
       case 'wait': return `<span class="lg lg-wait${event.done ? ' ok' : ''}">${event.done ? '✓' : ''}</span>`;
@@ -394,7 +395,9 @@
       const finished = ['completed', 'accepted', 'failed', 'replaced', 'stopped'].includes(state);
       add({ role: step.role || 'claude', memberStep: !['plan', 'accept', 'triage'].includes(step.capability), label, stepId: step.id, state, model: step.model || '',
         dependsOn: shownDeps(step), report: step.report || null, brief: step.brief || '', output: step.output || '',
-        kind: failed ? 'error' : sentBack ? 'rework' : step.capability === 'review' || step.capability === 'accept' ? 'review'
+        // The lead's passing acceptance ends the task: its own mark (任务完成), not one more 审查通过 shield.
+        kind: failed ? 'error' : sentBack ? 'rework' : step.capability === 'accept' && state === 'completed' && ['accept', 'pass', 'accept_with_risk'].includes(step.verdict?.verdict) ? 'done'
+          : step.capability === 'review' || step.capability === 'accept' ? 'review'
           : step.capability === 'triage' ? 'retry' : state === 'completed' ? 'commit' : 'start',
         meta, summary, at: (finished ? ended : started) || started || 0, fail: failed, rework: sentBack,
         flight: !failed && ['completed', 'accepted'].includes(state) });
@@ -437,7 +440,7 @@
         : candidates.findLast((entry) => time(entry.startedAt) <= at);
       let role = event.role || call?.provider || historical?.role || step.role || 'claude';
       let model = call ? call.model || '' : historical?.model || step.model || '';
-      let label, summary, kind;
+      let label, summary, kind, switchTo;
       const stalled = /^stalled:(\w+):(\d+)$/.exec(detail);
       const reassigned = /^reassigned:(\w+)->(\w+):(quota|auth|busy)$/.exec(detail);
       const handed = /^(?:handover|model_switch|reassigned_by_lead):([^/]+)\/([^>]+)->([^/]+)\/(.+?)(?::stalled)?$/.exec(detail);
@@ -458,14 +461,15 @@
         kind = 'retry'; label = detail === 'resuming_session' ? '尝试续跑原会话' : '续跑 ' + detail.split(':')[1];
       } else if (reassigned) {
         role = reassigned[1]; model = call?.model || plannedById.get(step.id)?.model || '';
-        kind = reassigned[3] === 'auth' ? 'error' : 'retry';
+        // Handed to another member (quota, busy): 交接, not 重试 — the step goes on elsewhere with its progress.
+        kind = reassigned[3] === 'auth' ? 'error' : 'handoff';
         label = '改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
         summary = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' }[reassigned[3]];
         const handoff = (step.handoffs || []).find((item) => item.from === reassigned[1] && item.to === reassigned[2]);
         const handedFiles = handoff && (handoff.files?.length || handoff.fileCount || 0);
         if (handoff && summary) summary += handedFiles ? '，已把进度交接（' + handedFiles + ' 个改动文件）' : '，已把进度交接';
       } else if (handed) {
-        role = handed[1]; model = handed[2]; kind = 'retry'; label = '换模型 → ' + handed[4];
+        role = handed[1]; model = handed[2]; kind = 'switch'; label = '换模型 → ' + handed[4]; switchTo = handed[3];
         summary = (memberName?.(handed[3]) || handed[3]) + ' 接手';
       } else if (detail === 'started' && at && (step.state !== 'running' || Math.abs(at - startOf(step)) > 1000)) {
         kind = 'start'; label = '开始执行';
@@ -473,7 +477,7 @@
       if (kind) add({ recordId, role, model, memberStep: !['plan', 'accept', 'triage'].includes(step.capability),
         kind, label: label + ' · ' + stepLabel(step), state: kind === 'error' ? 'failed' : 'completed',
         ...(kind === 'start' && { dependsOn: shownDeps(step) }),
-        summary: summary || '', historyStep: step.id, fail: kind === 'error', at });
+        summary: summary || '', historyStep: step.id, fail: kind === 'error', at, ...(switchTo && { switchTo }) });
       // The member that took over a reassigned step starts on its own lane (the scheduler logs no new "started"),
       // so the graph shows the hand-over instead of a finished node appearing from nowhere.
       if (reassigned && !events.slice(index + 1).some((later) => later.detail === step.id + ':started')) {
@@ -486,7 +490,7 @@
     if (task.acceptance && !steps.some((step) => step.capability === 'accept' && step.state === 'completed')) {
       const verdict = task.acceptance.verdict;
       const ok = ['accept', 'pass', 'accept_with_risk'].includes(verdict);
-      add({ role: 'claude', kind: 'review', label: '验收', stepId: 'accept', model: steps.find((step) => step.capability === 'accept')?.model || '',
+      add({ role: 'claude', kind: ok ? 'done' : 'review', label: '验收', stepId: 'accept', model: steps.find((step) => step.capability === 'accept')?.model || '',
         state: ok ? 'completed' : 'failed', fail: !ok && verdict !== 'rework', rework: verdict === 'rework', ...(verdict === 'rework' && { kind: 'rework' }), meta: VERDICT[verdict] || '', at: 0,
         summary: String(task.acceptance.summary || '').replace(/\s+/g, ' ').slice(0, 220) });
     }

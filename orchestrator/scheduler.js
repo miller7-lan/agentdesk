@@ -4,7 +4,7 @@ const { execFile } = require('node:child_process');
 const path = require('node:path');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const { transient: transientSnapshotErrors } = require('./snapshot-recovery');
-const { messageId } = require('./transport');
+const { messageId, encode } = require('./transport');
 const { runAdapter, addUsage, EFFORTS, effortsFor } = require('./adapters');
 const { GROUP_PERMISSION_NOTE } = require('./permission-prompt');
 const { Router, CAPABILITIES, ROLES, LEAD_ROLE, LEAD_CAPABILITIES, usedPercent } = require('./routing');
@@ -895,6 +895,7 @@ event(task, state, detail) {
   submit(id, body, groupPlan = false) {
     if (this.deletingWorkspaces?.has(body.workspace) || body.group && this.deletingProjects?.has(body.group.split('~')[0])) throw Error('project_delete_in_progress');
     if (body.group && this.store.get('settings', 'deleted-project:' + this.ownerOf(body.workspace) + ':' + body.group.split('~')[0])) throw Error('project_deleted');
+    if (body.group && this.store.get('settings', 'frozen-project:' + this.ownerOf(body.workspace) + ':' + body.group.split('~')[0])) throw Error('project_delete_in_progress');
     const mode = body.mode ?? 'normal';
     // Attachments go with a single chat, a group task (its lead and every member see them), a review (material
     // for the reviewer) and each answer of a broadcast.
@@ -1133,7 +1134,38 @@ event(task, state, detail) {
     };
   }
 
+  // A long task (many rework rounds) outgrew one frame (192 KB; Chinese text is 3 bytes a character) and its status
+  // failed with frame_too_large, so the app could not show its details (0.10.0, task 8bb8b515: 21 steps). Older
+  // steps are shortened first; the latest ones stay whole.
   status(id, after) {
+    const full = this.fullStatus(id, after);
+    const limit = 150 * 1024;    // measured as sent: non-ASCII is escaped to \uXXXX (6 bytes per Chinese character)
+    const size = (value) => encode(value).length;
+    if (size(full) <= limit) return full;
+    const keep = 6;
+    const older = (full.steps || []).length - keep;
+    full.steps = (full.steps || []).map((step, index) => index >= older ? step : {
+      ...step, brief: clip(String(step.brief || ''), 200), output: clip(String(step.output || ''), 300), checkpoint: undefined, report: undefined,
+      ...(step.verdict && { verdict: { ...step.verdict, summary: clip(String(step.verdict.summary || ''), 300), findings: undefined } }),
+    });
+    if (full.reviews) full.reviews = Object.fromEntries(Object.entries(full.reviews).map(([key, review]) =>
+      [key, { ...review, summary: clip(String(review.summary || ''), 300), findings: undefined }]));
+    if (size(full) > limit) {
+      full.steps = full.steps.map((step, index) => index >= older ? { ...step, brief: clip(String(step.brief || ''), 800), output: clip(String(step.output || ''), 1200),
+        ...(step.verdict && { verdict: { ...step.verdict, summary: clip(String(step.verdict.summary || ''), 1200), findings: undefined } }) } : step);
+      full.events = (full.events || []).slice(-40);
+    }
+    if (size(full) > limit) {
+      // Last resort: only the words that say what each step was and how it ended.
+      full.steps = full.steps.map((step, index) => ({ ...step, brief: clip(String(step.brief || ''), index >= full.steps.length - 2 ? 400 : 80),
+        output: clip(String(step.output || ''), index >= full.steps.length - 2 ? 600 : 120),
+        ...(step.verdict && { verdict: { ...step.verdict, summary: clip(String(step.verdict.summary || ''), index >= full.steps.length - 2 ? 600 : 120) } }) }));
+    }
+    full.compacted = true;
+    return full;
+  }
+
+  fullStatus(id, after) {
     const task = this.tasks.get(id);
     if (!task) throw new Error('unknown_task');
     const { steps, prompt, groupPlan, ...summary } = task;

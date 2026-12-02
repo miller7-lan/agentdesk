@@ -278,14 +278,17 @@ window.__groupReady = (async () => {
 
   // This computer's orchestrator workspaces no project is bound to yet. A workspace serves one project at a time:
   // its Bridge reads the active project's folder, so two projects on one workspace could snapshot the wrong one.
+  // A project made in the group chat records its workspace as serverProject; one with a local folder (projects.js)
+  // as orchestratorWorkspace. Both hold the workspace (mac, the slot of 「agentdesk」, used to show as free).
+  const slotOf = (project) => project.serverProject || project.orchestratorWorkspace;
   function freeWorkspaces() {
-    const bound = new Set(A.D.projects.map((project) => project.serverProject).filter(Boolean));
+    const bound = new Set(A.D.projects.map(slotOf).filter(Boolean));
     return (routeState.projects || []).filter((id) => !bound.has(id));
   }
   // Who already uses this computer's workspace(s), for saying why a new project cannot connect.
   function workspaceUsers() {
     const own = new Set(routeState.projects || []);
-    return A.D.projects.filter((project) => project.serverProject && own.has(project.serverProject)).map((project) => project.name);
+    return A.D.projects.filter((project) => slotOf(project) && own.has(slotOf(project))).map((project) => project.name);
   }
   // A new project connects to the orchestrator by default; the local example (nothing runs, replies are demo text)
   // has to be picked on purpose. It used to be the default, and projects made that way silently never worked.
@@ -294,13 +297,18 @@ window.__groupReady = (async () => {
     const chosen = projectBinding.value;
     const free = freeWorkspaces();
     // No local-example choice: a project made without a workspace never worked, so creating one is not offered.
-    setHtml(projectBinding, free.map((id) => `<option value="${esc(id)}">${esc(id)}</option>`).join('') ||
-      `<option value="">${!knownRoutes ? '正在读取主控工作区…' : '没有可用的主控工作区'}</option>`);
+    // All of this computer's workspaces are listed: free ones to pick, used ones greyed with the project using them.
+    const all = routeState.projects || [];
+    const userOf = (id) => [...new Set(A.D.projects.filter((project) => slotOf(project) === id).map((project) => project.name))].join('、');
+    setHtml(projectBinding, (free.length ? '' : `<option value="">${!knownRoutes ? '正在读取主控工作区…' : '没有空闲的主控工作区'}</option>`) +
+      all.map((id) => free.includes(id)
+        ? `<option value="${esc(id)}">${esc(id)} · 空闲</option>`
+        : `<option value="${esc(id)}" disabled>${esc(id)} · 已被「${esc(userOf(id))}」使用</option>`).join(''));
     if (projectBinding.dataset.touched && [...projectBinding.options].some((option) => option.value === chosen)) projectBinding.value = chosen;
     else projectBinding.value = free[0] || '';
     const hint = $('#groupProjectBindingHint');
     const users = workspaceUsers();
-    hint.textContent = free.length ? '' : !knownRoutes ? '正在读取主控工作区…' : users.length
+    hint.textContent = free.length ? `空闲 ${free.length}/${all.length} 个主控工作区` : !knownRoutes ? '正在读取主控工作区…' : users.length
       ? `这台电脑的主控工作区已被项目「${users.join('」「')}」使用，一个工作区同一时间只能连一个项目。要连主控，请先删除或改用那个项目。`
       : '主控没有给这台电脑分配工作区，暂时不能新建项目。';
     hint.hidden = !hint.textContent;
@@ -782,7 +790,7 @@ window.__groupReady = (async () => {
     if (step) return `${memberName(step.role === 'claude' ? 'lead' : step.role)} 的${capabilityLabels[step.capability] || '步骤'}失败：${String((step.error && errorText(step.error)) || detail || '未知错误').slice(0, 300)}`;
     return known || (detail ? detail.slice(0, 300) : '主控没有说明原因。');
   }
-  const pathsOf = (task) => [...new Set((task?.steps || []).flatMap((step) => step.paths || []))];
+  const pathsOf = (task) => [...new Set((task?.steps || []).filter((step) => !step.supersededBy).flatMap((step) => step.paths || []))];
   function elapsed(task) {
     const start = task.events?.find((event) => ['planning', 'running'].includes(event.state));
     if (!start) return '';
@@ -863,6 +871,113 @@ window.__groupReady = (async () => {
   }
 
   // Lancer's top-down layout: a small avatar and the name on one line, the message underneath at full width.
+  // 0.10.0 status strip above the composer: what the group's task is doing right now, whether VPS2 is reachable,
+  // and after a reconnect what happened while this computer was offline. Before, a dropped network only showed
+  // 主控离线 and the person could not tell whether the AI was still working or had picked up again.
+  const conn = { seen: false, online: false, since: 0, before: '', catchUp: null };
+  const capName = (step) => capabilityLabels[step?.capability] || '这一步';
+  const who = (role) => memberName(role === 'claude' ? 'lead' : role);
+  function statusTask(group = currentGroup()) {
+    if (!group) return null;
+    const active = activeTasks(group);
+    return active.at(-1) || getSelected(group) || null;
+  }
+  function nowLine(task) {
+    if (!task || task.redacted) return '';
+    const detail = task.detail || '';
+    // task.live is refreshed while the task runs; once it has stopped, its last snapshot may still list running steps.
+    const active = ['running', 'awaiting_acceptance', 'planning', 'triaging'].includes(task.state);
+    const running = active ? (task.live?.steps || []).filter((step) => step.state === 'running') : [];
+    if (running.length) return running.map((step) => {
+      const plan = task.steps?.find((item) => item.id === step.id);
+      return `${who(step.role)} 正在${capName(plan || step)}` + (step.startedAt ? `（已 ${ago(step.startedAt)}` + (step.lastOutputAt ? `，最近输出 ${ago(step.lastOutputAt)}前）` : '）') : '');
+    }).join('；');
+    if (detail === 'waiting_computer') return '暂停中：要在你电脑上做的操作没法执行，等你的电脑连上就接着刚才的对话做，不会重新开始';
+    if (/^executor_waiting:/.test(detail)) return textOf(detail);
+    if (task.state === 'planning') return '组长正在规划';
+    if (task.state === 'queued') return '排队中，马上开始';
+    if (task.state === 'running' || task.state === 'awaiting_acceptance') return '正在进行';
+    if (task.state === 'needs_review' && STOPPED_REVIEW.has(detail)) return '验收没通过、自动返工次数用完了，等你决定（下面有「再返工一轮」）';
+    if (task.state === 'needs_review' && ['patches_ready', 'merge_ready', 'verify_pending'].includes(detail)) return '做完了，等你审核（下面有按钮）';
+    if (task.state === 'needs_review') return '停下来等你处理：' + (textOf(detail) || '见下方');
+    if (['permission_request', 'handover_choice', 'revise_needs_approval'].includes(detail)) return textOf(detail) || '等你确认';
+    if (task.state === 'awaiting_approval' || task.state === 'awaiting_details') return detail === 'plan_questions' ? '组长有问题要问你' : '等你确认方案';
+    if (task.state === 'completed') return '已完成';
+    if (task.state === 'failed') return '失败：' + textOf(detail);
+    return '';
+  }
+  // One short line per event that matters for "did it keep working / did it pick up again".
+  function eventLine(task, detail) {
+    const step = /^([\w-]+):(started|completed|failed|computer_offline|computer_back)$/.exec(detail);
+    if (step) {
+      const plan = task.steps?.find((item) => item.id === step[1]);
+      const name = plan ? `${who(plan.role)}${capName(plan)}` : step[1];
+      return { started: `${name}开始`, completed: `${name}完成 ✓`, failed: `${name}失败`,
+        computer_offline: `${name}要用你的电脑，发现离线，暂停等待`, computer_back: `电脑连上了，${name}接着刚才的对话继续 ✓` }[step[2]];
+    }
+    if (detail === 'waiting_computer') return '';
+    if (/^acceptance_verdict:/.test(detail) || /:reassigned:/.test(detail) || /^executor_waiting:/.test(detail)) return textOf(detail);
+    if (detail === 'acceptance_started') return '组长开始验收';
+    if (detail === 'completed' || detail === 'merged') return '任务完成 ✓';
+    if (detail === 'acceptance_limit') return '验收返工次数到上限，等你处理';
+    return '';
+  }
+  function trackConnection() {
+    const online = Boolean(state.group && !isExample(state.group) && hasRoute());
+    if (online) conn.seen = true;
+    if (!conn.seen) return;
+    if (conn.online && !online) {
+      conn.since = Date.now();
+      const task = statusTask();
+      conn.before = task && activeTasks(currentGroup()).includes(task) ? nowLine(task) : '';
+      conn.catchUp = null;
+    } else if (!conn.online && online && conn.since) {
+      conn.catchUp = { from: conn.since, to: Date.now(), group: state.group };
+      conn.since = 0;
+    }
+    conn.online = online;
+  }
+  function renderGroupStatus() {
+    const box = $('#groupStatus');
+    if (!box) return;
+    trackConnection();
+    const group = currentGroup();
+    if (!state.group || isExample(state.group) || !group) { box.hidden = true; return; }
+    const parts = [];
+    if (!conn.online && conn.since) {
+      parts.push(`<div class="gs-line gs-offline"><b>与 VPS2 断开 ${esc(ago(new Date(conn.since).toISOString()))}</b>` +
+        (conn.before ? `：断开前 ${esc(conn.before)}。任务在 VPS2 上继续做；要用你电脑的步骤会暂停，连上后接着做。` : '：连上后会自动同步进度。') + '</div>');
+    } else {
+      const task = statusTask(group);
+      const line = nowLine(task);
+      if (line) parts.push(`<div class="gs-line"><b>${taskLabel(task)}</b> ${esc(line)}</div>`);
+    }
+    const catchUp = conn.catchUp?.group === state.group ? conn.catchUp : null;
+    if (catchUp) {
+      const lines = [];
+      for (const task of group.records.values()) {
+        for (const event of task.events || []) {
+          const at = Date.parse(event.time || '');
+          if (!(at >= catchUp.from - 5000)) continue;
+          const text = eventLine(task, event.detail || '');
+          if (text && lines.at(-1)?.text !== text) lines.push({ at, text });
+        }
+      }
+      lines.sort((a, b) => a.at - b.at);
+      const minutes = Math.max(1, Math.round((catchUp.to - catchUp.from) / 60000));
+      parts.push(`<div class="gs-catchup"><div class="gs-head"><b>你离线了约 ${minutes} 分钟，期间 VPS2 上：</b><button type="button" class="task-text-link" data-status-dismiss>知道了</button></div>` +
+        (lines.length ? `<ol>${lines.slice(-10).map((line) => `<li><time>${new Date(line.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</time>${esc(line.text)}</li>`).join('')}</ol>`
+          : '<p>没有新的进展。</p>') + '</div>');
+    }
+    const html = parts.join('');
+    box.hidden = !html;
+    setHtml(box, html);
+  }
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest?.('[data-status-dismiss]')) return;
+    conn.catchUp = null;
+    renderGroupStatus();
+  });
   // Your own messages sit on the right in a bubble, without an avatar.
   // Hover card for a member in the roster: what it is doing now, on which model, for how long, and its quota.
   window.AgentDeskHover?.register('member', (element) => {
@@ -1629,6 +1744,7 @@ window.__groupReady = (async () => {
   // What a task needs from you besides answering the lead: a patch to review and apply, a permission to approve, a
   // model to pick for a step that did not finish, a failed task to retry. Buttons marked data-forward click the same
   // button of the (hidden) classic task card, so they run exactly the classic code.
+  const STOPPED_REVIEW = new Set(['acceptance_limit', 'acceptance_unparseable', 'triage_limit']);
   function lancerActions(group, selected) {
     const visible = [...group.records.values()].filter((item) => !item.redacted && belongs(group, item));
     const patch = (selected?.detail === 'patches_ready' ? selected : null) || visible.filter((item) => item.detail === 'patches_ready').at(-1);
@@ -1652,6 +1768,32 @@ window.__groupReady = (async () => {
         ${v.output ? `<details class="verify-output"><summary>验证输出</summary><pre>${esc(String(v.output).slice(-6000))}</pre></details>` : ''}</div>`);
       parts.push(`<p>任务 ${label} 的改动做好了${count ? `（${count} 个文件）` : ''}${v?.state === 'passed' ? `，已在你电脑上验证通过（${esc(v.command || '')}）` : ''}。合并时先给你现在的文件夹存一个保存点，再把改动作为一个提交加到「${esc(where || '任务开始时的分支')}」上；你这期间自己改的都会保留。</p>
       <div class="task-actions">${where ? `<button type="button" class="btn primary" data-group-merge="${esc(task.id)}">${v?.state === 'failed' ? '仍然合并到我的分支' : '合并到我的分支'}</button>` : ''}
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
+    }
+    // 0.10.0: acceptance said no and the automatic rework rounds are used up. Before, nothing here offered a way on,
+    // and the status read 等你审核 with no button to press.
+    if (task.state === 'needs_review' && STOPPED_REVIEW.has(task.detail)) {
+      const verdict = [...(task.steps || [])].reverse().find((step) => step.capability === 'accept' && step.verdict)?.verdict;
+      parts.push(`<p>任务 ${label} 验收没通过，自动返工的次数用完了，等你决定怎么办。${verdict?.summary ? `<br>组长最后的验收意见：${esc(String(verdict.summary).slice(0, 400))}` : ''}</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-continue-task="${esc(task.id)}" title="按组长最后的验收意见再改一轮，改完再验收">再返工一轮</button>
+      <button type="button" class="btn" data-lancer-detail="diff" data-lancer-task="${esc(task.id)}">改动文件</button>
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>
+      <p class="group-system">也可以直接在下面输入你的意见发出去，组长会按你的话再改一轮。</p>`);
+    }
+    // Steps the lead added after a change of direction wait for your OK (方案确认 setting).
+    if ((task.steps || []).some((step) => step.state === 'proposed')) parts.push(`<p>组长按你的话新增了步骤，确认后才开始。</p>
+      <div class="task-actions"><button type="button" class="btn primary" data-forward="data-approve-addition" data-forward-value="${esc(task.id)}">确认新增的步骤</button>
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
+    // Every other stop that waits for you gets its words and a way on (0.10.0; before, these had no button at all).
+    const head = String(task.detail || '').split(':')[0];
+    if (task.state === 'needs_review' && !patch && !STOPPED_REVIEW.has(task.detail) &&
+        !['merge_ready', 'verify_failed', 'verify_pending', 'patches_ready'].includes(head)) {
+      const check = ['local_operation_unknown', 'interrupted_windows_operation'].includes(head) || Boolean(task.pendingRequest);
+      parts.push(`<p>任务 ${label} 停下来等你处理：${esc(textOf(task.detail) || '请查看任务详情')}</p>
+      <div class="task-actions">${check
+        ? `<button type="button" class="btn primary" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}" title="先看已经执行过的操作和实际文件，再决定是否继续，避免重复执行">去核对操作</button>`
+        : `<button type="button" class="btn primary" data-retry-now="${esc(task.id)}" title="把这次的情况交给组长，换个办法重新安排">让组长重新来</button>`}
+      ${head === 'accepted_with_risk' || head === 'overlapping_change' || head === 'rework_after_apply' ? `<button type="button" class="btn" data-lancer-detail="diff" data-lancer-task="${esc(task.id)}">改动文件</button>` : ''}
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     }
     if (task.localMerge && !task.localMerge.undone) parts.push(mergeNotice(task, label));
@@ -1765,12 +1907,21 @@ window.__groupReady = (async () => {
     try {
       if (mergeId) {
         A.toast('正在取回结果并合并…');
-        const result = await api.groupMerge({ projectId: project?.id, taskId: task.id, workspace: projectOf(group), title: task.result?.title || String(task.prompt || '').split('\n')[0].slice(0, 80),
-          body: task.result?.summary || '', branch: task.localStart.branch });
+        const request = { projectId: project?.id, taskId: task.id, workspace: projectOf(group), title: task.result?.title || String(task.prompt || '').split('\n')[0].slice(0, 80),
+          body: task.result?.summary || '', branch: task.localStart.branch };
+        let result = await api.groupMerge(request);
+        // Both sides changed the same place: offer to take the AI's version of those files. What the folder held is
+        // committed as the save point first, so 撤销 brings it back.
+        if (!result.ok && result.error === 'merge_conflict' && result.conflicts?.length &&
+            confirm(`AI 改的地方和你这期间改的地方撞了：\n${result.conflicts.slice(0, 10).join('\n')}${result.conflicts.length > 10 ? `\n…共 ${result.conflicts.length} 个文件` : ''}\n\n` +
+              '要用 AI 的版本覆盖这些文件吗？其他文件照常合并。你现在的版本会先存成保存点，合并后可以点「撤销」找回。')) {
+          A.toast('正在用 AI 的版本覆盖并合并…');
+          result = await api.groupMerge({ ...request, preferAi: true });
+        }
         if (!result.ok) { A.toast('没有合并：' + (MERGE_ERRORS[result.error] || result.error) + (result.conflicts?.length ? '（' + result.conflicts.slice(0, 5).join('、') + '）' : '')); return; }
         updateTask(group, task.id, { localMerge: { branch: task.localStart.branch, commit: result.commit, savePoint: result.savePoint, at: Date.now(), onTarget: result.onTarget,
           fileCount: result.fileCount, files: (result.files || []).slice(0, 200), secrets: (result.secrets || []).slice(0, 20), sensitive: (result.sensitive || []).slice(0, 20), links: (result.links || []).slice(0, 20) }, ...(result.reported && { state: 'completed', detail: 'merged' }) }, true);
-        A.toast(`已合并到「${task.localStart.branch}」${result.onTarget ? '' : '（你现在在别的分支上，切回去就能看到）'}${result.savedChanges ? '；合并前没提交的改动存成了保存点' : ''}${result.secrets?.length ? '；改动里像是有密钥，看一下通知' : ''}`);
+        A.toast(`已合并到「${task.localStart.branch}」${result.overwritten?.length ? `（${result.overwritten.length} 个撞车文件用了 AI 的版本）` : ''}${result.onTarget ? '' : '（你现在在别的分支上，切回去就能看到）'}${result.savedChanges ? '；合并前没提交的改动存成了保存点' : ''}${result.secrets?.length ? '；改动里像是有密钥，看一下通知' : ''}`);
       } else {
         if (!confirm('撤销这项任务对你项目的改动？撤销前会把现在的样子另存一份。')) return;
         const result = await api.groupUndo({ projectId: project?.id, taskId: task.id, title: task.result?.title || '', branch: task.localMerge?.branch || task.localStart.branch });
@@ -1819,7 +1970,8 @@ window.__groupReady = (async () => {
     const pending = $('#groupPending');
     if (pending && !dispatch) {
       const task = group.records.get(group.selected) || [...group.records.values()].filter((item) => !item.redacted && belongs(group, item)).at(-1);
-      const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state);
+      const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state) &&
+        !['permission_request', 'handover_choice', 'revise_needs_approval'].includes(task.detail);
       const html = waiting ? planMessages(task).at(-1) || '' : lancerActions(group, task);
       if (pending.renderedHtml !== html) { setHtml(pending, html); pending.renderedHtml = html; }
       pending.hidden = !html;
@@ -1930,6 +2082,7 @@ window.__groupReady = (async () => {
     $('#groupStop').hidden = !active.length;
     $('#groupStop').title = active.length > 1 ? `停止这个群聊里正在进行的 ${active.length} 个任务中最新的一个` : '停止这个群聊里正在进行的任务';
     renderGroupAttachments();
+    renderGroupStatus();
     $('#groupPlanReplyCancel').disabled = busy;
     const connectionHint = !recipientReady ? `当前主控尚未启用 ${members[provider.value].name}。` : isExample(state.group) ? '本地示例'
       : !supported ? '此客户端尚未配置群聊主控。' : hasRoute() ? '' : knownRoutes ? '主控离线，请检查线路。' : '正在检查主控线路…';
@@ -3131,8 +3284,17 @@ window.__groupReady = (async () => {
     }, group);
     render();
   });
-  timeline.addEventListener('click', (event) => {
-    const id = event.target.closest('[data-retry-task]')?.dataset.retryTask;
+  // 再返工一轮: a message to the task line continues the stopped review (the server's continueReview).
+  document.addEventListener('click', (event) => {
+    const id = event.target.closest?.('[data-continue-task]')?.dataset.continueTask;
+    const group = currentGroup();
+    const task = id && group?.records.get(id);
+    if (!task || stillBusy()) return;
+    group.reference = task.id;
+    input.value = '再返工一轮：按组长最后的验收意见改，改完再验收。';
+    form.requestSubmit();
+  });
+  function retryTask(id) {
     const group = currentGroup();
     const task = id && group?.records.get(id);
     if (!task || stillBusy()) return;
@@ -3140,7 +3302,9 @@ window.__groupReady = (async () => {
     // The lead also receives the earlier attempt's failure and step records from VPS2 (previousAttempt).
     input.value = `${task.prompt || ''}\n\n（上一次没完成：${failureReason(task)}。请组长先查清原因，再换个办法重新安排。）`;
     form.requestSubmit();
-  });
+  }
+  timeline.addEventListener('click', (event) => retryTask(event.target.closest('[data-retry-task]')?.dataset.retryTask));
+  document.addEventListener('click', (event) => retryTask(event.target.closest?.('[data-retry-now]')?.dataset.retryNow));
 
   function updateFilters() {
     $$('[data-group-filter]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.groupFilter === filter)));

@@ -37,6 +37,9 @@ test('project deletion through the real Bridge control socket clears both sides 
     await fs.mkdir(directory, { recursive: true });await fs.writeFile(path.join(directory, 'data'), 'private fixture');
   }
   const control = frame => request(socket, { operation: 'project_delete', group: project.id, ...frame }, 15000);
+  // Frozen: no new task for the project while it is deleted; the marker goes with the deletion.
+  assert.equal((await control({ action: 'freeze' })).frozen, true);
+  assert.throws(() => service.scheduler.submit(randomUUID(), { workspace: 'project', group: project.id, prompt: 'new' }), /project_delete_in_progress/);
   const result = await deleteProject({ project, projects: app.value.projects,
     preview: async () => ({ tasks: await control({ action: 'preview' }) }), confirm: async plan => { assert.equal(plan.tasks.tasks, 1);return true; },
     remote: plan => control({ action: 'delete', revision: plan.tasks.revision }),
@@ -48,4 +51,31 @@ test('project deletion through the real Bridge control socket clears both sides 
   const checked = new Store(path.join(bridgeDir, 'bridge.sqlite'));
   assert.equal(checked.get('received', taskId), undefined);checked.close();
   assert.deepEqual(app.list().projects, []);assert.deepEqual(app.list().deletedProjects, [project.id]);
+  assert.equal(service.scheduler.store.get('settings', 'frozen-project:mac:' + project.id), undefined);
+});
+
+test('releaseWorkspace: the last project on a slot takes the slot\'s leftover tasks and its Git copy with it', async t => {
+  const { projectDelete } = require('../orchestrator/project-delete');
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'ad-release-'));
+  t.after(() => fs.rm(base, { recursive: true, force: true }));
+  const repository = path.join(base, 'repos', 'mac-5.git');
+  await fs.mkdir(repository, { recursive: true });
+  const store = new Store(path.join(base, 'state.sqlite'));
+  t.after(() => store.close());
+  const make = (group) => ({ id: randomUUID(), owner: 'mac', workspace: 'mac-5', group, state: 'completed', steps: [] });
+  const mine = make('group-aaaaaaaa-1111-2222-3333-444444444444'), leftover = make('qa-old'), other = { ...make('x'), workspace: 'mac-4' };
+  const tasks = new Map([mine, leftover, other].map(task => [task.id, task]));
+  for (const task of tasks.values()) store.put('tasks', task.id, task);
+  const scheduler = { config: { stateDir: base, adapters: {}, workspaces: { 'mac-5': { repository, sshBridge: 'mac' }, 'mac-4': { sshBridge: 'mac' } } },
+    tasks, store, running: new Map(), cancel() {} };
+  const body = { group: mine.group, workspace: 'mac-5' };
+  const kept = await projectDelete(scheduler, { ...body, action: 'preview' }, 'mac');
+  assert.equal(kept.tasks, 1);
+  assert.equal(kept.repository, null);   // the leftover makes the copy look shared
+  const plan = await projectDelete(scheduler, { ...body, releaseWorkspace: true, action: 'preview' }, 'mac');
+  assert.equal(plan.tasks, 2);
+  assert.equal(plan.repository, repository);
+  await projectDelete(scheduler, { ...body, releaseWorkspace: true, action: 'delete', revision: plan.revision }, 'mac');
+  assert.deepEqual([...tasks.keys()], [other.id]);
+  assert.equal(await exists(repository), false);
 });

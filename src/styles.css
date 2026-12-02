@@ -756,3 +756,4 @@ dialog.stage-picker, dialog.stage-editor { width: min(640px, 92vw); max-width: n
 @media (prefers-reduced-motion: reduce) {
   .native-cli-cover.repairing .native-cli-card-avatar::after, .native-cli-cover.repairing h2, .group-repairing, .group-repairing::before { animation: none; }
 }
+.ctx-menu button:disabled { opacity: .5; cursor: not-allowed; }

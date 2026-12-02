@@ -314,7 +314,8 @@ function createWindowsNativeDesktop({ stateDir, remote, findProject, findWorktre
       if (startingProjects.has(projectId)) return true;
       for (const record of records.values()) {
         if (record.projectId !== projectId || !seats.has(record.threadId)) continue;
-        if ((await seats.get(record.threadId)).busy) return true;
+        // A seat whose start failed (offline, CLI error) is not running anything; its error must not stop a deletion.
+        if ((await seats.get(record.threadId).catch(() => null))?.busy) return true;
       }
       return false;
     },

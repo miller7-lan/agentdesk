@@ -126,6 +126,8 @@ const readers = {
       case 'todo_list': record.add({ kind: 'plan', steps: (item.items || []).slice(0, 30).map((step) =>
         ({ text: clip(step.text, 200), done: Boolean(step.completed) })) }, id); break;
       case 'error': record.add({ kind: 'error', text: clip(item.message, 600) }, id); break;
+      // The CLI summarised older turns to free context (上下文压缩).
+      case 'context_compaction': case 'contextCompaction': case 'compaction': record.add({ kind: 'compaction', text: '已压缩较早的对话' }, id); break;
       default: break;
     }
   },
@@ -144,6 +146,11 @@ const readers = {
       for (const block of blocks) {
         if (block.type === 'tool_result') record.result('claude:' + block.tool_use_id, textOf(block.content), block.is_error);
       }
+    } else if (event.type === 'system' && event.subtype === 'compact_boundary') {
+      // Claude Code compacted the conversation (auto when the context filled up, or /compact).
+      const meta = event.compact_metadata || {};
+      record.add({ kind: 'compaction', text: (meta.trigger === 'manual' ? '手动' : '自动') + '压缩上下文' +
+        (Number.isFinite(meta.pre_tokens) ? `（压缩前约 ${Math.round(meta.pre_tokens / 1000)}k tokens）` : '') });
     } else if (event.type === 'result' && event.is_error) {
       record.add({ kind: 'error', text: clip(event.result || event.subtype || 'error', 600) });
     }

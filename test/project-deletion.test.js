@@ -248,3 +248,11 @@ test('task message cleanup deletes inside SQLite by task and leaves other tasks 
   assert.ok(store.get('received', 'no-task'));
   assert.ok(store.get('settings', 'other'));
 });
+
+// 0.8.18–0.9.x: main.js called CHAT_AGENTS.map, but chat-link exports a Set, so deleting any project failed at once
+// with 「CHAT_AGENTS.map is not a function」.
+test('main.js never calls array methods on the CHAT_AGENTS set', () => {
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'main.js'), 'utf8');
+  assert.ok(require('../chat-link').AGENTS instanceof Set);
+  assert.doesNotMatch(source, /(?<!\.\.\.)CHAT_AGENTS\.(map|join|filter|some|every|forEach|find|includes)\(/);
+});

@@ -157,7 +157,8 @@
   async function removeGroupProject(id) {
     const project = D.projects.find(item => item.id === id);
     if (!project || !window.desk.groupProjects) return;
-    A.toast('正在核对 VPS 上的群聊任务…');
+    removingName = project.name;
+    A.toast('正在核对 VPS 上的群聊任务…', true);
     const result = await window.desk.groupProjects.remove({ id, name: project.name, ...(project.serverProject && { workspace: project.serverProject }) });
     if (!result.ok) { if (!result.cancelled) window.alert('删除项目没有完成：' + result.error); return; }
     window.__group?.removeProject?.(id);
@@ -167,17 +168,34 @@
   // A deletion takes a while (it checks and cleans this computer and VPS2). Started from the ··· menu its progress
   // used to go to the closed workspace dialog, so nothing seemed to happen and a second click failed with
   // 「项目正在删除」. Say it is running, and ignore repeats until it is done.
+  // Deleting is locked for every project while one deletion runs (from the first check to the end) and for 15
+  // seconds after it, so a second project is never deleted in quick succession by mistake (2026-12-03: 「agentdesk」
+  // was deleted 17 seconds after the test project).
   const removing = new Set();
+  const COOLDOWN = 15000;
+  let lockedUntil = 0;
+  const deleteLocked = () => removing.size > 0 || Date.now() < lockedUntil;
+  function lockText() {
+    if (removing.size) return '正在删除另一个项目，完成前不能再删';
+    return `刚删完一个项目，${Math.ceil((lockedUntil - Date.now()) / 1000)} 秒后才能再删`;
+  }
   async function removeProject(id) {
-    if (removing.has(id)) { A.toast('正在删除这个项目，请稍候…'); return; }
+    if (deleteLocked()) { A.toast(lockText()); return; }
     removing.add(id);
-    try { return await removeProjectOnce(id); } finally { removing.delete(id); }
+    try { return await removeProjectOnce(id); } finally {
+      removing.delete(id);
+      lockedUntil = Date.now() + COOLDOWN;
+    }
   }
   // Progress from the main process while a deletion runs: one line in the dialog and a toast that stays.
   let removingName = '';
-  api?.onRemoveProgress?.(({ text, step, steps }) => {
+  api?.onRemoveProgress?.(({ text, step, steps, seconds, stepSeconds, confirmed = true }) => {
     if (!text) return;
-    const line = (step && steps ? `第 ${step}/${steps} 步 · ` : '') + text + (step === steps ? '' : '…');
+    // Until 「删除全部数据」 is pressed only the checks run (nothing is removed): no toast then, just the status line.
+    if (!confirmed) { status.textContent = '删除前核对（还没删除任何东西）：' + text + '…'; return; }
+    const done = step === steps;
+    const line = (step && steps ? `第 ${step}/${steps} 步 · ` : '') + text + (done ? '' : '…') +
+      (!done && stepSeconds >= 3 ? `（这一步 ${stepSeconds} 秒）` : '') + (seconds ? ` · 共 ${seconds} 秒` : '');
     status.textContent = line;
     A.toast(`正在删除「${removingName}」：${line}`, step !== steps);
   });
@@ -186,9 +204,12 @@
     const project = snapshot?.projects.find(item => item.id === id);
     if (!project) return;
     removingName = project.name;
-    status.textContent = '正在核对删除范围，确认后清理本机与 VPS 数据…';
-    A.toast(`正在删除「${project.name}」：核对并清理本机与 VPS 数据…`, true);
-    const result = await api.remove(id);
+    status.textContent = '正在核对删除范围（确认前不会删除任何东西）…';
+    // The slot (e.g. mac-5) is emptied on VPS2 only when no other project here uses it.
+    const releaseWorkspace = Boolean(project.orchestratorWorkspace) &&
+      !D.projects.some(item => item.id !== id && item.serverProject === project.orchestratorWorkspace) &&
+      !snapshot.projects.some(item => item.id !== id && item.orchestratorWorkspace === project.orchestratorWorkspace);
+    const result = await api.remove(id, { releaseWorkspace });
     if (!result.ok) {
       status.textContent = result.cancelled ? '' : result.error;
       A.toast(result.cancelled ? '已取消删除。' : '删除项目没有完成。');
@@ -214,8 +235,19 @@
   remove.className = 'danger';
   remove.textContent = '删除项目…';
   menu.append(changeFolder, remove);
+  // While the menu is open the lock text counts down every second and the item comes back by itself at 0.
+  let lockTimer = null;
+  function showLock() {
+    const locked = deleteLocked();
+    remove.disabled = locked;
+    remove.textContent = locked ? '删除项目（' + lockText() + '）' : '删除项目…';
+    if (!locked || menu.hidden) { clearInterval(lockTimer); lockTimer = null; }
+  }
   function prepareMenu(id) {
     menu.dataset.project = id;
+    clearInterval(lockTimer);
+    showLock();
+    if (deleteLocked()) lockTimer = setInterval(showLock, 250);
     changeFolder.hidden = snapshot?.projects.find(project => project.id === id)?.kind !== 'local';
   }
   document.body.append(menu);

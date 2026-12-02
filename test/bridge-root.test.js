@@ -75,7 +75,7 @@ test('main.js re-aims the Bridge after a project change and at start; the window
   assert.match(main, /if \(stopBridge && localBridgeSettings\) \{[\s\S]*?localBridgeSettings\.workspaces\[name\]\.root = saved\.workspaces\[name\]\.root;/);
   assert.doesNotMatch(main.slice(main.indexOf('async function syncBridgeRoots'), main.indexOf('async function loadAppConfig')), /startOrchestratorBridge\(\)/);
   assert.match(projects, /if \(result\.bridgeWarning\) window\.alert\(result\.bridgeWarning\);/);
-  assert.match(projects, /if \(removing\.has\(id\)\) \{ A\.toast\('正在删除这个项目，请稍候…'\); return; \}/);
+  assert.match(projects, /if \(deleteLocked\(\)\) \{ A\.toast\(lockText\(\)\); return; \}/);
 });
 
 test('on a Mac without agentCommandsFile the Bridge file is found where the installer put it', () => {

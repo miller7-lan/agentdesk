@@ -67,7 +67,7 @@ contextBridge.exposeInMainWorld('desk', {
     add: (project) => ipcRenderer.invoke('projects:add', project),
     pickFolder: () => ipcRenderer.invoke('projects:pickFolder'),
     update: (project) => ipcRenderer.invoke('projects:update', project),
-    remove: (id) => ipcRenderer.invoke('projects:remove', { id }),
+    remove: (id, options = {}) => ipcRenderer.invoke('projects:remove', { id, releaseWorkspace: options.releaseWorkspace === true }),
     select: (id) => ipcRenderer.invoke('projects:select', { id }),
     initialCommit: (id) => ipcRenderer.invoke('projects:initialCommit', { id }),
     onChanged: on('projects:changed'),

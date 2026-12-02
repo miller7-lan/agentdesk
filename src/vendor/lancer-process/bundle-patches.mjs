@@ -34,6 +34,31 @@ export const PATCHES = [
   // Their messages from every line join in at their time.
   ['.flatMap(o=>A.messages[o.lane]?.find(r=>r.eventId===o.id)??[]);',
     '.flatMap(o=>A.messages[o.lane]?.find(r=>r.eventId===o.id)??[]).concat(Object.values(A.messages).flat().filter(r=>r.kind==="user"&&r.time<=e.time)).sort((o,r)=>o.time-r.time);'],
+  // Member reel (0.10.0): the chips in the title bar called onSelectModel, which nothing provides, so a click did
+  // nothing. A click now opens that member's line (← / → are handled in lancer-shell.js).
+  ['onClick:()=>e.onSelectModel?.(c)',
+    'onClick:()=>{let L=o.lanes.find(x=>x.relay?.includes(c)||x.id===c);e.onSelectModel?e.onSelectModel(c):L&&e.onSelectLane(L.id)}'],
+  // Reel speed (0.10.0): the chips eased 8.5 % of the way per frame (about a second to settle); 25 % settles in ~0.3 s.
+  ['s.current+=(a-s.current)*.085', 's.current+=(a-s.current)*.25'],
+  // The chip lit up followed the last actor *inside* the chosen line (a lead handover in Codex's line lit 组长), so
+  // ← / → stepped from the wrong chip and kept choosing the same line. With one line chosen, its member is lit.
+  ['function zH({state:A,actions:e,headerActions:t,modelReel:n}){let o=_e(),r=sw(o,A),',
+    'function zH({state:A,actions:e,headerActions:t,modelReel:n}){let o=_e(),r=(A.lane!=="all"&&o.lanes.find(x=>x.id===A.lane)?.relay?.[0])||sw(o,A),'],
+  // Legend (0.10.0): AgentDesk never emits 跨线引用 (xref) nodes; it was legend-only.
+  // (A removal leaves a marker: the replacement must not already occur in the bundle, or patchBundle sees it as done.)
+  ['["wait",j("lancer.trajectory.wait")],["xref",j("lancer.trajectory.xref")],', '["wait",j("lancer.trajectory.wait")],/*agentdesk:no-xref*/'],
+  // 任务完成 (0.10.0): the lead's passing acceptance — the task is done — gets its own mark, a gold disc with a white
+  // star, so the end of a task stands out from the many 审查通过 shields (lanes.js gives it kind "done").
+  ['case"review":return(0,yA.jsx)("span",{className:"gs",',
+    'case"done":return(0,yA.jsx)("span",{className:"gs gs-done",children:(0,yA.jsxs)("svg",{viewBox:"0 0 14 14",children:[(0,yA.jsx)("circle",{cx:"7",cy:"7",r:"6.5",fill:"#E8A317"}),(0,yA.jsx)("path",{d:"M7.00 3.00 L8.12 5.76 L11.09 5.97 L8.81 7.89 L9.53 10.78 L7.00 9.20 L4.47 10.78 L5.19 7.89 L2.91 5.97 L5.88 5.76 Z",fill:"#fff"})]})});case"review":return(0,yA.jsx)("span",{className:"gs",'],
+  ['review:"审查通过",rework:"要求返工",', 'review:"审查通过",rework:"要求返工",done:"任务完成",'],
+  ['["rework","要求返工"],', '["rework","要求返工"],["done","任务完成"],'],
+  // 模型切换 (0.10.0): on the graph the node shows the AI that took over (switchTo from lanes.js); the legend has no
+  // member and fell back to Grok's avatar, reading as 「Grok」, so it gets a neutral ⇄.
+  ['case"switch":return(0,yA.jsx)("span",{className:"gw",children:(0,yA.jsx)(nn,{actor:A.actor})})',
+    'case"switch":return A.actor?(0,yA.jsx)("span",{className:"gw",children:(0,yA.jsx)(nn,{actor:A.switchTo??A.actor})}):(0,yA.jsx)("span",{className:"gw gw-swap",children:(0,yA.jsx)("svg",{viewBox:"0 0 14 14",width:"14",height:"14",children:(0,yA.jsx)("path",{d:"M2.5 5 H11 M8.5 2.5 L11 5 L8.5 7.5 M11.5 9 H3 M5.5 6.5 L3 9 L5.5 11.5",fill:"none",stroke:"var(--lc, currentColor)",strokeWidth:"1.5",strokeLinecap:"round",strokeLinejoin:"round"})})})'],
+  // The legend draws every glyph as if Grok made it (actor:"grok"); 模型切换 shows a member, so it gets none there.
+  ['(Pa,{event:{kind:e==="test-fail"?"test":e,actor:"grok",', '(Pa,{event:{kind:e==="test-fail"?"test":e,actor:e==="switch"?"":"grok",'],
 ];
 
 export function patchBundle(file) {

@@ -621,7 +621,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
   let relaySkipUntil = 0;
   const control = config.controlSocket && unixServer(config.controlSocket, (socket) => {
     const wire = new Lines(socket);
-    wire.once('frame', async ({ operation, taskId, prompt, provider, model, route, revision, reply, mode, project, replyTo, via, tags, reviewOf, stepId, artifact, offset, attachments, after, group, leadEffort, leadModel, approval, editMode, autoHandover, stop, role, effort, models, grant, routeOrder, action, reason, source, fixId, backupId, update, taskIds, workspace: requestedWorkspace }) => {
+    wire.once('frame', async ({ operation, taskId, prompt, provider, model, route, revision, reply, mode, project, replyTo, via, tags, reviewOf, stepId, artifact, offset, attachments, after, group, leadEffort, leadModel, approval, editMode, autoHandover, stop, role, effort, models, grant, routeOrder, action, reason, source, fixId, backupId, update, taskIds, preserveRepository, releaseWorkspace, workspace: requestedWorkspace }) => {
       try {
         if (operation === 'attachment_state') {
           wire.send({ ok: true, value: config.stateDir });
@@ -659,7 +659,7 @@ function startBridge({ config, desktop, recycle, spawnSsh, log = console.error }
         if (!channel || (['submit', 'start_plan', 'broadcast'].includes(operation) && !value[active])) throw new Error('bridge_offline');
         const kind = operation === 'submit' ? 'task.request' : 'task.status';
         const body = { operation, route, revision, reply, project, after, stepId, artifact, action, reason, source,
-          ...(operation === 'project_delete' && { group }),
+          ...(operation === 'project_delete' && { group, preserveRepository: preserveRepository === true, releaseWorkspace: releaseWorkspace === true }),
           ...(operation === 'task_artifacts' && offset !== undefined && { offset }),
           ...(operation === 'handover_choose' && { stop, role, model, effort }),
           ...(operation === 'set_step_models' && { models }),

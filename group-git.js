@@ -141,8 +141,25 @@ async function mergeTrees(top, base, ours, theirs) {
   const { code, stdout } = await git(top, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', '--merge-base=' + base, ours, theirs], { allowFail: true });
   const parts = stdout.split('\0');
   if (code === 0) return { tree: parts[0].trim() };
-  if (code === 1) return { conflicts: [...new Set(parts.slice(1).filter(Boolean))] };
+  if (code === 1) return { conflicts: [...new Set(parts.slice(1).filter(Boolean))], tree: parts[0].trim() };
   throw new Error('git_merge_tree_failed');
+}
+
+// 「用 AI 的版本覆盖」: the merged tree with every conflicted path taken as the AI left it (or removed, when the AI
+// removed it). Paths without a conflict keep the normal three-way result. Built in a throwaway index.
+async function preferTheirs(top, tree, theirs, paths) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-force-'));
+  try {
+    const env = { GIT_INDEX_FILE: path.join(dir, 'index') };
+    await git(top, ['read-tree', tree], { env });
+    for (const file of paths) {
+      const entry = (await git(top, ['ls-tree', '-z', theirs, '--', file])).split('\0')[0];
+      const match = /^(\d+) blob ([0-9a-f]+)\t/.exec(entry || '');
+      await git(top, ['update-index', '--force-remove', '--', file], { env, allowFail: true });
+      if (match) await git(top, ['update-index', '--add', '--cacheinfo', `${match[1]},${match[2]},${file}`], { env });
+    }
+    return (await git(top, ['write-tree'], { env })).trim();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
 
 // ---- §4.1 checks on what the AI changed (start → result), before it reaches the person's folder ----
@@ -295,7 +312,7 @@ async function checkedOutElsewhere(top, ref) {
   return (await git(top, ['worktree', 'list', '--porcelain', '-z'])).split('\0').includes('branch ' + ref);
 }
 
-async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
+async function mergeBack(root, { taskId, title, body = '', branch, bundle, preferAi = false }) {
   checkTask(taskId);
   const top = await topLevel(root);
   if (await busyState(top)) return { ok: false, error: 'repository_busy' };
@@ -322,7 +339,9 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   }
   const checked = await inspectResult(top, start, result);
   const merged = await mergeTrees(top, start, save, checked.clean);
-  if (merged.conflicts) return { ok: false, error: 'merge_conflict', conflicts: merged.conflicts.slice(0, 50) };
+  const overwritten = merged.conflicts && preferAi ? merged.conflicts : [];
+  if (overwritten.length) merged.tree = await preferTheirs(top, merged.tree, checked.clean, overwritten);
+  else if (merged.conflicts) return { ok: false, error: 'merge_conflict', conflicts: merged.conflicts.slice(0, 50) };
   if (merged.tree === (await git(top, ['rev-parse', save + '^{tree}'])).trim()) return { ok: false, error: 'nothing_to_merge' };
   const message = `AgentDesk：${title}\n\n${String(body).trim()}\n`.replace(/\n{3,}$/, '\n');
   const commit = await commitTree(top, merged.tree, [save], message, { identity: await personIdentity(top) });
@@ -345,7 +364,7 @@ async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
   if (indexTree) refs.push(`update refs/agentdesk/index/${taskId} ${indexTree}`);
   else refs.push(`delete refs/agentdesk/index/${taskId}`);
   await git(top, ['update-ref', '--stdin'], { input: refs.join('\n') + '\n' });
-  return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped,
+  return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped, overwritten: overwritten.slice(0, 50),
     files: checked.files.slice(0, 500), fileCount: checked.files.length, links: checked.links, secrets: checked.secrets, sensitive: checked.sensitive };
 }
 

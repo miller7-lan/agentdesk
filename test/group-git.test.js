@@ -217,3 +217,23 @@ test('merge protects an ignored file, a checked-out sibling and the pre-merge in
   assert.equal((await G.mergeBack(root, opts)).error, 'branch_in_use');
   assert.equal(run(root, 'rev-parse', 'main'), head);
 });
+
+test('「用 AI 的版本覆盖」: conflicted files take the AI version, other files still merge, the person\'s version is the save point', async () => {
+  const root = project();
+  await G.startSnapshot(root, 'f1');
+  const bundle = path.join(os.tmpdir(), `gg-f-${process.pid}.bundle`);
+  await G.bundleStart(root, 'f1', bundle, { full: true });
+  const result = sandbox(bundle, 'f1', (work) => { write(work, 'a.txt', 'one\nAI\nthree\n'); write(work, 'new.txt', 'ai file\n'); });
+  write(root, 'a.txt', 'one\nPERSON\nthree\n');
+  write(root, 'b.txt', 'person b\n');
+  const plain = await G.mergeBack(root, { taskId: 'f1', title: 'x', branch: 'main', bundle: result });
+  assert.equal(plain.error, 'merge_conflict');
+  assert.deepEqual(plain.conflicts, ['a.txt']);
+  const forced = await G.mergeBack(root, { taskId: 'f1', title: 'x', branch: 'main', bundle: result, preferAi: true });
+  assert.equal(forced.ok, true);
+  assert.deepEqual(forced.overwritten, ['a.txt']);
+  assert.equal(read(root, 'a.txt'), 'one\nAI\nthree\n');
+  assert.equal(read(root, 'new.txt'), 'ai file\n');
+  assert.equal(read(root, 'b.txt'), 'person b\n');
+  assert.equal(run(root, 'show', forced.savePoint + ':a.txt'), 'one\nPERSON\nthree');
+});

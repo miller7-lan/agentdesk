@@ -591,6 +591,9 @@ button.lane-node { cursor: pointer; }
 .lg-review svg { width: 13px; height: 14px; }
 .lg-review path:first-child { fill: var(--lane, var(--ok)); }
 .lg-review.fail path:first-child { fill: var(--danger); }
+.lg-done svg { width: 14px; height: 14px; }
+.lg-done circle { fill: #E8A317; }
+.lg-done path { fill: #fff; }
 .lg-review .tick { fill: none; stroke: #fff; stroke-width: 1.5; }
 .lt-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 8px 2px 0; border-top: 1px solid var(--border); color: var(--muted); }
 .lt-legend b { width: 100%; font-weight: 600; color: var(--faint); font-size: 10.5px; }
@@ -1179,3 +1182,14 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 .lt-wrap { display: inline-flex; align-items: center; gap: 5px; flex: none; vertical-align: middle; }
 .lt-logo { width: 14px; height: 14px; flex: none; display: block; object-fit: contain; }
 .tg-logo { width: 16px; height: 16px; align-self: center; margin-right: -2px; }
+
+/* 0.10.0: status strip above the group composer (what the task is doing, offline, catch-up after reconnecting). */
+.group-status { display: grid; gap: 6px; margin: 0 0 8px; font-size: 12px; line-height: 1.5; }
+.group-status .gs-line { padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--accent, #4f8cff) 10%, transparent); color: var(--text); }
+.group-status .gs-line b { margin-right: 4px; }
+.group-status .gs-offline { background: color-mix(in srgb, var(--warn, #d9822b) 16%, transparent); }
+.group-status .gs-catchup { padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--accent, #4f8cff) 35%, transparent); }
+.group-status .gs-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.group-status ol { margin: 6px 0 0; padding-left: 0; list-style: none; display: grid; gap: 2px; }
+.group-status ol time { display: inline-block; min-width: 44px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.group-status p { margin: 4px 0 0; color: var(--muted); }
