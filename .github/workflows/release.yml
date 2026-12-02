@@ -304,10 +304,19 @@ jobs:
           printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
           printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
           NOTES=$(node scripts/changelog-notes.js "$VERSION")
-          node scripts/client-update-upload.js --version "$VERSION" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
-            --signed "$SIGNED" --notes "$NOTES" --artifact win:x64:dist-win --artifact mac:arm64:dist-mac \
-            | ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-                -o StrictHostKeyChecking=yes -o BatchMode=yes -p "${PORT:-22}" "$TARGET" > "$RUNNER_TEMP/result.json"
+          # VPS2's sshd is busy with scanners (MaxStartups drops); a dropped connection is retried instead of failing
+          # the release (2026-12-02: 0.9.3 and 0.9.6 uploads closed after 60 s and needed a manual rerun).
+          for attempt in 1 2 3 4; do
+            if node scripts/client-update-upload.js --version "$VERSION" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
+                --signed "$SIGNED" --notes "$NOTES" --artifact win:x64:dist-win --artifact mac:arm64:dist-mac \
+                | ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+                    -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 \
+                    -o ServerAliveCountMax=4 -p "${PORT:-22}" "$TARGET" > "$RUNNER_TEMP/result.json" \
+                && [ -s "$RUNNER_TEMP/result.json" ]; then break; fi
+            [ "$attempt" = 4 ] && { echo "::error::upload to VPS2 failed 4 times"; exit 1; }
+            echo "::warning::upload attempt $attempt failed; retrying in $((attempt * 20)) s"
+            sleep $((attempt * 20))
+          done
           node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(JSON.stringify(r));process.exit(r.ok?0:1)" "$RUNNER_TEMP/result.json"
           rm -f "$RUNNER_TEMP/key"
 
