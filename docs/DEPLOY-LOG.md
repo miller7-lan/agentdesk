@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 22:10（北京时间）· 0.9.5 群聊详情滚动不再弹回
+
+- 起因：Mac 截屏 21.51.18，「群聊详情」向下滚动会卡回顶部。CDP 实测：#panelBody 设 scrollTop=300，1 秒内归 0；MutationObserver 看到包含 #panel 的 .adn-tool 每 1–2 秒被重新插入一次（Lancer 的 Cg 插槽 div 重建后 appendChild 把节点搬过去，搬动会清零滚动）。
+- 修复：`vendor/lancer-process/bundle-patches.mjs` 给 Cg 的 appendChild 前后保存/还原节点及 .panel-body 等滚动容器的 scrollTop/scrollLeft。插槽为什么每秒重建未追查（后续可查 e8 的 key/条件渲染）。
+- 验证：npm test 747 通过 0 失败；装到 Mac 后用 CDP 重复同一测量。
+- 回滚：重装 0.9.4。
+
 ## 2026-12-02 21:50（北京时间）· 0.9.4 断网后接着做（主控已部署）+ 泳道标题修正
 
 - 起因：用户要求「重新连上网，他能继续本机进行，和没断网效果一样」。之前断网时 local_shell_run 返回 `ssh:<设备>_unavailable`，成员只能凭旧记录给结论（验收用了旧的测试结果）。

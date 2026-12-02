@@ -18,6 +18,11 @@ export const PATCHES = [
   // line. lancer-shell.js sets `html` (AgentDesk's escaping md() renderer) and the bubble uses it when present.
   ['(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})',
     'A.html&&!A.nativeBody?(0,J.jsx)("div",{className:"tx tx-md",dangerouslySetInnerHTML:{__html:A.html}}):(0,J.jsx)("div",{className:"tx",children:A.nativeBody??A.text})'],
+  // Scroll (0.9.4): the slot div can be recreated while the app's own node (群聊详情 panel, conversation) stays the same,
+  // and moving a node to a new parent resets every scroll position inside it, so 群聊详情 jumped back to the top about
+  // once a second (screenshot 21.51.18). Keep the scroll positions across the move.
+  ['A.parentElement!==t.current&&t.current.appendChild(A)',
+    'A.parentElement!==t.current&&(()=>{let k=[A,...A.querySelectorAll(".panel-body,[data-agentdesk-scroll],.flow-viewport,.process-tree-viewport,.tl,.timeline,pre")].filter(x=>x.scrollTop||x.scrollLeft).map(x=>[x,x.scrollTop,x.scrollLeft]);t.current.appendChild(A);for(let[x,y,z]of k)x.scrollTop=y,x.scrollLeft=z})()'],
 ];
 
 export function patchBundle(file) {
