@@ -120,6 +120,7 @@
     } finally {
       loading = false;
       loadedAt = Date.now();
+      try { window.dispatchEvent(new CustomEvent('agentdesk:quota')); } catch {}
       render();
       renderMini();
     }

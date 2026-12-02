@@ -454,6 +454,9 @@
         kind = reassigned[3] === 'auth' ? 'error' : 'retry';
         label = '改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
         summary = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' }[reassigned[3]];
+        const handoff = (step.handoffs || []).find((item) => item.from === reassigned[1] && item.to === reassigned[2]);
+        const handedFiles = handoff && (handoff.files?.length || handoff.fileCount || 0);
+        if (handoff && summary) summary += handedFiles ? '，已把进度交接（' + handedFiles + ' 个改动文件）' : '，已把进度交接';
       } else if (handed) {
         role = handed[1]; model = handed[2]; kind = 'retry'; label = '换模型 → ' + handed[4];
         summary = (memberName?.(handed[3]) || handed[3]) + ' 接手';

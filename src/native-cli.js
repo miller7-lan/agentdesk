@@ -357,6 +357,14 @@
   }
 
   // ---------- rendering ----------
+  // 0.9.0 额度接力：当前 AI 额度用完时提醒一次（每个单聊 30 分钟内最多一次），点「转交」交给剩余额度最多的 AI。
+  const exhaustedAt = new Map();
+  function exhaustedNotice(conv, used) {
+    if (used < 100 || Date.now() - (exhaustedAt.get(conv.chatId) || 0) < 30 * 60_000) return;
+    exhaustedAt.set(conv.chatId, Date.now());
+    A.toast(`${CLI_NAMES[conv.provider] || conv.provider} 的额度已用完。点右上角「转交」，交给剩余额度最多的 AI 接着做（不消耗原 AI 额度）。`, true);
+  }
+  window.addEventListener('agentdesk:quota', () => { if (conversation()) render(); });
   function render() {
     const conv = conversation();
     view.hidden = !shown;
@@ -384,7 +392,9 @@
     receiptBtn.textContent = ack ? '已确认收到' : '查看交接状态';
     receiptBtn.classList.toggle('acked', Boolean(ack));
     receiptBtn.title = ack ? ackToastText(ack) : '检查目标 CLI 是否收到交接说明，未收到可重新发送';
-    $('#nativeCliHandoff').classList.toggle('primary', (window.__quotaView?.snapshot?.()?.quotas?.find(q=>q.provider === conv.provider)?.used || 0) >= 90);
+    const usedNow = window.__quotaView?.snapshot?.()?.quotas?.find(q=>q.provider === conv.provider)?.used || 0;
+    $('#nativeCliHandoff').classList.toggle('primary', usedNow >= 90);
+    exhaustedNotice(conv, usedNow);
     $('#nativeCliUpload').disabled = state !== 'ready';
     const cover = $('#nativeCliCover');
     const card = {

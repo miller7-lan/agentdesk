@@ -19,6 +19,7 @@ const { teamAdapter } = require('./team');
 const { cleanup, retention, historyCandidates, referencedIds, archiveHistory, auditLine } = require('./cleanup');
 const { taskPatch, taskOutput, MAX_PATCH } = require('./task-output');
 const { stepActivity, commandProgress } = require('./activity');
+const { buildHandoff, readLogTail } = require('./step-handoff');
 const { hostResources } = require('./host-resources');
 const { buildAcceptanceBrief, buildTriageBrief, buildLeadBrief, compactProject, clip } = require('./summary');
 const {
@@ -308,6 +309,7 @@ function publicTask(task) {
       attempts: step.attempts, dependsOn: step.dependsOn,
       ...(step.continuations && { continuations: step.continuations }),
       ...(step.deliveries?.length && { deliveryCount: step.deliveries.length }),
+      ...(step.handoffs?.length && { handoffs: step.handoffs.map(({ from, to, reason, at, files }) => ({ from, to, reason, at, fileCount: files?.length || 0 })) }),
       ...(step.verdict && { verdict: { verdict: step.verdict.verdict, summary: step.verdict.summary } }),
     })),
     ...(acceptance && { acceptance: {
@@ -486,6 +488,7 @@ class Scheduler {
     const history = this.groupConversation(task);
     if (history.length) prompt = 'Earlier conversation in this group (historical context):\n' +
       JSON.stringify(history) + '\n\nCurrent instruction:\n' + prompt;
+    const basePrompt = prompt;
     for (;;) {
       try {
         const result = await this.invoke(task, step, folder, signal, prompt);
@@ -506,6 +509,12 @@ class Scheduler {
           // Waiting applies only to capability steps; a CLI pinned by the caller still fails loudly.
           if (configured.length) throw new Error('executor_waiting:' + step.capability);
           throw error;
+        }
+        // 0.9.0 额度接力: tell the next CLI what the previous one already did in this working tree.
+        const handoff = await this.stepHandoff(task, step, folder, signal, step.role, next, reason).catch(() => null);
+        if (handoff) {
+          step.handoffs = [...(step.handoffs || []), handoff.record].slice(-MAX_REASSIGN - 2);
+          prompt = basePrompt + handoff.note;
         }
         this.save(task, task.state, `${step.id}:reassigned:${step.role}->${next}:${reason}`);
         step.role = next;
@@ -2114,6 +2123,14 @@ event(task, state, detail) {
     step.sessionRecovery = true;
     this.save(task, task.state, step.id + ':resuming_session');
     return true;
+  }
+
+  async stepHandoff(task, step, folder, signal, from, to, reason) {
+    const log = await readLogTail(path.join(this.config.stateDir, 'logs', task.id, step.id + '.log'));
+    const porcelain = step.write && folder
+      ? await git(folder, ['status', '--porcelain=v1', '--no-renames', '-z'], signal).catch(() => '') : '';
+    return buildHandoff({ from, to, reason, log, porcelain, write: step.write, chain: step.handoffs || [],
+      at: new Date(this.now()).toISOString() });
   }
 
   recoveryNote(step) {

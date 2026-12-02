@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 20:00（北京时间）· 0.9.0 额度接力（群聊步骤级交接 + 单聊额度用完提醒）
+
+- 起因：用户提出三个方向（持久化任务板 / 项目记忆 / 额度接力），对照代码后先补额度接力：群聊换成员时 `delete step.session`，接手的 CLI 不知道前一个做到哪，从头重做。
+- 服务器：新增 `orchestrator/step-handoff.js`（读步骤日志尾部 512 KB，用 activity.js 解析出命令/结果、改动文件、报错、最后一段话，加上工作区 git status，脱敏后拼成 ≤6000 字的交接说明，不调用模型）；`scheduler.js` `execute()` 撞额度/登录失效换人时生成交接说明附在原提示后，记录到 `step.handoffs`，公开快照只给 from/to/reason/at/fileCount。
+- 客户端：`src/lanes.js` 改派节点显示「已把进度交接（N 个改动文件）」；`src/quota-view.js` 每次读到额度发 `agentdesk:quota` 事件；`src/native-cli.js` 当前 AI 额度 ≥100% 时提醒一次（每单聊 30 分钟内最多一次）点「转交」。
+- 验证：新增 test/step-handoff.test.js（真实 git 工作区：codex 改文件后报额度用尽 → antigravity 收到含改动路径、命令、失败输出的交接说明；密钥脱敏；长度上限）；全量 752 项 0 失败。
+- VPS2：复制 scheduler.js、step-handoff.js 到 /opt/agentdesk-orchestrator（备份 scheduler.js.bak-20261202-handoff），部署前确认没有进行中的群聊任务，重启 agentdesk-orchestrator 并拉起 agentdesk-home-mount。回滚：还原备份、删 step-handoff.js、重启。
+
 ## 2026-12-02 19:35（北京时间）· 0.8.19 群聊信息分层（成员汇报卡片、过程折叠、真实命令）与 GitTree 节点修正
 
 - 起因：Mac 截屏 19.16.05（0.8.17 Grok 派遣记录）——组长返工派遣是一整段英文模板加冒号拼接的发现，命令只显示 `group_shell` ×7。用户定：隐藏内部编号和工具名；结果由成员按格式交汇报；过程默认折叠；派遣记录和群聊主时间线都改；返工节点单独样式。
