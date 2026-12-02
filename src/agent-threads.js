@@ -188,6 +188,36 @@ window.__agentThreadsReady = (async () => {
     return item;
   }
 
+  // The group task's own ending in one sentence, from the lead's acceptance or answer.
+  function taskOutcome(task) {
+    if (!taskTerminal.has(task.state)) return '';
+    const said = String(task.acceptance?.summary || task.answer || '').replace(/\s+/g, ' ').trim().slice(0, 400);
+    const head = task.state === 'completed' ? (task.acceptance ? '组长验收通过' : '群聊任务已完成')
+      : task.state === 'failed' ? '群聊任务没有完成' : '群聊任务已停止';
+    return said ? head + '：' + said : head + '。';
+  }
+
+  // The closing note under the last record once nothing here is still running: what each step ended as and how
+  // the group task came out, so the conversation does not stop at a failure line that a later retry made good.
+  function closingSummary(s) {
+    const steps = s.items.filter((it) => it.t === 'dispatch-step' && it.snap && !['queued', 'skipped'].includes(it.snap.state));
+    if (!steps.length || threadStatus(s) === 'running') return '';
+    const line = (it) => {
+      const snap = it.snap;
+      const what = capabilities[snap.capability] || (snap.write ? '修改' : '这一步');
+      const ended = snap.state === 'switched'
+        ? '换到 ' + (snap.switchedTo || '另一个模型') + (snap.finalState === 'completed' ? ' 后完成' : snap.finalState === 'failed' ? ' 后仍未完成' : ' 继续')
+        : snap.state === 'replaced' ? '改派给 ' + (snap.replacedByModel || '新的模型')
+        : snap.state === 'running' && taskTerminal.has(snap.taskState) ? '已中断'
+        : stepStates[snap.state] || snap.state;
+      const ok = snap.state === 'completed' || snap.finalState === 'completed';
+      return `<li data-ok="${ok}">${esc(what)} · ${esc(ended)}${snap.files ? ' · ' + snap.files + ' 个文件' : ''}</li>`;
+    };
+    const outcomes = [...new Set(steps.map((it) => it.snap.outcome).filter(Boolean))];
+    return `<div class="dispatch-summary"><b>阶段总结</b><ul>${steps.map(line).join('')}</ul>
+      ${outcomes.map((text) => `<p>${esc(text)}</p>`).join('')}</div>`;
+  }
+
   const transferReason = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' };
   function previousDispatches(task, step) {
     const old = [...(step.history || [])];
@@ -226,7 +256,8 @@ window.__agentThreadsReady = (async () => {
         const prior = previous.findLast((entry) => entry.role === other.provider && (entry.model || '') === (other.model || ''));
         if (prior || other.provider !== step.role || (other.model && other.model !== step.model)) {
           const snap = { brief: step.brief, ...(old.snap || {}), state: 'switched', switchedTo: step.model ? modelName(step.model) : '默认模型',
-            switchedRole: step.role, error: prior?.error || old.snap?.error };
+            switchedRole: step.role, error: prior?.error || old.snap?.error,
+            finalState: step.state, taskState: task.state, outcome: taskOutcome(task) };
           if (JSON.stringify(old.snap) !== JSON.stringify(snap)) {
             old.snap = snap;
             other.status = threadStatus(other);
@@ -248,7 +279,7 @@ window.__agentThreadsReady = (async () => {
         brief: step.brief, output: step.output, error: step.error, files: step.paths?.length || 0,
         verdict: step.verdict?.summary, taskState: task.state, detail: String(task.detail || '').split(':')[0],
         replacedByStep: replacement?.id, replacedByModel: replacement ? modelName(replacement.model) : '',
-        guidance: step.guidance || [],
+        guidance: step.guidance || [], outcome: taskOutcome(task),
       };
       if (JSON.stringify(snap) !== JSON.stringify(item.snap)) {
         item.snap = snap;
@@ -472,6 +503,7 @@ window.__agentThreadsReady = (async () => {
       ${work}
       ${extra}
       ${handedBack ? `<div class="dispatch-back" data-state="${esc(snap.state)}">${esc(handedBack)}</div>` : ''}
+      ${s && it === s.items.findLast((other) => other.t === 'dispatch-step') ? closingSummary(s) : ''}
       <div class="task-actions dispatch-actions">
         <button class="btn" type="button" data-dispatch-action="log" data-dispatch-index="${index}">原始日志</button>
         ${patches ? `<button class="btn" type="button" data-dispatch-action="diff" data-dispatch-index="${index}">查看补丁</button>` : ''}
@@ -544,7 +576,7 @@ window.__agentThreadsReady = (async () => {
     if (dispatched) {
       $('#threadBannerText').textContent = target
         ? `组长在群聊派给 ${P.names[s.provider]} 的工作。可以在下面给它指导方向，它会按你的话接着做，完成后结果回到群聊。`
-        : `组长在群聊派给 ${P.names[s.provider]} 的工作，目前没有进行中的步骤。`;
+        : `组长在群聊派给 ${P.names[s.provider]} 的工作已结束，总结在最后一条记录下面。`;
       $('#threadBannerNew').textContent = `新建 ${P.names[s.provider]} 单聊`;
       $('#input').placeholder = target ? `告诉 ${P.names[s.provider]} 该往哪个方向做（它会停下当前这一轮，带着你的话继续）…`
         : `这里的步骤都已结束。要追加要求，回群聊找组长，或新建单聊。`;

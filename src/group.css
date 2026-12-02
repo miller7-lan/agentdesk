@@ -755,6 +755,11 @@ button.lane-node { cursor: pointer; }
 .dispatch-back { align-self: center; padding: 4px 12px; border-radius: 12px; background: var(--hover); color: var(--muted); font-size: 12px; }
 .dispatch-back[data-state="completed"] { background: color-mix(in srgb, var(--ok, #16835e) 12%, transparent); color: var(--ok, #16835e); }
 .dispatch-back[data-state="failed"] { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
+.dispatch-summary { margin: 8px 0 4px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--hover); font-size: 13px; }
+.dispatch-summary b { display: block; margin-bottom: 4px; }
+.dispatch-summary ul { margin: 0 0 4px; padding-left: 18px; }
+.dispatch-summary li[data-ok="true"] { color: var(--ok, #16835e); }
+.dispatch-summary p { margin: 4px 0 0; color: var(--text, inherit); }
 .dispatch-step.chat.failed-record .dispatch-state { background: var(--danger-soft); color: var(--danger); }
 .dispatch-step.chat.failed-record .dispatch-back { background: color-mix(in srgb, var(--danger) 12%, transparent); color: var(--danger); }
 .dispatch-step.chat.failed-record .dispatch-meta { color: color-mix(in srgb, var(--danger) 70%, var(--muted)); }

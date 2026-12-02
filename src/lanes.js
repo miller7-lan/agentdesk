@@ -165,6 +165,13 @@
   STEP_STATE.waiting_choice = '等你选接手';
   STEP_STATE.waiting_permission = '等你批权限';
   const TERMINAL = new Set(['completed', 'failed', 'cancelled']);
+  // "返工 1 次 · 重试 2 次": what a lane went through before it came right, counted from its recovered failures.
+  function recoveredNote(nodes) {
+    const made = nodes.filter((node) => node.fail && node.recovered);
+    const rework = made.filter((node) => node.rework).length;
+    const retry = made.length - rework;
+    return [rework ? '返工 ' + rework + ' 次' : '', retry ? '重试 ' + retry + ' 次' : ''].filter(Boolean).join(' · ');
+  }
   // A failed step stays on the graph even after the lead handed it to someone else: its error is the record of
   // what went wrong, and the node must stay red instead of fading into a neutral "已改派".
   const failedRecord = (step, state) => state === 'failed' || (state === 'replaced' && Boolean(step.error || step.history?.length));
@@ -271,7 +278,7 @@
         dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
         kind: failed ? 'error' : step.capability === 'review' || step.capability === 'accept' ? 'review'
           : step.capability === 'triage' ? 'retry' : state === 'completed' ? 'commit' : 'start',
-        meta, summary, at: (finished ? ended : started) || started || 0, fail: failed,
+        meta, summary, at: (finished ? ended : started) || started || 0, fail: failed, rework: failed && !failedRecord(step, state),
         flight: !failed && ['completed', 'accepted'].includes(state) });
     }
 
@@ -328,7 +335,7 @@
         kind = 'retry'; label = detail === 'resuming_session' ? '尝试续跑原会话' : '续跑 ' + detail.split(':')[1];
       } else if (reassigned) {
         role = reassigned[1]; model = call?.model || plannedById.get(step.id)?.model || '';
-        kind = reassigned[3] === 'busy' ? 'retry' : 'error';
+        kind = reassigned[3] === 'auth' ? 'error' : 'retry';
         label = '改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
         summary = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' }[reassigned[3]];
       } else if (handed) {
@@ -347,7 +354,7 @@
       const verdict = task.acceptance.verdict;
       const ok = ['accept', 'pass', 'accept_with_risk'].includes(verdict);
       add({ role: 'claude', kind: 'review', label: '验收', stepId: 'accept', model: steps.find((step) => step.capability === 'accept')?.model || '',
-        state: ok ? 'completed' : 'failed', fail: !ok, meta: VERDICT[verdict] || '', at: 0,
+        state: ok ? 'completed' : 'failed', fail: !ok, rework: !ok, meta: VERDICT[verdict] || '', at: 0,
         summary: String(task.acceptance.summary || '').replace(/\s+/g, ' ').slice(0, 220) });
     }
     if (task.testResult) {
@@ -369,19 +376,29 @@
       add({ role: 'claude', kind: 'retry', label: '组长诊断', detail: task.detail || '正在诊断失败原因', state: 'running' });
     }
 
+    // A failure that a later retry, model switch or rework made good stays on the graph as history, but it no
+    // longer decides the lane's status: a task the lead accepted is not "有失败".
+    const finishedOk = task.state === 'completed';
+    for (const node of nodes) {
+      if (!node.fail) continue;
+      const step = byId.get(node.stepId || node.historyStep);
+      node.recovered = finishedOk || Boolean(node.recordId && step && ['completed', 'accepted'].includes(step.state));
+    }
     const rank = (role) => { const index = ROLE_ORDER.indexOf(role); return index < 0 ? ROLE_ORDER.length : index; };
     const roles = [...new Set(nodes.map((node) => node.role))].sort((a, b) => rank(a) - rank(b));
     const lanes = roles.map((role) => {
       const mine = nodes.filter((node) => node.role === role);
       const models = [...new Set(mine.map((node) => node.model).filter(Boolean))];
       const done = mine.filter((node) => ['completed', 'accepted'].includes(node.state)).length;
-      const failed = mine.some((node) => node.fail);
+      const failed = mine.some((node) => node.fail && !node.recovered);
       const running = mine.some((node) => node.state === 'running' || node.state === 'waiting');
+      const note = recoveredNote(mine);
       return {
         id: role, role, name: memberName?.(role) || role, colour: colour?.(role) || 'var(--accent)',
-        models, model: models[0] || '', done, count: mine.length, running, failed,
+        models, model: models[0] || '', done, count: mine.length, running, failed, note,
         status: failed ? '有失败' : running ? (role === 'you' ? '等你' : '执行中')
-          : done === mine.length ? '完成' : TERMINAL.has(task.state) ? '已结束' : '排队',
+          : finishedOk || done === mine.filter((node) => !node.fail).length ? (note ? '完成 · ' + note : '完成')
+          : TERMINAL.has(task.state) ? '已结束' : '排队',
       };
     });
     return { task, lanes, nodes, checks };
@@ -624,5 +641,5 @@
     };
   }
 
-  window.AgentDeskLanes = { model, groupModel, gitTreeData, tree, groupTree, list, pipeline, KINDS, modelShort, STEP_STATE };
+  window.AgentDeskLanes = { model, recoveredNote, groupModel, gitTreeData, tree, groupTree, list, pipeline, KINDS, modelShort, STEP_STATE };
 })();

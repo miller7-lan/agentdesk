@@ -114,25 +114,31 @@ async function folderMissing(root) {
 }
 
 // Keep the registration until all requested cleanup succeeds. A retry can finish a partially deleted project.
-async function deleteProject({ project, projects, protectedPaths, preview, confirm, remote, local, unregister, savePlan = async () => {}, home }) {
+async function deleteProject({ project, projects, protectedPaths, preview, confirm, remote, local, unregister, savePlan = async () => {}, home, progress = () => {} }) {
+  progress('check');
   const missing = await folderMissing(project.localRoot);
   const top = missing || topLevel(project.localRoot && await canonical(project.localRoot));
   const root = await projectDirectory(project, projects, protectedPaths, false, { keep: top });
   const keepFolder = top || await personalFolder(root, home);
   const removeGit = keepFolder && await emptyRepository(root);
   const worktrees = keepFolder ? [] : await linkedWorktrees({ ...project, localRoot: root }, projects, protectedPaths);
+  progress('preview');
   const plan = { ...await preview({ ...project, localRoot: root }), worktrees };
   if (!await confirm({ ...plan, root, keepFolder, removeGit, missing })) return { cancelled: true };
   // Recheck registered paths after the confirmation, before the first irreversible step.
   if (missing !== await folderMissing(project.localRoot) ||
       root !== await projectDirectory(project, projects, protectedPaths, false, { keep: top })) throw new Error('项目目录已变化，请重新删除。');
   await savePlan(plan);
+  progress('remote');
   await remote(plan);
+  progress('local');
   await local(plan);
+  progress('folder');
   for (const target of worktrees) await fs.rm(target, { recursive: true, force: true });
   if (root && !keepFolder) await fs.rm(root, { recursive: true, force: true });
   else if (removeGit && await emptyRepository(root)) await fs.rm(path.join(root, '.git'), { recursive: true, force: true });
   await unregister(project.id);
+  progress('done');
   return { deleted: true, threadIds: plan.threadIds || [] };
 }
 

@@ -2,6 +2,12 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 19:10（北京时间）· 0.8.18 完成任务不再显示「有失败」、派遣记录阶段总结、Grok 续跑锁、删除项目进度
+
+- 起因（Mac 0.8.17 验收截图）：群聊 2「整机全局扫描」任务已验收通过，GitTree 三条泳道仍显示「有失败」；Grok 派遣记录结束后没有总结；Grok 一次卡住记了两次失败。查任务 `14182802` 事件：09:34:31 无输出 10 分钟被停（stalled）→ 4 ms 后续跑原会话 → Grok 报 `Session ID … is already in use`（旧进程还持有会话目录的锁）→ 换 grok-4.7-build-fast 完成。Codex 只是额度用尽改派；组长泳道的「失败」是一次验收返工。
+- 客户端：`src/lanes.js` 失败节点标 `recovered`（任务完成，或该步骤后来完成），泳道状态只看没补上的失败，补上的写成「完成 · 返工 N 次 · 重试 N 次」；额度/忙改派不算错误节点。`src/lancer-shell.js` GitTree 同样规则。`src/agent-threads.js` 派遣单聊最后一条下加「阶段总结」（每步结局 + 群聊任务结论）。删除项目：`project-deletion.js` 分阶段回调，`main.js` 发 `projects:removeProgress` 给窗口（第 N/6 步），提示常驻到结束；单聊服务预览/删除并行、Codex 会话 6 个一批并行；审计 `project_delete_timing` 记每步毫秒。测试新增 `test/group-recovered-failures.test.js`（用该任务脱敏后的真实事件）。本地 742 项，735 通过、7 跳过。
+- VPS2：维护排空（ready、无运行任务）后替换 `scheduler.js`（与 main 一致）；`adapters.js` 只在线上版本上打本次补丁（保留线上直连项目 Windows 写工具的定制）——`runAdapter` 结束时等进程组退出（最多 5 秒）；scheduler 续跑遇到 `already in use` 等 5 秒再试一次、不记失败。重启后关闭维护。回滚副本 `/var/backups/agentdesk/{scheduler,adapters}.pre-0.8.18.20261202T110929Z.js`。
+
 ## 2026-12-02 18:54（北京时间）· 0.8.17 群聊派遣、失败轨迹与 Grok 恢复
 
 - 发布提交 `585a264`。本地 739 项测试，730 通过、9 跳过。[main 三平台 CI](https://github.com/miller7-lan/agentdesk/actions/runs/46861559384) 和 [0.8.17 发布](https://github.com/miller7-lan/agentdesk/actions/runs/46861560040) 通过。Windows 覆盖安装检查通过。作为参考的 Windows 回环差分下载用例报 `Cannot read properties of null (reading 'request')`。

@@ -169,7 +169,8 @@
 
   /* ---------- 提示 ---------- */
   let toastT;
-  function toast(msg) {
+  // sticky: stays until the next message (a long job's progress), instead of fading after a few seconds.
+  function toast(msg, sticky = false) {
     let t = $('#toast');
     if (!t) { t = document.createElement('div'); t.id = 'toast'; t.className = 'toast'; document.body.append(t); }
     t.textContent = msg; t.classList.add('show');
@@ -178,7 +179,7 @@
     const host = modal || document.body;
     if (t.parentElement !== host) host.append(t);
     // Longer messages (usually errors, e.g. an attachment over 25 MB) stay long enough to be read.
-    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), Math.min(6000, Math.max(1800, String(msg).length * 90)));
+    clearTimeout(toastT); if (!sticky) toastT = setTimeout(() => t.classList.remove('show'), Math.min(6000, Math.max(1800, String(msg).length * 90)));
   }
 
   const G = () => window.__group;

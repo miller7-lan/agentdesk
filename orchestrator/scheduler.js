@@ -3651,6 +3651,12 @@ event(task, state, detail) {
           }
         }
         if (this.recoverSession(task, step, error)) continue;
+        // The stopped CLI still held its session lock when the resume started: the same attempt, not a new failure.
+        if (step.sessionRecovery && !step.sessionLockWait && /already in use/i.test(error.message)) {
+          step.sessionLockWait = true;
+          await new Promise((resolve) => setTimeout(resolve, 5000));
+          continue;
+        }
         if (!task.snapshot && step.attempts < 2 && step.session && error.message.startsWith('cli_exit_')) continue;
         // A stalled step first tries another model of the same member (at most twice) before it goes to the lead.
         // The person steered the step: it continues in the same session with their guidance.

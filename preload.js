@@ -71,6 +71,7 @@ contextBridge.exposeInMainWorld('desk', {
     select: (id) => ipcRenderer.invoke('projects:select', { id }),
     initialCommit: (id) => ipcRenderer.invoke('projects:initialCommit', { id }),
     onChanged: on('projects:changed'),
+    onRemoveProgress: on('projects:removeProgress'),
   },
   orchestrator: {
     available: () => ipcRenderer.invoke('orchestrator:available'),

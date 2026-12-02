@@ -552,8 +552,22 @@ async function removeProjectData(id) {
     return result.value;
   };
   deletingProjects.add(id);
+  // Each phase goes to the window as it starts (deleting talks to VPS2 many times and used to look frozen), and
+  // how long each took goes to the audit log, so a slow deletion shows where the time went.
+  const PHASES = { check: '核对本机文件夹', preview: '核对 VPS 上的会话和群聊任务', remote: '清理 VPS 数据', local: '清理本机记录',
+    folder: '删除本机文件夹', done: '完成' };
+  const timings = {};
+  let phase = null, phaseAt = Date.now();
+  const tell = (text, extra = {}) => { if (win && !win.isDestroyed()) win.webContents.send('projects:removeProgress', { id, phase, text, ...extra }); };
+  const progress = (next) => {
+    const now = Date.now();
+    if (phase) timings[phase] = now - phaseAt;
+    phase = next; phaseAt = now;
+    tell(PHASES[next] || next, { step: Object.keys(PHASES).indexOf(next) + 1, steps: Object.keys(PHASES).length });
+  };
   try {
     return await removal.deleteProject({
+      progress,
       project, projects, protectedPaths: [__dirname, app.getPath('userData'), path.join(os.homedir(), '.agentdesk')],
       preview: async () => {
         if (await native?.projectBusy(id)) throw new Error('这个项目的原生单聊仍在执行，请先停止后再删除。');
@@ -587,12 +601,12 @@ async function removeProjectData(id) {
             } while (cursor);
           }
         }
-        const chatPlans = [];
-        for (const agent of CHAT_AGENTS) {
+        // The single-chat services are separate connections: ask them all at once.
+        const chatPlans = await Promise.all(CHAT_AGENTS.map(async (agent) => {
           const link = chatLink(agent);
           if (!await link.wake()) throw new Error(agent + ' 单聊服务未连接，暂时无法删除其项目数据。');
-          chatPlans.push({ agent, ...await link.request('project/delete', { projectId: id, preview: true }) });
-        }
+          return { agent, ...await link.request('project/delete', { projectId: id, preview: true }) };
+        }));
         const tasks = await call({ action: 'preview' });
         let nextOffset = tasks.nextOffset;
         while (nextOffset !== null && nextOffset !== undefined) {
@@ -663,11 +677,11 @@ async function removeProjectData(id) {
         // The remote task list is checked again using its preview revision before any local data is removed.
         await call({ action: 'delete', revision: plan.tasks.revision });
         await native?.deleteProject(id);
-        for (const { agent } of plan.chatPlans) await chatLink(agent).request('project/delete', { projectId: id });
-        for (const threadId of plan.codexIds) {
+        await Promise.all(plan.chatPlans.map(({ agent }) => chatLink(agent).request('project/delete', { projectId: id })));
+        await inBatches(plan.codexIds, 6, async (threadId) => {
           try { await remote.request('thread/delete', { threadId }); }
           catch (error) { if (!/thread.*not (found|loaded)|no rollout found|does not exist/i.test(error.message)) throw error; }
-        }
+        }, (done, total) => { if (total > 5) tell(PHASES.remote + `：Codex 会话 ${done}/${total}`); });
         if (plan.remoteDirectory) await remote.request('fs/remove', { path: plan.remoteDirectory, recursive: true, force: true });
         if (plan.remoteClear) {
           const target = plan.remoteClear;
@@ -682,6 +696,7 @@ async function removeProjectData(id) {
         for (let offset = 0; offset < plan.tasks.taskIds.length; offset += 1000) {
           await call({ action: 'local', taskIds: plan.tasks.taskIds.slice(offset, offset + 1000) });
         }
+        tell(PHASES.local + '：工作树和撤销存档');
         for (const [sessionId, record] of Object.entries(worktrees().records)) {
           if (record.projectId !== id) continue;
           await worktrees().discard(sessionId);
@@ -699,7 +714,25 @@ async function removeProjectData(id) {
       },
       unregister: projectId => appConfig.remove(projectId, { purged: true }),
     });
-  } finally { deletingProjects.delete(id); }
+  } finally {
+    if (phase && phase !== 'done') timings[phase] = Date.now() - phaseAt;
+    logger?.audit('project_delete_timing', { projectId: id, status: phase || 'none', code: Object.entries(timings).map(([name, ms]) => name + ':' + ms).join('.') });
+    deletingProjects.delete(id);
+  }
+}
+
+// Runs fn over items, a few at a time; fn(item, index) results in order. Reports count done through onDone.
+async function inBatches(items, size, fn, onDone = () => {}) {
+  const results = new Array(items.length);
+  let next = 0, done = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await fn(items[index], index);
+      onDone(++done, items.length);
+    }
+  }));
+  return results;
 }
 
 // A project made in the group chat (群聊项目: no local folder, not in the app's project list): after a warning, its

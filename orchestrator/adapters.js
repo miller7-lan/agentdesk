@@ -385,10 +385,22 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
     clearTimeout(killTimer);
     if (child.pid) {
       try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+      // 'close' only means the pipes closed. A CLI that keeps locks in its session folder (Grok) holds them
+      // until its whole process group is gone, so a resume started at once fails with "already in use".
+      await groupGone(child.pid);
     }
     signal.removeEventListener('abort', abort);
     stream.end();
   }
+}
+
+async function groupGone(pid, waitMs = 5000) {
+  const until = Date.now() + waitMs;
+  while (Date.now() < until) {
+    try { process.kill(-pid, 0); } catch { return true; }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
 }
 
 module.exports = { claudeMcpAllow, EFFORTS, effortsFor, providers, runAdapter, templateProvider, normalizeUsage, addUsage, classifyFailure, resetDelay, formatDuration };

@@ -173,15 +173,25 @@
     removing.add(id);
     try { return await removeProjectOnce(id); } finally { removing.delete(id); }
   }
+  // Progress from the main process while a deletion runs: one line in the dialog and a toast that stays.
+  let removingName = '';
+  api?.onRemoveProgress?.(({ text, step, steps }) => {
+    if (!text) return;
+    const line = (step && steps ? `第 ${step}/${steps} 步 · ` : '') + text + (step === steps ? '' : '…');
+    status.textContent = line;
+    A.toast(`正在删除「${removingName}」：${line}`, step !== steps);
+  });
   async function removeProjectOnce(id) {
     if (groupOnly(id) && !snapshot?.projects.some(item => item.id === id)) return removeGroupProject(id);
     const project = snapshot?.projects.find(item => item.id === id);
     if (!project) return;
+    removingName = project.name;
     status.textContent = '正在核对删除范围，确认后清理本机与 VPS 数据…';
-    A.toast(`正在删除「${project.name}」：核对并清理本机与 VPS 数据…`);
+    A.toast(`正在删除「${project.name}」：核对并清理本机与 VPS 数据…`, true);
     const result = await api.remove(id);
     if (!result.ok) {
       status.textContent = result.cancelled ? '' : result.error;
+      A.toast(result.cancelled ? '已取消删除。' : '删除项目没有完成。');
       if (!result.cancelled) window.alert('删除项目没有完成：' + result.error + '\n\n已清理的部分不会恢复，处理后可再次删除继续。');
       return;
     }

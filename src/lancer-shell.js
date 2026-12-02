@@ -107,7 +107,7 @@
     const rows = [];     // conversation rows (your requests, members' reports) with their lane, before ordering
     const details = {};  // event id -> what is known about it before its activity record arrives
     const stats = new Map();   // lane -> { actor, running, failed, steps }
-    const stat = (actor) => { const lane = laneOf(actor); if (!stats.has(lane)) stats.set(lane, { actor: lane.slice(3), running: false, failed: false, steps: 0 }); return stats.get(lane); };
+    const stat = (actor) => { const lane = laneOf(actor); if (!stats.has(lane)) stats.set(lane, { actor: lane.slice(3), running: false, failed: false, steps: 0, made: [] }); return stats.get(lane); };
     stat('lead');
     for (const task of shown) {
       const model = groupModel(task) || { nodes: [], lanes: [] };
@@ -149,7 +149,8 @@
         const lane = stat(actor);
         if (node.stepId && actor !== 'you') lane.steps += 1;
         if (node.state === 'running') lane.running = true;
-        if (node.fail) lane.failed = true;
+        if (node.fail && !node.recovered) lane.failed = true;
+        else if (node.fail) lane.made.push(node);
         if (node.stepId) byStep.set(node.stepId, { id, actor });
         if (starts) lastStart.add(stepKey);
         if (starts || (stepKey && ['retry', 'error'].includes(node.kind))) lastAttempt.set(stepKey, { id, actor });
@@ -194,9 +195,10 @@
     const order = ['ai:lead', ...new Set(events.map((event) => event.lane).filter((lane) => lane !== 'ai:lead'))].filter((lane) => stats.has(lane));
     const colors = window.LancerProcess?.laneColors || ['#3B82F6', '#8B5CF6', '#10B981', '#DB2777'];
     const lanes = order.map((laneId, index) => {
-      const { actor, running, failed, steps } = stats.get(laneId);
+      const { actor, running, failed, steps, made } = stats.get(laneId);
+      const note = window.AgentDeskLanes?.recoveredNote?.(made) || '';
       return { id: laneId, name: memberName(actor), title: memberName(actor) + ' 的运行情况', color: MEMBER_COLOR[actor] || colors[index % colors.length], relay: [actor],
-        statusLabel: running ? undefined : failed ? '有失败' : steps ? steps + ' 步' : '空闲' };
+        statusLabel: running ? undefined : failed ? '有失败' : [shown.at(-1)?.state === 'completed' ? '完成' : steps ? steps + ' 步' : '空闲', note].filter(Boolean).join(' · ') };
     });
     const messages = {};
     const titles = {};
