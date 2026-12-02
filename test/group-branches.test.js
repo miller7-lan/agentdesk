@@ -1,0 +1,127 @@
+// GROUP-SSH-BRANCHES §3.2–§3.4 (§7 step 5): each writer on its own branch, merged into the integration branch;
+// a conflict goes back to the writer of the conflicting branch, then the lead accepts again.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { execFileSync } = require('node:child_process');
+const { randomUUID } = require('node:crypto');
+const Store = require('../orchestrator/store');
+const { Scheduler } = require('../orchestrator/scheduler');
+const T = require('../orchestrator/group-transfer');
+const G = require('../group-git');
+
+const ENV = { ...process.env, GIT_AUTHOR_NAME: 'P', GIT_AUTHOR_EMAIL: 'p@x', GIT_COMMITTER_NAME: 'P', GIT_COMMITTER_EMAIL: 'p@x' };
+const run = (cwd, ...args) => execFileSync('git', args, { cwd, env: ENV, encoding: 'utf8' }).trim();
+
+async function setup(t, plan, work) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gb-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const project = path.join(dir, 'project');
+  fs.mkdirSync(project);
+  run(project, 'init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(project, 'app.txt'), 'title: old\nbody\n');
+  run(project, 'add', '-A'); run(project, 'commit', '-q', '-m', 'base');
+  const id = randomUUID();
+  const state = path.join(dir, 'state');
+  const repository = path.join(state, 'repos', 'mac.git');
+  await G.startSnapshot(project, id);
+  const bundle = path.join(dir, 'start.bundle');
+  await G.bundleStart(project, id, bundle);
+  T.importBundle(repository, id, bundle);
+  const prompts = [];
+  let planned = false;
+  const scheduler = new Scheduler({
+    config: {
+      stateDir: state, quota: false, acceptance: { mode: 'off' }, groupFeatures: { sandboxBranches: true, stageGroups: true },
+      adapters: Object.fromEntries(['codex', 'claude', 'grok'].map((name) => [name, { bin: name, env: {} }])),
+      workspaces: { mac: { repository, sshBridge: 'mac' } },
+      mcp: { socket: path.join(dir, 'mcp.sock'), capabilities: new Map() },
+    },
+    store: new Store(':memory:'),
+    files: { endpoint: {}, call: async (...args) => { throw new Error('bridge_called:' + JSON.stringify(args[3]?.operation)); },
+      download: async () => { throw new Error('bridge_called'); } },
+    adapter: async (options) => {
+      if (!planned) { planned = true; prompts.push(options.prompt); return { output: JSON.stringify(plan) }; }
+      prompts.push(options.prompt);
+      return work(options);
+    },
+  });
+  scheduler.pump = () => {};
+  t.after(() => scheduler.store.close());
+  const task = scheduler.submit(id, { workspace: 'mac', prompt: '改标题，加页脚' }, true);
+  const signal = new AbortController().signal;
+  await scheduler.run(task, signal);
+  if (task.state === 'awaiting_approval') { scheduler.approveRound(task, task.groupPlan.rounds.at(-1)); await scheduler.run(task, signal); }
+  return { task, project, state, id, repository, prompts };
+}
+
+const twoWriters = { summary: '两处改动', steps: [
+  { id: 'title', capability: 'implement', role: 'codex', prompt: 'TITLE: change the title line', dependsOn: [] },
+  { id: 'footer', capability: 'implement', role: 'grok', prompt: 'FOOTER: add a footer', dependsOn: [] },
+] };
+
+test('two writers on their own branches are merged into one result', { skip: process.platform === 'win32' }, async (t) => {
+  let running = 0; let peak = 0;
+  const { task, project, state, id, repository, prompts } = await setup(t, twoWriters, async ({ cwd, prompt }) => {
+    running += 1; peak = Math.max(peak, running);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    running -= 1;
+    const file = path.join(cwd, 'app.txt');
+    if (/TITLE:/.test(prompt)) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('title: old', 'title: new'));
+    else fs.writeFileSync(path.join(cwd, 'footer.txt'), 'footer\n');
+    return { output: 'done' };
+  });
+  assert.equal(task.detail, 'merge_ready', task.detail);
+  assert.equal(peak, 2);   // the two writers ran at the same time
+  assert.match(prompts.find((p) => /TITLE:/.test(p)), /brief for the lead/);
+  assert.match(prompts[0], /own Git branch in the sandbox/);
+  const log = run(repository, 'log', '--format=%s', 'agentdesk/result/' + id);
+  assert.match(log, /合并 codex 的改动（title）/);
+  assert.match(log, /合并 grok 的改动（footer）/);
+  await G.mergeBack(project, { taskId: id, title: 't', branch: 'main', bundle: T.resultFile(state, 'mac', id) });
+  assert.equal(fs.readFileSync(path.join(project, 'app.txt'), 'utf8'), 'title: new\nbody\n');
+  assert.equal(fs.readFileSync(path.join(project, 'footer.txt'), 'utf8'), 'footer\n');
+});
+
+test('a conflict goes back to the writer of the conflicting branch, then everything is merged', { skip: process.platform === 'win32' }, async (t) => {
+  const plan = { summary: '两人改同一行', steps: [
+    { id: 'red', capability: 'implement', role: 'codex', prompt: 'RED: set the title to red', dependsOn: [] },
+    { id: 'blue', capability: 'implement', role: 'grok', prompt: 'BLUE: set the title to blue', dependsOn: [] },
+  ] };
+  const { task, project, state, id, prompts } = await setup(t, plan, async ({ cwd, prompt }) => {
+    const file = path.join(cwd, 'app.txt');
+    const text = fs.readFileSync(file, 'utf8');
+    if (/conflict markers/.test(prompt)) {
+      assert.match(text, /^<<<<<<< /m);
+      fs.writeFileSync(file, 'title: red and blue\nbody\n');
+      return { output: 'resolved' };
+    }
+    fs.writeFileSync(file, text.replace('title: old', /RED:/.test(prompt) ? 'title: red' : 'title: blue'));
+    return { output: 'done' };
+  });
+  assert.equal(task.detail, 'merge_ready', task.detail);
+  const resolve = task.steps.find((step) => step.id === 'resolve-1');
+  assert.ok(resolve, 'a resolve step was added');
+  assert.equal(resolve.reworkOf, 'blue');
+  assert.match(prompts.find((p) => /conflict markers/.test(p)), /app\.txt/);
+  await G.mergeBack(project, { taskId: id, title: 't', branch: 'main', bundle: T.resultFile(state, 'mac', id) });
+  assert.equal(fs.readFileSync(path.join(project, 'app.txt'), 'utf8'), 'title: red and blue\nbody\n');
+});
+
+test('markers left behind are still a conflict; after three rounds the task waits for the person', { skip: process.platform === 'win32' }, async (t) => {
+  const plan = { summary: 'x', steps: [
+    { id: 'red', capability: 'implement', role: 'codex', prompt: 'RED', dependsOn: [] },
+    { id: 'blue', capability: 'implement', role: 'grok', prompt: 'BLUE', dependsOn: [] },
+  ] };
+  const { task } = await setup(t, plan, async ({ cwd, prompt }) => {
+    const file = path.join(cwd, 'app.txt');
+    if (/conflict markers/.test(prompt)) return { output: 'I left it' };
+    fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('title: old', /RED/.test(prompt) ? 'title: red' : 'title: blue'));
+    return { output: 'done' };
+  });
+  assert.equal(task.state, 'needs_review');
+  assert.match(task.detail, /^integration_conflict:/);
+  assert.equal(task.integrationConflicts, 4);
+});

@@ -54,9 +54,19 @@ const CAPABILITY_GUIDE = [
   'Tests and builds run automatically after implementation, so do not spend a step on them. Add an accept step only for complex tasks; it receives summaries, not raw logs.',
   'You may add an optional role to suggest a specific CLI; it is used only when that CLI is a candidate for the capability and available.',
 ].join(' ');
+// GROUP-SSH-BRANCHES §3.2–§3.3: in the sandbox every implement step has its own branch and the program merges them.
+const SANDBOX_WRITERS_RULE = 'In this task every implement step works on its own Git branch in the sandbox and the program merges the branches into one result; ' +
+  'conflicts go back to the member who wrote that code. Still keep one writer by default. Split the change into several implement steps without dependsOn between them ' +
+  '(different members then write in parallel) only when the parts are clearly independent (different modules or files) and splitting is clearly faster; when unsure, one writer. ' +
+  'A step that builds on another writer\u2019s change depends on it. A small change (one writer, few files) needs no separate review step: the writer reports it.';
+const WRITER_BRIEF = '\nWhen you finish, end your reply with a short brief for the lead: what you changed and why, the files and the rough size of the change, ' +
+  'the tests or checks you ran here and their results, and which test or build scripts you changed (if any).';
+const REVIEW_BRIEF = '\nIn your summary also name which test and build scripts the change touches, so the lead can judge them.';
 const PLANNER_PROMPT = 'Plan this development task. Return only a JSON array of steps {id, capability, prompt, dependsOn (earlier step IDs)} with at most 12 steps. ' +
   CAPABILITY_GUIDE + ' The CLIs run on subscriptions, so quota is what runs out; spread work so that no member\u2019s quota runs out while another\u2019s sits unused. Task: ';
 const terminal = new Set(['completed', 'failed', 'cancelled', 'needs_review']);
+// Git run by the scheduler itself (outside the CLI sandbox) on members' work: no hooks, no signing, fixed identity.
+const QUIET_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@localhost'];
 const RESULT_JUNK = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.DS_Store|Thumbs\.db)(?:\/|$)|\.py[co]$/;
 
 function validateAcceptance(value = {}) {
@@ -2457,6 +2467,12 @@ event(task, state, detail) {
         if (outcome === 'rework') continue;
         if (outcome === 'failed') return;
       }
+      // §3.4 step 2: the writers' branches merged one by one; a conflict goes back to its writer first.
+      if (task.start) {
+        const merged = await this.integrateWriters(task, repo, root, signal);
+        if (merged === 'resolve') continue;
+        if (merged === 'stuck') return;
+      }
       const outcome = await this.finalize(task, repo, root, signal);
       if (outcome === 'rework') continue;
       if (outcome !== 'accept') return;
@@ -2465,7 +2481,7 @@ event(task, state, detail) {
     signal.throwIfAborted();
     const writers = task.steps.filter((step) => step.write && step.paths?.length && !step.supersededBy);
     const seen = new Set();
-    for (const step of writers) {
+    for (const step of task.start ? [] : writers) {
       for (const file of step.paths) {
         const key = file.normalize('NFC').toLowerCase();
         if (seen.has(key)) {
@@ -2500,6 +2516,87 @@ event(task, state, detail) {
       }
     }
     this.save(task, 'completed', 'completed');
+  }
+
+  // GROUP-SSH-BRANCHES §3.2, §3.4 steps 1–2: each writer's working tree committed on its own branch
+  // (agentdesk/<task>/<step>) and merged into the integration branch agentdesk/result/<task>, from the start snapshot,
+  // in order. Returns { head } or { conflict: writer, files } (the integration branch then holds the writers before it).
+  // The scheduler runs outside the sandbox: no hooks, no signing, a fixed identity.
+  async integrate(task, repo, root, writers, signal) {
+    const branch = 'agentdesk/result/' + task.id;
+    const folder = path.join(root, 'result');
+    if (!await stat(path.join(folder, '.git')).then(() => true, () => false)) {
+      await git(repo, ['worktree', 'prune'], signal).catch(() => {});
+      await mkdir(path.dirname(folder), { recursive: true, mode: 0o700 });
+      await git(repo, ['worktree', 'add', '-f', '-B', branch, folder, task.start.commit], signal);
+    }
+    await git(folder, ['merge', '--abort'], signal).catch(() => {});
+    await git(folder, ['reset', '-q', '--hard', task.start.commit], signal);
+    await git(folder, ['clean', '-fdxq'], signal);
+    for (const writer of writers) {
+      const tree = writer.worktreeStep || writer.id;
+      await this.commitWorktree(path.join(root, tree), writer, signal);
+      // Conflict markers a member left behind are a conflict still, even though Git would merge them as text.
+      const changed = (await git(path.join(root, tree), ['diff', '--name-only', '-z', task.start.commit, 'HEAD'], signal)).split('\0').filter(Boolean);
+      const marked = changed.length ? (await git(path.join(root, tree), ['grep', '-l', '-z', '-E', '^(<<<<<<<|>>>>>>>) ', 'HEAD', '--', ...changed], signal)
+        .catch(() => '')).split('\0').filter(Boolean).map((file) => file.replace(/^HEAD:/, '')) : [];
+      if (marked.length) return { conflict: writer, files: marked };
+      try {
+        await git(folder, [...QUIET_GIT, 'merge', '-q', '--no-ff', '--no-edit', '-m', `合并 ${writer.role} 的改动（${writer.id}）`,
+          'agentdesk/' + task.id + '/' + tree], signal);
+      } catch {
+        const files = (await git(folder, ['diff', '--name-only', '--diff-filter=U', '-z'], signal).catch(() => '')).split('\0').filter(Boolean);
+        await git(folder, ['merge', '--abort'], signal).catch(() => {});
+        return { conflict: writer, files };
+      }
+    }
+    return { head: (await git(folder, ['rev-parse', 'HEAD'], signal)).trim() };
+  }
+
+  // A writer's uncommitted work as one commit on its branch (also concludes a merge it was resolving).
+  async commitWorktree(folder, writer, signal) {
+    await git(folder, ['add', '--all'], signal);
+    const merging = await git(folder, ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], signal).then(() => true, () => false);
+    const changed = await git(folder, ['diff', '--cached', '--quiet'], signal).then(() => false, () => true);
+    if (!changed && !merging) return;
+    const subject = clip(String(writer.prompt || writer.id).replace(/\s+/g, ' ').trim(), 72) || writer.id;
+    await git(folder, [...QUIET_GIT, 'commit', '-q', '--no-gpg-sign', '--no-verify', '--allow-empty', '-m', `${writer.role}：${subject}`], signal);
+  }
+
+  // Before acceptance: merge the writers; a conflict is handed back to the writer of the conflicting branch, who
+  // merges the integration branch into its own and resolves it (the markers are left in its tree), then the lead
+  // accepts again. Returns 'merged', 'resolve' (a step was added) or 'stuck' (the task waits for the person).
+  async integrateWriters(task, repo, root, signal) {
+    const writers = task.steps.filter((step) => step.write && step.paths?.length && !step.supersededBy);
+    if (!writers.length) return 'merged';
+    const merged = await this.integrate(task, repo, root, writers, signal);
+    if (!merged.conflict) return 'merged';
+    const writer = merged.conflict;
+    task.integrationConflicts = (task.integrationConflicts || 0) + 1;
+    if (task.integrationConflicts > 3) {
+      this.save(task, 'needs_review', 'integration_conflict:' + writer.id);
+      return 'stuck';
+    }
+    const tree = path.join(root, writer.worktreeStep || writer.id);
+    await git(tree, [...QUIET_GIT, 'merge', '--no-commit', '--no-ff', 'agentdesk/result/' + task.id], signal).catch(() => {});
+    const conflicted = (await git(tree, ['diff', '--name-only', '--diff-filter=U', '-z'], signal).catch(() => '')).split('\0').filter(Boolean);
+    const files = conflicted.length ? conflicted : merged.files;
+    const original = writer.session && this.router.available(writer.role) && this.router.canWrite(writer.role) ? writer : null;
+    const role = original?.role || this.pickForTask(task, 'implement');
+    if (!role) throw new Error('executor_waiting:implement');
+    const others = writers.filter((step) => step !== writer).map((step) => step.id).join(', ');
+    task.steps.push({
+      id: 'resolve-' + task.integrationConflicts, role, capability: 'implement', write: true, state: 'queued', attempts: 0, dependsOn: [],
+      reworkOf: writer.id,
+      prompt: 'Your branch conflicts with the other members\u2019 work (' + others + ') already merged into the integration branch. ' +
+        'The program has merged that branch into your working tree; these files have Git conflict markers: ' + files.slice(0, 30).join(', ') +
+        '. Resolve every conflict so both intents are kept, remove all conflict markers, and check the result still works. Do not run git commit or git merge.',
+      ...(original && { session: original.session, model: original.model, effort: original.effort }),
+    });
+    // The lead accepts the merged result again.
+    delete task.acceptance;
+    this.save(task, 'running', 'integration_conflict:' + writer.id);
+    return 'resolve';
   }
 
   // GROUP-SSH-BRANCHES §3.4 step 5, §5: whether this task's result is verified on the person's computer. The project's
@@ -2579,25 +2676,18 @@ event(task, state, detail) {
   async buildResult(task, repo, root, writers, signal) {
     const branch = 'agentdesk/result/' + task.id;
     const folder = path.join(root, 'result');
-    if (!await stat(path.join(folder, '.git')).then(() => true, () => false)) {
-      await git(repo, ['worktree', 'prune'], signal).catch(() => {});
-      await mkdir(path.dirname(folder), { recursive: true, mode: 0o700 });
-      await git(repo, ['worktree', 'add', '-f', '-B', branch, folder, task.start.commit], signal);
-    }
-    await git(folder, ['reset', '--hard', task.start.commit], signal);
-    await git(folder, ['clean', '-fdx'], signal);
-    for (const writer of writers) {
-      try { await git(folder, ['apply', '--index', '--binary', '--whitespace=nowarn', path.join(root, writer.id + '.patch')], signal); }
-      catch { throw new Error('result_conflict:' + writer.id); }
-    }
+    const merged = await this.integrate(task, repo, root, writers, signal);
+    if (merged.conflict) throw new Error('result_conflict:' + merged.conflict.id);
     // Byproducts of running the project in the sandbox (test caches, compiled Python, Finder files, installed packages)
     // that the task added: not changes for the person's branch.
     const added = (await git(folder, ['diff', '--cached', '--name-only', '-z', '--diff-filter=A', task.start.commit], signal)).split('\0').filter(Boolean);
     const junk = added.filter((file) => RESULT_JUNK.test(file));
     if (junk.length) await git(folder, ['rm', '--cached', '-q', '--', ...junk], signal);
     const summary = clip(String(task.acceptance?.summary || task.groupPlan?.rounds?.at(-1)?.summary || ''), 1500);
-    const members = writers.map((step) => `- ${step.role}：${clip(String(step.output || '').replace(/\s+/g, ' '), 300)}`).join('\n');
-    await git(folder, ['-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@localhost', 'commit', '-q', '--no-gpg-sign', '--allow-empty',
+    // Sandbox paths mean nothing on the person's branch: a member's reply names files relative to the project.
+    const sandboxPath = new RegExp('(?:file://)?' + path.join(this.config.stateDir, 'worktrees', task.id).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[^/\\s)\'"`]+/?', 'g');
+    const members = writers.map((step) => `- ${step.role}：${clip(String(step.output || '').replace(sandboxPath, '').replace(/\s+/g, ' '), 300)}`).join('\n');
+    await git(folder, [...QUIET_GIT, 'commit', '-q', '--no-gpg-sign', '--no-verify', '--allow-empty',
       '-m', clip(task.prompt.split('\n')[0], 72), '-m', [summary, members].filter(Boolean).join('\n\n') || 'AgentDesk'], signal);
     const commit = (await git(folder, ['rev-parse', 'HEAD'], signal)).trim();
     const { resultFile } = require('./group-transfer');
@@ -2953,7 +3043,7 @@ event(task, state, detail) {
       'When clear return only JSON {"summary":"outline the scope and validation in at most 1800 characters","steps":[{"id":"step","capability":"implement","prompt":"concrete work and checks","dependsOn":[]}]}. User-visible text should match the requester’s language.',
       CAPABILITY_GUIDE,
       'Use at most 12 steps and at most 1000 characters per step prompt. If a preferred executor is selected, return exactly one step and set its role to that executor.',
-      'Use each integration’s strengths and model-specific profile to choose who does each step. These are subscriptions: what runs out is quota, shown in quotaUsedPercent (the fullest of the 5-hour and weekly windows). Changing files has one owner: give every implement step to codex, on one Codex model for the whole task, so a single member makes all the changes; another member implements only when codex cannot take the work now or the requester named it. Reading, research and review go to the other members, spread by quota left: among those that can do a step equally well, prefer the lower quotaUsedPercent. capabilities lists who can take each kind of step right now. Favor fewer calls when they suffice. Each member runs one step at a time: give steps that can run in parallel (no dependsOn between them) to different members, otherwise they queue behind one another; leave role out unless a specific member matters, so an idle member can take a step when its first choice is busy.',
+      'Use each integration’s strengths and model-specific profile to choose who does each step. These are subscriptions: what runs out is quota, shown in quotaUsedPercent (the fullest of the 5-hour and weekly windows). Changing files has one owner: give every implement step to codex, on one Codex model for the whole task, so a single member makes all the changes; another member implements only when codex cannot take the work now or the requester named it. Reading, research and review go to the other members, spread by quota left: among those that can do a step equally well, prefer the lower quotaUsedPercent. capabilities lists who can take each kind of step right now. Favor fewer calls when they suffice. Each member runs one step at a time: give steps that can run in parallel (no dependsOn between them) to different members, otherwise they queue behind one another; leave role out unless a specific member matters, so an idle member can take a step when its first choice is busy.' + (task.start ? ' ' + SANDBOX_WRITERS_RULE : ''),
       'Use each executor\u2019s defaultModel as the person\u2019s preferred model for that role: give steps to it unless the person names another model or the step clearly needs a different size. newestFirst lists the models from the newest generation down; use it only to choose a clearly better size for a step (a small or fast variant for trivial reading, a stronger variant for hard work), not to switch families out of habit. ' +
       'When a step should use a particular configured model, include its exact ID in the optional step.model field. Honor an explicitly requested executor and model. When model is omitted, the scheduler uses the routing preference for this capability or the executor\u2019s configured default. Keep costs internal and do not put prices or cost breakdowns in user-facing text.',
       'Each capabilities list is in the order the requester prefers (personPreferredOrder when present): choose the first suitable executor in that order unless another one is clearly better for the step, and say why when you deviate. An entry of personPreferredOrder may name a model as executor@model: when you give that kind of step to that executor, use that model, and the later entries are the requester\u2019s fallbacks.',
@@ -3352,10 +3442,33 @@ event(task, state, detail) {
   // G-P1 (groupFeatures.stageGroups): a code-changing step holds its project's write token (one writer per project);
   // a reading step takes one of the read slots (6 in all, 4 per computer). Off: as before.
   async runStep(task, step, repo, root, signal) {
+    // Sandbox writers each have their own branch: they write in parallel, at most 4 per sandbox (GROUP-SSH-BRANCHES §3.3).
+    if (task.start && step.write) {
+      const release = await this.sandboxWriteSlot(task.workspace, signal);
+      try { return await this.runStepInner(task, step, repo, root, signal); } finally { release(); }
+    }
     if (!this.features?.stageGroups) return this.runStepInner(task, step, repo, root, signal);
     const release = step.write ? await this.writeToken(task.workspace, signal, { taskId: task.id, role: step.role })
       : await this.readSlot(task, signal);
     try { return await this.runStepInner(task, step, repo, root, signal); } finally { release(); }
+  }
+
+  async sandboxWriteSlot(workspace, signal, limit = 4) {
+    const slots = (this.sandboxWriters ||= new Map());
+    for (;;) {
+      const entry = slots.get(workspace) || { count: 0, waiters: [] };
+      slots.set(workspace, entry);
+      if (entry.count < limit) {
+        entry.count += 1;
+        let released = false;
+        return () => { if (released) return; released = true; entry.count -= 1; entry.waiters.shift()?.(); };
+      }
+      signal?.throwIfAborted();
+      await new Promise((resolve) => {
+        entry.waiters.push(resolve);
+        signal?.addEventListener('abort', resolve, { once: true });
+      });
+    }
   }
 
   async runStepInner(task, step, repo, root, signal) {
@@ -3386,7 +3499,12 @@ event(task, state, detail) {
       await git(folder, ['reset', '--hard', task.base], signal);
       await git(folder, ['clean', '-fdx'], signal);
       const patches = task.steps.filter((item) => item.state === 'completed' && item.write && item.paths?.length && !item.supersededBy);
-      for (const writer of patches) {
+      // Sandbox: the integration branch the writers were merged into, staged over the base like the patches were.
+      const integrated = task.start && patches.length && await git(repo, ['rev-parse', '-q', '--verify', 'refs/heads/agentdesk/result/' + task.id], signal).then((out) => out.trim(), () => '');
+      if (integrated) {
+        await git(folder, ['read-tree', '--reset', '-u', integrated], signal);
+        await git(folder, ['reset', '-q', '--soft', task.base], signal);
+      } else for (const writer of patches) {
         await git(folder, ['apply', '--index', '--binary', path.join(root, writer.id + '.patch')], signal);
       }
     }
@@ -3422,6 +3540,8 @@ event(task, state, detail) {
         } else if (sharedWriter) {
           prompt += `\nContinue in the existing working tree of ${sharedWriter.id}; your change builds on it.`;
         }
+        if (task.start && step.write) prompt += WRITER_BRIEF;
+        if (task.start && step.capability === 'review') prompt += REVIEW_BRIEF;
         if (step.usesBrief) {
           const stage = step.capability === 'accept' ? 'acceptance'
             : step.capability === 'triage' ? 'triage' : 'lead';

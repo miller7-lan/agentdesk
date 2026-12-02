@@ -2,6 +2,15 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 13:58（北京时间）· 0.8.15：群聊多个写的成员各自分支并行、集成分支逐个合并（GROUP-SSH-BRANCHES 第 7 节第 5 步；VPS2 + 客户端）
+
+- VPS2：只换 `scheduler.js`（`integrate`/`commitWorktree`/`integrateWriters`/`sandboxWriteSlot`、`SANDBOX_WRITERS_RULE`、`WRITER_BRIEF`/`REVIEW_BRIEF`、验收工作目录取集成结果、结果说明去掉沙盒路径）。所有由调度器执行的 Git 都 `core.hooksPath=/dev/null`、不签名、固定身份。部署前确认没有运行中的任务；备份 `/root/backups/agentdesk-deploy-0.8.15-20261202-135422/`（另有 `scheduler.js.bak-20261202-135422`）；重启 orchestrator 后 `systemctl start agentdesk-home-mount`，两者 active、无 warning。去路径的小修随后同法再装一次。
+- 客户端：只加 `integration_conflict` 的中文说明。
+- 0.8.14 发布核对：运行 46819952821 各步成功，VPS2 收到 4 个文件 sha512 一致，`latest.json` = 0.8.14。
+- 真机链路实测（以 mac 设备身份、真实 CLI、临时仓库、工作区 mac-5）：要求「两件互不相干的事」→ 组长拆成 `api-version`（Codex）和 `web-title`（Antigravity），两步同一秒开始并行 → 集成分支上两个合并提交 → 组长验收 → `merge_ready` → 合并回本机一个提交，两处改动都在 → `apply` = completed/merged；测试数据已清掉。发现提交说明带沙盒路径，已修。
+- 验证：`npm test` 734 项，fail 0（新增 `test/group-branches.test.js` 3 项：两人各改不同文件并行合并、同一行冲突交回原作者解决后合并、冲突标记没清算冲突且三轮后停下）。
+- 没有验证：真实 CLI 下的冲突解决（只在测试里用替身 CLI 验证过）。
+
 ## 2026-12-02 13:49（北京时间）· 0.8.14：群聊本机验证执行器（GROUP-SSH-BRANCHES 第 7 节第 4 步；VPS2 + 客户端）
 
 - 主人要求：「现在一起全做了」「注意按照文档规划的落地」——按文档第 7 节顺序做，这一版是第 4 步。

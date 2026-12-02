@@ -47,6 +47,7 @@ window.__groupReady = (async () => {
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
     merge_ready: '改动做好了，等你合并到自己的分支。',
     merged: '已合并到你的分支。',
+    integration_conflict: '成员的改动合到一起时有冲突，已交回写那段代码的成员去解决；解决几轮都没好时会停在这里等你。',
     verify_pending: '改动做好了，正在你的电脑上验证（项目设置里的验证命令）。',
     verify_rework: '本机验证没通过，组长让成员接着改。',
     verify_failed: '本机验证两次都没通过；可以看输出、仍然合并，或者把成果拿回本地接着弄。',
