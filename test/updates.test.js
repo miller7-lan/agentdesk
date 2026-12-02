@@ -571,7 +571,9 @@ test('gate: idle only when every probe is idle; errors, timeouts and odd answers
 
 test('gate: group tasks not finished, or not readable, block', async () => {
   assert.equal((await groupTasksProbe(async () => ({ ok: true, value: [{ state: 'running' }, { state: 'failed' }] }))()).state, 'busy');
-  assert.equal((await groupTasksProbe(async () => ({ ok: true, value: [{ state: 'awaiting_approval' }] }))()).state, 'busy');
+  // Waiting for the person (details, plan approval, review/merge): nothing runs, the update may go ahead.
+  for (const state of ['awaiting_approval', 'awaiting_details', 'needs_review']) assert.equal((await groupTasksProbe(async () => ({ ok: true, value: [{ state }] }))()).state, 'idle');
+  assert.equal((await groupTasksProbe(async () => ({ ok: true, value: [{ state: 'awaiting_approval' }, { state: 'planning' }] }))()).state, 'busy');
   assert.equal((await groupTasksProbe(async () => ({ ok: false, error: 'bridge_offline' }))()).state, 'unknown');
   assert.equal((await groupTasksProbe(async () => ({ ok: true, value: [{}] }))()).state, 'unknown');
   assert.equal((await groupTasksProbe(async () => null)()).state, 'idle');   // no group orchestration configured

@@ -87,7 +87,7 @@
 | 本机后台进程（Worker） | `orchestrator/worker-idle.js`，见下 |
 | 本机命令 | `commandRuns` 中所有作用域里未结束的命令 |
 | Windows 进程内 Bridge | `startBridge()` 返回值上的 `activity()` |
-| 群聊 | 由主进程调用 VPS2 的 `open_tasks`，返回本设备的全部未结束任务，不像 `project_tasks` 只列最近 30 个 |
+| 群聊 | 由主进程调用 VPS2 的 `open_tasks`，返回本设备的全部未结束任务，不像 `project_tasks` 只列最近 30 个；只在等你的任务（`awaiting_details`、`awaiting_approval`、`needs_review`）不算忙（0.8.12 起，任务留在 VPS2，重启后接着等） |
 | 审批与文件 | `fileTurns`、`desktop.active`、正在确认的本机文件变更 |
 
 **Worker（D6）**：

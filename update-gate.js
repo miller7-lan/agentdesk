@@ -63,15 +63,20 @@ function countProbe(count, reason) {
 
 // Group tasks on VPS2 that are not finished (planning, running, testing, applying, waiting for approval…).
 const TERMINAL_TASK_STATES = new Set(['completed', 'failed', 'cancelled', 'needs_review']);
+const WAITING_FOR_PERSON = new Set(['awaiting_details', 'awaiting_approval', 'needs_review']);
+
 function groupTasksProbe(request) {
   return async () => {
     const reply = await request();
     if (!reply) return idle(); // this installation has no group orchestration at all
     if (!reply.ok || !Array.isArray(reply.value)) return unknown('无法向主控确认群聊任务状态');
-    const open = reply.value.filter((task) => task && !TERMINAL_TASK_STATES.has(task.state));
     if (reply.value.some((task) => !task || typeof task.state !== 'string')) return unknown('群聊任务状态格式无法识别');
-    return open.length ? busy(`群聊仍有 ${open.length} 个任务未结束（规划、执行、测试、补丁应用或等待审批）`) : idle();
+    // A task waiting for the person (details, plan approval, review or merge) has nothing running: it stays on VPS2
+    // and the restarted app picks it up again. Only work in progress blocks the installation. (0.8.12: a plan left
+    // unapproved for a day kept a Mac from ever installing.)
+    const open = reply.value.filter((task) => !TERMINAL_TASK_STATES.has(task.state) && !WAITING_FOR_PERSON.has(task.state));
+    return open.length ? busy(`群聊仍有 ${open.length} 个任务正在进行（规划、执行、测试或补丁应用）`) : idle();
   };
 }
 
-module.exports = { createUpdateGate, countProbe, groupTasksProbe, idle, busy, unknown, TERMINAL_TASK_STATES, PROBE_TIMEOUT };
+module.exports = { createUpdateGate, countProbe, groupTasksProbe, idle, busy, unknown, TERMINAL_TASK_STATES, WAITING_FOR_PERSON, PROBE_TIMEOUT };

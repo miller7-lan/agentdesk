@@ -2,6 +2,15 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 13:07（北京时间）· 0.8.12：等你处理的群聊任务不再挡更新；0.8.11 Mac 手动装好并实测群聊（只发客户端）
+
+- 现象：主人说 Mac「下好了，但卡住了」。Mac 审计日志 `update_install deferred`；VPS2 `open_tasks` 显示这台 Mac 有一个 2026-12-01 的群聊任务停在 `awaiting_approval`（方案没确认），门禁把所有未结束任务都算忙，所以永远装不上。Windows 也有一个 `awaiting_details` 的任务同样会挡。
+- 处理：Mac 上由 VPS2 经 `ssh mac` 手动装 0.8.11（zip sha512 与清单一致，`codesign --verify --deep` 通过，旧版留在 `~/AgentDesk-backups/AgentDesk-0.8.7.app`，app 在 `~/Applications`）；启动正常、连接 ready、`update_check current`。
+- 修复（`update-gate.js`）：`awaiting_details`、`awaiting_approval`、`needs_review` 不算忙（任务留在 VPS2，重启后照旧）；`docs/AUTO-UPDATE.md` 同步。注意 0.8.11 及以前还是旧规则，升到 0.8.12 这一次仍会被那两个任务挡住。
+- 群聊实测（VPS2 上以 mac 设备身份走真实链路，临时仓库，工作区 mac-5）：开始快照 → `group-put` → 组长规划 → Codex 修改并跑测试 → 组长验收 → `merge_ready`（约 70 秒，Bridge 未参与）；按 2.5 秒轮询 `task_activity`，规划、成员、验收每条命令和修改都实时出现，修改路径映射成本机路径（VPS2 路径映射后残留 0）；`group-get` → 合并（保存点 + 一个提交，期间的本机改动保留，通知数据列出 2 个文件、无密钥/敏感项）→ `apply` = completed/merged → 撤销回到合并前。测试的 ref、worktree、结果包已清掉。
+- 验证：`npm test` fail 0。
+- 没有验证：Mac 界面里实际看到的样子（无法远程截屏），要主人在 Mac 上发一条群聊确认。
+
 ## 2026-12-02 11:02（北京时间）· 0.8.11：群聊实时显示云端成员在做什么，路径映射到本机（只发客户端）
 
 - 主人要求：群聊里要在本地客户端实时显示服务器 CLI 具体做了什么，信息映射到本地，参考之前的展示。
