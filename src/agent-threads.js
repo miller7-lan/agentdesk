@@ -13,9 +13,9 @@ window.__agentThreadsReady = (async () => {
   const { $, esc, svg, store, D } = A;
   const avatars = window.AgentDeskAvatars;
   const api = window.desk.orchestrator;
-  // Members only: the lead (Claude) plans, diagnoses and accepts in the group itself, so it gets no conversation
-  // of its own under the group.
-  const ROLES = new Set(['codex', 'grok', 'gemini', 'antigravity']);
+  // Dispatches belong to members. A Claude work step may be a dispatch; the lead's own work stays in the group.
+  const ROLES = new Set(['claude', 'codex', 'grok', 'gemini', 'antigravity']);
+  const dispatchable = (step) => ROLES.has(step.role) && !['plan', 'accept', 'triage'].includes(step.capability);
   const capabilities = { plan: '规划', triage: '诊断', scout: '侦察', implement: '改代码', review: '审查', research: '查资料', accept: '验收' };
   const stepStates = { switched: '已换模型', waiting_choice: '等你选接手', waiting_permission: '等你批权限', replaced: '已改派', queued: '排队', waiting: '等待', running: '执行中', completed: '完成', failed: '失败', cancelled: '已停止', skipped: '跳过' };
   const taskTerminal = new Set(['completed', 'failed', 'cancelled']);
@@ -125,10 +125,10 @@ window.__agentThreadsReady = (async () => {
       !(it.taskId === task.id && it.stepId === step.id) &&
       !(it.taskId === task.id && related(step, (task.steps || []).find((other) => other.id === it.stepId) || { id: it.stepId })));
   }
-  function ensureThread(group, role, task, step, related = () => false) {
+  function ensureThread(group, role, task, step, related = () => false, historical = false) {
     const model = step?.model || '';
     const mine = threads().filter((s) => (s.group || s.project) === group && s.provider === role && (s.model || '') === model);
-    const holding = mine.find((s) => s.items.some((it) => it.t === 'dispatch-step' && it.taskId === task.id && it.stepId === step.id && it.snap?.state !== 'switched'));
+    const holding = mine.find((s) => s.items.some((it) => it.t === 'dispatch-step' && it.taskId === task.id && it.stepId === step.id && (historical || it.snap?.state !== 'switched')));
     if (holding) return holding;
     const free = mine.filter((s) => !busyFor(s, task, step, related))
       .sort((a, b) => (b.openedAt || b.order || 0) - (a.openedAt || a.order || 0))[0];
@@ -179,24 +179,56 @@ window.__agentThreadsReady = (async () => {
     return s.busy ? 'running' : steps.length || s.items.length ? 'done' : 'idle';
   }
 
+  function stepItem(thread, task, step) {
+    const existing = thread.items.find((item) => item.t === 'dispatch-step' && item.taskId === task.id && item.stepId === step.id);
+    if (existing) return existing;
+    const item = { t: 'dispatch-step', taskId: task.id, stepId: step.id, at: Date.parse(task.createdAt || '') || Date.now() };
+    const after = thread.items.findIndex((other) => other.t === 'dispatch-step' && other.at > item.at);
+    if (after === -1) thread.items.push(item); else thread.items.splice(after, 0, item);
+    return item;
+  }
+
+  const transferReason = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' };
+  function previousDispatches(task, step) {
+    const old = [...(step.history || [])];
+    const calls = (task.cliCalls || []).filter((call) => call.stepId === step.id);
+    for (const event of task.events || []) {
+      const { stepId, from, reason } = event.data || {};
+      if (stepId !== step.id || !from || !transferReason[reason]) continue;
+      const model = calls.findLast((call) => call.provider === from && call.startedAt <= event.time)?.model
+        || task.plan?.rounds?.flatMap((round) => round.steps || []).find((entry) => entry.id === stepId && entry.role === from)?.model;
+      old.push({ role: from, model, error: transferReason[reason] });
+    }
+    return old.filter((entry) => ROLES.has(entry.role) &&
+      (entry.role !== step.role || (entry.model || '') !== (step.model || '')));
+  }
+
   // Copies the latest state of a task into the conversations of the members who work on it.
   function apply(project, task) {
     if (P.ownsTask(task)) return false;
     const touched = new Set();
     const related = ancestry(task);
     for (const step of task.steps || []) {
-      if (!ROLES.has(step.role)) continue;
+      if (!dispatchable(step)) continue;
       const s = ensureThread(project, step.role, task, step, related);
-      // The same step in another conversation: an earlier model of this member (it was switched, e.g. when stuck)
-      // keeps its record with a note; a record from before conversations were split by model moves here.
+      const previous = previousDispatches(task, step);
+      for (const entry of previous) {
+        const other = ensureThread(project, entry.role, task, { ...step, model: entry.model }, related, true);
+        stepItem(other, task, step);
+      }
+      // Swapped models or providers keep their original dispatch records in this group.
+      // A duplicate with the same member and model can be moved into the correct parallel conversation.
       for (const other of threads()) {
-        if (other === s) continue;
+        if (other === s || (other.group || other.project) !== project) continue;
         const index = other.items.findIndex((it) => it.t === 'dispatch-step' && it.taskId === task.id && it.stepId === step.id);
         if (index < 0) continue;
         const old = other.items[index];
-        if (other.model && other.model !== step.model) {
-          if (old.snap?.state !== 'switched') {
-            old.snap = { ...(old.snap || {}), state: 'switched', switchedTo: step.model ? modelName(step.model) : '默认模型', switchedRole: step.role };
+        const prior = previous.findLast((entry) => entry.role === other.provider && (entry.model || '') === (other.model || ''));
+        if (prior || other.provider !== step.role || (other.model && other.model !== step.model)) {
+          const snap = { brief: step.brief, ...(old.snap || {}), state: 'switched', switchedTo: step.model ? modelName(step.model) : '默认模型',
+            switchedRole: step.role, error: prior?.error || old.snap?.error };
+          if (JSON.stringify(old.snap) !== JSON.stringify(snap)) {
+            old.snap = snap;
             other.status = threadStatus(other);
             touched.add(other);
           }
@@ -207,13 +239,7 @@ window.__agentThreadsReady = (async () => {
           touched.add(s);
         }
       }
-      let item = s.items.find((it) => it.t === 'dispatch-step' && it.taskId === task.id && it.stepId === step.id);
-      if (!item) {
-        item = { t: 'dispatch-step', taskId: task.id, stepId: step.id, at: Date.parse(task.createdAt || '') || Date.now() };
-        // Keep the conversation in the order the work was handed out, also when older tasks arrive later.
-        const after = s.items.findIndex((it) => it.t === 'dispatch-step' && it.at > item.at);
-        if (after === -1) s.items.push(item); else s.items.splice(after, 0, item);
-      }
+      const item = stepItem(s, task, step);
       // A step the lead retired after a failure: point its record at the step that took over, so the old
       // conversation says where the work continued instead of only showing the raw "replaced" state.
       const replacement = (task.steps || []).find((other) => other.id !== step.id && (other.replaces || []).includes(step.id) && other.state !== 'replaced');
@@ -256,10 +282,8 @@ window.__agentThreadsReady = (async () => {
           try {
             const full = await control(project, 'status', { taskId: task.id });
             fetched.set(task.id, full.updatedAt);
-            if (apply(project, full)) {
-              changed = true;
-              G.merge(project, full);
-            }
+            changed = apply(project, full) || changed;
+            G.merge(project, full);
           } catch { /* the group view keeps showing the summary; try again on the next round */ }
         }
       }
@@ -308,11 +332,14 @@ window.__agentThreadsReady = (async () => {
   async function open(project, role, taskId, stepId) {
     if (!ROLES.has(role)) return;
     // Where this exact step lives: its own conversation when it is a parallel branch, otherwise the task's.
-    const find = () => (taskId && stepId
-      ? D.sessions.find((session) => session.agentThread && session.items.some((it) => it.t === 'dispatch-step' && it.taskId === taskId && it.stepId === stepId && it.snap?.state !== 'switched'))
-        || D.sessions.find((session) => session.agentThread && session.items.some((it) => it.t === 'dispatch-step' && it.taskId === taskId && it.stepId === stepId))
-      : null) || (taskId ? D.sessions.find((session) => session.agentThread && session.provider === role && (session.group || session.project) === project &&
-        session.items.some((it) => it.t === 'dispatch-step' && it.taskId === taskId)) : null);
+    const candidates = () => threads().filter((session) => session.provider === role && (session.group || session.project) === project);
+    const find = () => {
+      if (!taskId) return candidates()[0];
+      const matching = candidates().filter((session) => session.items.some((item) => item.t === 'dispatch-step' && item.taskId === taskId &&
+        (!stepId || item.stepId === stepId)));
+      return matching.find((session) => session.items.some((item) => item.taskId === taskId &&
+        (!stepId || item.stepId === stepId) && item.snap?.state !== 'switched')) || matching[0];
+    };
     let s = find();
     // Not synced yet: read the task first, so the step opens in the conversation it really belongs to (a guess
     // made before reading would open an empty conversation next to the real one).
@@ -323,12 +350,10 @@ window.__agentThreadsReady = (async () => {
         if (apply(project, task)) persist();
         G.merge(project, task);
         fresh = true;
-      } catch { /* fall back to an empty conversation that fills in on the next sync */ }
+      } catch { /* A missing status is not a dispatched conversation. */ }
       s = find();
     }
-    if (!s && taskId) s = ensureThread(project, role, { id: taskId, createdAt: new Date().toISOString() }, { id: stepId || '任务' });
-    if (!s) s = D.sessions.find((session) => session.agentThread && session.provider === role && (session.group || session.project) === project);
-    if (!s) return;
+    if (!s) { A.toast('原派遣记录暂时无法读取。'); return; }
     s.openedAt = Date.now();
     persist();
     A.openSession(s.id);

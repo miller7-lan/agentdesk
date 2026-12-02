@@ -35,10 +35,10 @@ const providers = {
     failure: (event) => event.type === 'result' && event.is_error && String(event.result || event.subtype || 'error'),
   },
   grok: {
-    args: (prompt, readonly, session) => [
+    args: (prompt, readonly, session, _model, freshSession) => [
       '--no-auto-update', '--output-format', 'plain', '--permission-mode', readonly ? 'dontAsk' : 'acceptEdits',
       '--allow', 'Read', '--allow', 'Grep', '--allow', 'WebSearch', '--allow', 'WebFetch', '--allow', 'Fetch',
-      ...(readonly ? ['--deny', 'Edit'] : ['--allow', 'Edit']), '--deny', 'Bash', '--session-id', session, '-p', prompt,
+      ...(readonly ? ['--deny', 'Edit'] : ['--allow', 'Edit']), '--deny', 'Bash', freshSession ? '--session-id' : '--resume', session, '-p', prompt,
     ],
     plain: true,
     promptArg: true,
@@ -185,11 +185,12 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
   if (signal.aborted) throw signal.reason;
   const provider = config.template ? templateProvider(config.template) : providers[name];
   if (!provider) throw new Error(name + '_not_supported');
-  if ((provider.plain && !provider.template && !session) || (provider.generateSession && !session)) {
+  const freshSession = !session && ((provider.plain && !provider.template) || provider.generateSession);
+  if (freshSession) {
     session = randomUUID();
     onSession(session);
   }
-  const args = provider.args(prompt, readonly, session, model);
+  const args = provider.args(prompt, readonly, session, model, freshSession);
   // The CLI's own print deadline must end before the controller's outer timeout, so the child can exit
   // cleanly and its session can be resumed instead of being killed as cli_timeout.
   if (printTimeoutMs) {

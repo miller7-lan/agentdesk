@@ -1543,7 +1543,7 @@ window.__groupReady = (async () => {
     const task = [...group.records.values()].find((item) => eventId.startsWith(item.id + ':'));
     if (!task) return null;
     const rest = eventId.slice(task.id.length + 1);
-    if (rest === 'start' || rest.startsWith('hand:')) return null;
+    if (rest === 'start' || rest === 'answer' || rest === 'local-test' || /^(hand|event):/.test(rest)) return null;
     return { task, stepId: rest.startsWith('#') ? '' : rest };
   }
   // What the members' CLIs do runs on VPS2: their commands, edits and tool calls name VPS2's working trees
@@ -1595,7 +1595,7 @@ window.__groupReady = (async () => {
   // The data for the surface's left side (lancer-shell.js navFor): every project with its group chats and the person's
   // own single chats (the lead's read-only dispatch records stay in the group's task lines), and what to do on a click.
   const LANCER_RUNNING = new Set(['planning', 'running', 'applying', 'testing', 'triaging']);
-  function lancerNav({ project = projectIdOf(state.group), chat = null } = {}) {
+  function lancerNav({ project = projectIdOf(state.group), chat = null, group = state.group } = {}) {
     const sessions = A.D.sessions || [];
     const projects = (A.D.projects || []).map((project) => {
       const list = groupsOf(project.id).map(({ id, name }) => {
@@ -1611,7 +1611,7 @@ window.__groupReady = (async () => {
       return { id: project.id, name: project.name, groups: list, chats, running: list.some((group) => group.running) };
     });
     return {
-      projects, project, group: state.group, chat,
+      projects, project, group, chat,
       members: shownMembers().filter((id) => id !== 'you' && id !== 'local'),
       openGroup: (id) => A.openGroup(id),
       openChat: (id) => A.openSession(id),
@@ -1707,7 +1707,7 @@ window.__groupReady = (async () => {
       startVerify(group, task);
     }
   }
-  api.onGroupVerifyProgress?.((value) => {
+  api?.onGroupVerifyProgress?.((value) => {
     const run = verifyRuns.get(value?.taskId);
     if (!run) return;
     if (value.phase === 'output') run.output = (run.output + value.text).slice(-16000);
@@ -1797,12 +1797,13 @@ window.__groupReady = (async () => {
 
   function syncLancer() {
     const shell = window.AgentDeskLancer;
-    const group = state.group && currentGroup();
+    const chat = !state.group && state.active && A.sess(state.active);
+    const dispatch = chat?.agentThread ? chat : null;
+    const group = state.group ? currentGroup() : dispatch ? groups.get(dispatch.group || dispatch.project) : null;
     if (!shell) return;
     if (!group) {
       // A single chat stays in the same window: the menu on the left, the chat in the middle.
       // With nothing open the menu shows all projects and the middle the classic empty state.
-      const chat = !state.group && state.active && A.sess(state.active);
       shell.showDirect({
         projectName: A.proj(chat?.project)?.name || '',
         memberName: (id) => (id === 'you' ? '你' : id === 'lead' ? '组长' : memberName(id)),
@@ -1810,12 +1811,12 @@ window.__groupReady = (async () => {
       });
       return;
     }
-    const project = A.proj(state.group);
-    autoVerify(group);
+    const project = A.proj(projectIdOf(group.id));
+    if (!dispatch) autoVerify(group);
     // What the selected task waits for from you (the lead's questions, the plan to confirm), with its buttons; the
     // Lancer conversation shows the history, this box above the composer is where you act.
     const pending = $('#groupPending');
-    if (pending) {
+    if (pending && !dispatch) {
       const task = group.records.get(group.selected) || [...group.records.values()].filter((item) => !item.redacted && belongs(group, item)).at(-1);
       const waiting = task && ['awaiting_details', 'awaiting_approval'].includes(task.state);
       const html = waiting ? planMessages(task).at(-1) || '' : lancerActions(group, task);
@@ -1823,23 +1824,29 @@ window.__groupReady = (async () => {
       pending.hidden = !html;
     }
     shell.show({
-      projectName: project?.name || nameOf(state.group),
+      projectName: project?.name || nameOf(group.id),
       tasks: [...group.records.values()].filter((task) => !task.redacted && belongs(group, task)),
-      chats: (A.D.sessions || []).filter((chat) => chat.project === projectIdOf(state.group)).slice(0, 8),
+      chats: (A.D.sessions || []).filter((chat) => chat.project === projectIdOf(group.id) && !chat.agentThread).slice(0, 8),
+      dispatch,
       memberName: (id) => (id === 'you' ? '你' : id === 'lead' ? '组长' : memberName(id)),
       describe: textOf,
       groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
       selected: group.selected,
-      sessionKey: 'group:' + state.group,
-      nav: lancerNav(),
-      activities: Object.fromEntries([...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
+      sessionKey: dispatch ? 'dispatch:' + dispatch.id : 'group:' + group.id,
+      nav: lancerNav({ project: projectIdOf(group.id), group: group.id, chat: dispatch?.id }),
+      activities: Object.fromEntries(dispatch ? dispatch.items.filter((item) => item.activity && item.snap?.state !== 'switched')
+        .map((item) => [item.taskId + ':' + item.stepId, item.activity])
+        : [...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
       onToggle: (id, open) => {
+        if (dispatch) return; // Dispatch activity is refreshed by agent-threads.js, keyed by its own session.
         if (open) { lancerOpen.add(id); if (!lancerActivity.get(id)?.activity || lancerRunning(group, id)) loadLancerActivity(group, id); }
         else lancerOpen.delete(id);
       },
       onSelectSession: (id) => {
         if (id.startsWith('chat:')) { A.openSession(id.slice(5)); return; }
-        group.selected = id; setRecipient(group); repaint();
+        group.selected = id;
+        if (dispatch) { A.openGroup(group.id); return; }
+        setRecipient(group); repaint();
       },
       onSelectLane: (id) => { if (id !== 'all' && group.records.has(id)) { group.selected = id; setRecipient(group); } },
       // A node on another task line switches the conversation to that line, so its guide line has a row to reach.
@@ -1848,6 +1855,7 @@ window.__groupReady = (async () => {
         if (task && task.id !== group.selected) { group.selected = task.id; setRecipient(group); repaint(); }
       },
     });
+    if (dispatch) return;
     for (const id of new Set([...lancerOpen, ...lancerLive(group)])) {
       const entry = lancerActivity.get(id);
       if (lancerRunning(group, id) && !entry?.loading && Date.now() - (entry?.at || 0) > LIVE_EVERY) loadLancerActivity(group, id);

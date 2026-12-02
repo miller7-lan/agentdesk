@@ -1145,3 +1145,7 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 .verify-live, .verify-output pre { max-height: 220px; overflow: auto; white-space: pre-wrap; font-size: 11.5px; line-height: 1.4;
   background: rgba(0, 0, 0, .05); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
 .verify-card small { display: block; opacity: .7; margin: 4px 0; }
+
+#lancerShell .adn-dispatch-composer { width: 100%; }
+#lancerShell .adn-dispatch-composer .thread-banner { margin: 0 0 8px; }
+#lancerShell .adn-dispatch-composer .composer { padding: 0; }

@@ -25,9 +25,9 @@ test('each CLI gets the reasoning effort the way it accepts it, and unknown leve
   const spawn = childProcess.spawn;
   t.mock.method(childProcess, 'spawn', (file, args, options) => spawn(process.execPath, [file, ...args], options));
   const { runAdapter } = require('../orchestrator/adapters');
-  const run = async (name, effort) => {
+  const run = async (name, effort, session) => {
     const { output } = await runAdapter({ name, config: { bin, env: { FAKE_KIND: name, PATH: process.env.PATH } }, cwd: dir, prompt: 'p',
-      readonly: true, timeout: 10000, signal: new AbortController().signal, log: path.join(dir, name + '.log'), onSession() {}, effort });
+      readonly: true, timeout: 10000, signal: new AbortController().signal, log: path.join(dir, name + '.log'), onSession() {}, effort, session });
     return JSON.parse(output.trim().split('\n').at(-1));
   };
   const codex = await run('codex', 'high');
@@ -36,6 +36,11 @@ test('each CLI gets the reasoning effort the way it accepts it, and unknown leve
   assert.equal(claude.env, 'max');                              // through the environment, which every version honours
   const grok = await run('grok', 'xhigh');
   assert.equal(grok.args[grok.args.indexOf('--effort') + 1], 'xhigh');
+  const created = grok.args[grok.args.indexOf('--session-id') + 1];
+  assert.match(created, /^[0-9a-f-]{36}$/);
+  const resumed = await run('grok', 'xhigh', created);
+  assert.equal(resumed.args[resumed.args.indexOf('--resume') + 1], created);
+  assert.ok(!resumed.args.includes('--session-id'));
   const unknown = await run('grok', 'ultra');
   assert.ok(!unknown.args.includes('--effort'));                // never passed on
 });

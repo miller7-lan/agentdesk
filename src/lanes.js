@@ -206,7 +206,7 @@
       return found ? time(found.time) : 0;
     };
     const startOf = (step) => time(step.startedAt) || eventTime(step.id + ':started');
-    const endOf = (step) => time(step.endedAt) || eventTime(step.id + ':completed') || eventTime(step.id + ':failed');
+    const endOf = (step) => time(step.finishedAt || step.endedAt) || eventTime(step.id + ':completed') || eventTime(step.id + ':failed');
     const plan = task.plan?.rounds?.at(-1);
     // A step stopped by a direction change never ran. It stays in the task record, but the lane shows only the
     // work that is actually part of the plan; otherwise the replacement steps look duplicated beside it.
@@ -217,7 +217,14 @@
     const nodes = [];
     const checks = [];
     const add = (node) => nodes.push({ model: '', meta: '', summary: '', fail: false, ...node });
-    const planAt = eventTime('plan_ready') || time(task.createdAt) || 0;
+    const planAt = eventTime('plan_proposed') || eventTime('planning_started') || time(task.createdAt) || 0;
+    const plannedById = new Map(planned.map((step) => [step.id, step]));
+    const stepLabel = (step) => {
+      const brief = String(step.title || plannedById.get(step.id)?.title || '').trim();
+      const builtin = { scan: '扫描', clean: '清理', verify: '复核' };
+      const name = brief || builtin[step.id] || step.id;
+      return (capability[step.capability] || '步骤') + ' · ' + (name.length > 28 ? name.slice(0, 27) + '…' : name);
+    };
 
     // Plan milestones stay in the lead's lane and always start the graph.
     if (plan || ['planning', 'awaiting_details', 'awaiting_approval'].includes(task.state)) {
@@ -229,8 +236,14 @@
       add({ role: 'claude', kind: 'start', label: '任务指派', detail: task.provider ? '直接交给 ' + (memberName?.(task.provider) || task.provider) : '直接派给成员',
         state: 'completed', at: planAt });
     }
-    if (task.plan?.approved) add({ role: 'claude', kind: 'checkpoint', label: '方案确认',
-      detail: '你确认了第 ' + task.plan.approved + ' 版', meta: steps.length + ' 步', state: 'completed', at: planAt + 1 });
+    if (task.plan?.approved) {
+      const autoAt = eventTime('plan_auto_approved');
+      const confirmedAt = eventTime('plan_approved');
+      const automatic = autoAt && autoAt > confirmedAt;
+      add({ role: 'claude', kind: 'checkpoint', label: automatic ? '方案自动确认' : '方案确认',
+        detail: '第 ' + task.plan.approved + ' 版', meta: planned.length + ' 步',
+        state: 'completed', at: Math.max(autoAt, confirmedAt) || eventTime('plan_ready') || planAt + 1 });
+    }
     const roundAnswer = [...(task.plan?.rounds || [])].reverse().find((r) => r?.answer)?.answer;
     const directAnswer = task.answer || roundAnswer || '';
     if (directAnswer && !steps.length) {
@@ -243,21 +256,91 @@
       .sort((a, b) => (a.at && b.at ? a.at - b.at : a.at ? -1 : b.at ? 1 : a.index - b.index));
     for (const { step } of ordered) {
       const state = endedState(task.state, step.state || 'proposed');
-      const cap = capability[step.capability] || '步骤';
+      const label = stepLabel(step);
       const started = startOf(step), ended = endOf(step);
       const took = started && ended && ended >= started ? span(ended - started) : '';
       const files = Array.isArray(step.paths) ? step.paths.length : 0;
       const tries = step.history?.length || step.reassigns || 0;
       const verdict = step.verdict?.verdict ? VERDICT[step.verdict.verdict] : '';
-      const failed = failedRecord(step, state);
-      const meta = [state === 'replaced' && failed ? '失败记录' : '', took, files ? files + ' 个文件' : '', tries ? '第 ' + (tries + 1) + ' 次' : '', verdict].filter(Boolean).join(' · ');
-      const summary = String(step.error || step.output || step.brief || '').replace(/\s+/g, ' ').trim();
-      add({ role: step.role || 'claude', memberStep: !['plan', 'accept', 'triage'].includes(step.capability), label: cap, stepId: step.id, state, model: step.model || '',
+      const failed = failedRecord(step, state) || Boolean(verdict && !['pass', 'accept', 'accept_with_risk'].includes(step.verdict.verdict));
+      const count = Math.max(step.attempts || 0, tries + 1);
+      const meta = [STEP_STATE[state] || state, took, files ? files + ' 个文件' : '', count > 1 ? '第 ' + count + ' 次' : '', verdict].filter(Boolean).join(' · ');
+      const summary = String(step.error || step.verdict?.summary || step.output || step.brief || '').trim();
+      const finished = ['completed', 'accepted', 'failed', 'replaced', 'stopped'].includes(state);
+      add({ role: step.role || 'claude', memberStep: !['plan', 'accept', 'triage'].includes(step.capability), label, stepId: step.id, state, model: step.model || '',
         dependsOn: Array.isArray(step.dependsOn) ? step.dependsOn : [],
         kind: failed ? 'error' : step.capability === 'review' || step.capability === 'accept' ? 'review'
           : step.capability === 'triage' ? 'retry' : state === 'completed' ? 'commit' : 'start',
-        meta, summary: summary.slice(0, 220), at: started || ended || 0, fail: failed,
-        flight: ['completed', 'accepted'].includes(state) });
+        meta, summary, at: (finished ? ended : started) || started || 0, fail: failed,
+        flight: !failed && ['completed', 'accepted'].includes(state) });
+    }
+
+    // Keep historical attempt events beside the current step. A later success can change step.state, but
+    // it cannot change which member failed, where it retried, or why a different model took over.
+    const byId = new Map(allSteps.map((step) => [step.id, step]));
+    const calls = new Map();
+    for (const call of task.cliCalls || []) {
+      if (!calls.has(call.stepId)) calls.set(call.stepId, []);
+      calls.get(call.stepId).push(call);
+    }
+    const counts = new Map();
+    for (const [index, event] of events.entries()) {
+      const match = /^([\w-]+):(.+)$/.exec(event.detail || '');
+      const step = match && byId.get(match[1]);
+      const at = time(event.time);
+      const recordId = 'event:' + (event.sequence ?? event.id ?? index);
+      const history = step?.history || [];
+      if (!step) {
+        const milestone = {
+          acceptance_rework: ['retry', '组长要求返工'],
+          verify_pending: ['wait', '等待本机验证'],
+          verify_failed: ['error', '本机验证未通过'],
+          merge_ready: ['checkpoint', '等待合并'],
+          merged: ['merge', '已合并到本机'],
+        }[event.detail];
+        if (milestone) add({ recordId, kind: milestone[0], label: milestone[1], role: event.detail.startsWith('verify_') ? 'local' : 'claude',
+          state: milestone[0] === 'wait' ? 'waiting' : milestone[0] === 'error' ? 'failed' : 'completed',
+          fail: milestone[0] === 'error', at });
+        continue;
+      }
+      const detail = match[2];
+      const attempt = counts.get(step.id) || 0;
+      const historical = history[attempt];
+      const candidates = calls.get(step.id) || [];
+      const call = detail === 'started'
+        ? candidates.find((entry) => time(entry.startedAt) >= at && time(entry.startedAt) - at < 1000)
+        : candidates.findLast((entry) => time(entry.startedAt) <= at);
+      let role = event.role || call?.provider || historical?.role || step.role || 'claude';
+      let model = call ? call.model || '' : historical?.model || step.model || '';
+      let label, summary, kind;
+      const stalled = /^stalled:(\w+):(\d+)$/.exec(detail);
+      const reassigned = /^reassigned:(\w+)->(\w+):(quota|auth|busy)$/.exec(detail);
+      const handed = /^(?:handover|model_switch|reassigned_by_lead):([^/]+)\/([^>]+)->([^/]+)\/(.+?)(?::stalled)?$/.exec(detail);
+      if (stalled) {
+        kind = 'error'; role = stalled[1]; label = '无输出超时';
+        summary = '连续 ' + stalled[2] + ' 分钟没有 CLI 输出，主控已停止这一轮。';
+      } else if (detail === 'failed') {
+        counts.set(step.id, attempt + 1);
+        if (step.state === 'failed' && at === endOf(step)) continue;
+        kind = 'error'; label = '执行失败';
+        summary = event.data?.error || historical?.error || (step.state === 'replaced' ? step.error : '') || '本轮 CLI 执行失败。';
+      } else if (detail === 'resuming_session' || /^continuing:\d+\/\d+$/.test(detail)) {
+        kind = 'retry'; label = detail === 'resuming_session' ? '尝试续跑原会话' : '续跑 ' + detail.split(':')[1];
+      } else if (reassigned) {
+        role = reassigned[1]; model = call?.model || plannedById.get(step.id)?.model || '';
+        kind = reassigned[3] === 'busy' ? 'retry' : 'error';
+        label = '改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
+        summary = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' }[reassigned[3]];
+      } else if (handed) {
+        role = handed[1]; model = handed[2]; kind = 'retry'; label = '换模型 → ' + handed[4];
+        summary = (memberName?.(handed[3]) || handed[3]) + ' 接手';
+      } else if (detail === 'started' && at && (step.state !== 'running' || Math.abs(at - startOf(step)) > 1000)) {
+        kind = 'start'; label = '开始执行';
+      }
+      if (kind) add({ recordId, role, model, memberStep: !['plan', 'accept', 'triage'].includes(step.capability),
+        kind, label: label + ' · ' + stepLabel(step), state: kind === 'error' ? 'failed' : 'completed',
+        ...(kind === 'start' && { dependsOn: step.dependsOn || [] }),
+        summary: summary || '', historyStep: step.id, fail: kind === 'error', at });
     }
 
     if (task.acceptance && !steps.some((step) => step.capability === 'accept' && step.state === 'completed')) {
@@ -272,7 +355,8 @@
       // check under the graph instead of taking a whole column.
       const ok = task.testResult.code === 0;
       checks.push({ kind: 'test', label: '本机测试', detail: ok ? '自动验证通过' : '自动验证失败', state: ok ? 'completed' : 'failed',
-        fail: !ok, summary: String(task.testResult.output || '').replace(/\s+/g, ' ').slice(0, 220) });
+        fail: !ok, role: 'local', recordId: 'local-test', at: eventTime('test_passed') || eventTime('windows_test_started') || time(task.updatedAt),
+        summary: String(task.testResult.output || '').trim() });
     }
     const waiting = {
       awaiting_details: ['you', '等你补充'],

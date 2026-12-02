@@ -9,7 +9,8 @@ function load() {
   const context = vm.createContext({ window, document: { documentElement: {}, getElementById: () => null }, MutationObserver: class { observe() {} },
     matchMedia: () => ({ matches: false }), setTimeout, clearTimeout, console });
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/lancer-shell.js'), 'utf8'), context);
-  return window.AgentDeskLancer;
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../src/lanes.js'), 'utf8'), context);
+  return { ...window.AgentDeskLancer, groupModel: window.AgentDeskLanes.groupModel };
 }
 
 test('0.8.6: a follow-up (继续, 让组长重新来) joins the task line it answers instead of adding one more line', () => {
@@ -82,4 +83,51 @@ test('a Claude member keeps its lane and a direct answer has exactly one tree ev
     ] }) });
   assert.equal(fixture.events.filter((e) => e.label === '组长答复').length, 1);
   assert.ok(fixture.messages['ai:claude'].some((row) => row.text === 'member report'));
+});
+
+test('GitTree keeps a timed-out attempt, its CLI error, retry, and failed verdict after recovery', () => {
+  const { toFixture, groupModel } = load();
+  const task = {
+    id: 'qa', prompt: '扫描并清理', state: 'running', createdAt: 1000,
+    plan: { approved: 1, rounds: [{ steps: [{ id: 'scan' }, { id: 'clean' }, { id: 'verify' }] }] },
+    steps: [
+      { id: 'scan', role: 'grok', model: 'fast', capability: 'scout', state: 'completed', startedAt: 6000, finishedAt: 7000,
+        history: [{ role: 'grok', model: 'slow', error: 'cli_exit_1: Session ID is already in use.' }] },
+      { id: 'clean', role: 'grok', capability: 'implement', state: 'completed', dependsOn: ['scan'], startedAt: 8100, finishedAt: 8200 },
+      { id: 'verify', role: 'claude', capability: 'review', state: 'completed', dependsOn: ['scan', 'clean'], startedAt: 9000, finishedAt: 10000,
+        verdict: { verdict: 'rework', summary: '只释放 41 MiB，目标未达到' } },
+    ],
+    events: [
+      { detail: 'plan_ready', time: 1300 }, { detail: 'plan_auto_approved', time: 1400 },
+      { detail: 'scan:started', role: 'grok', time: 2000 },
+      { detail: 'scan:stalled:grok:10', time: 3000 },
+      { detail: 'scan:resuming_session', role: 'grok', time: 3100 },
+      { detail: 'scan:failed', role: 'grok', time: 4200 },
+      { detail: 'scan:handover:grok/slow->grok/fast', time: 5000 },
+      { detail: 'clean:reassigned:codex->grok:quota', role: 'codex', time: 8000 },
+    ],
+  };
+  const f = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel });
+  const stalled = f.events.find((e) => e.label.includes('无输出'));
+  const failed = f.events.find((e) => e.summary.includes('Session ID'));
+  assert.equal(stalled?.kind, 'error');
+  assert.equal(failed?.lane, 'ai:grok');
+  assert.ok(f.events.some((e) => e.kind === 'retry' && e.retryTarget === stalled.id));
+  assert.ok(f.events.some((e) => e.lane === 'ai:codex' && e.summary.includes('额度')));
+  assert.ok(f.events.find((e) => e.id === 'qa:verify')?.fail);
+  assert.ok(f.events.find((e) => e.id === 'qa:verify')?.summary.includes('只释放 41 MiB'));
+  assert.equal(f.events.find((e) => e.id === 'qa:scan')?.fail, false);
+});
+
+test('opening a particular dispatch preserves the group tree and filters the conversation by its step records', () => {
+  const { toFixture, groupModel } = load();
+  const task = { id: 'qa', prompt: '两项独立任务', steps: [
+    { id: 'a', role: 'grok', capability: 'scout', state: 'completed', output: 'dispatch A' },
+    { id: 'b', role: 'grok', capability: 'research', state: 'completed', output: 'dispatch B' },
+  ] };
+  const f = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel,
+    dispatch: { provider: 'grok', items: [{ t: 'dispatch-step', taskId: 'qa', stepId: 'b', snap: {} }] } });
+  assert.ok(f.events.some((e) => e.id === 'qa:a'), 'A is still in the group tree');
+  assert.ok(f.messages['ai:grok'].some((row) => row.text === 'dispatch B'));
+  assert.ok(!f.messages['ai:grok'].some((row) => row.text === 'dispatch A'));
 });

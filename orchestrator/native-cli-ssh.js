@@ -281,16 +281,25 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     group_result_missing: '结果还没准备好。', group_put_incomplete: '项目快照没有完整传到 VPS2，请重试。',
     group_request_invalid: '请求无效（请先更新 VPS2 / AgentDesk）。',
   };
-  function groupTransfer(args, { from, to, timeout = 30 * 60_000 }) {
+  async function groupTransfer(args, options) {
     const call = invocation(args, false);
+    try { return await transferGroupOnce(call, options); }
+    catch (error) {
+      if (!error.sshFailure || call.choice.route !== 'direct') throw error;
+      const retry = invocation(args, false);
+      if (retry.choice.route !== 'jump') throw error;
+      return transferGroupOnce(retry, options);
+    }
+  }
+  function transferGroupOnce(call, { from, to, timeout = 30 * 60_000 }) {
     return new Promise((resolve, reject) => {
       let input = 'ignore';
       let output = 'pipe';
+      const close = () => { for (const fd of [input, output]) if (typeof fd === 'number') { try { fs.closeSync(fd); } catch {} } };
       try {
         if (from) input = fs.openSync(from, 'r');
         if (to) output = fs.openSync(to, 'w', 0o600);
-      } catch (error) { reject(error); return; }
-      const close = () => { for (const fd of [input, output]) if (typeof fd === 'number') { try { fs.closeSync(fd); } catch {} } };
+      } catch (error) { close(); reject(error); return; }
       let child;
       try { child = spawn(SSH, call.args, { windowsHide: true, stdio: [input, output, 'pipe'], env: { ...process.env, ...call.env } }); }
       catch (error) { close(); reject(error); return; }
@@ -307,6 +316,11 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         const reason = err.trim().split('\n').pop() || 'group_transfer_failed';
         const error = new Error(GROUP_ERRORS[reason] || reason);
         error.code = reason;
+        if (code === 255) {
+          const failure = classifySshFailure({ stderr: err, code, route: call.choice.route });
+          call.route.noteFailure(call.choice.route, failure);
+          error.sshFailure = ['transport', 'dns'].includes(failure.kind);
+        }
         reject(error);
       });
     });
