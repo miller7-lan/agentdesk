@@ -2802,9 +2802,10 @@ window.__groupReady = (async () => {
       if (group === currentGroup() && input.value.trim() === draft) input.value = '';
       return;
     }
-    // ...and while the lead's task is still under way, the message changes that task's plan (same task, same
-    // workbench): the lead keeps what is done and plans the rest again. Only a finished task starts a new one.
-    if (waiting && !waiting.redacted && waiting.state && !terminal.has(waiting.state) && !waitingForPlan(waiting) && waiting.plan) {
+    // ...and while the lead's task is still under way (or failed and the person asks to continue/retry), the message
+    // changes that task's plan (same task, same workbench): the lead keeps what is done and plans the rest again.
+    const continueFailed = waiting?.state === 'failed' && /^(?:继续|重试|接着|再试|重新|continue|resume|retry)/i.test(draft);
+    if (waiting && !waiting.redacted && waiting.state && (!terminal.has(waiting.state) || continueFailed) && !waitingForPlan(waiting) && waiting.plan) {
       if (isExample(group.id)) {
         updateTask(group, waiting.id, { state: 'planning', detail: 'plan_revise_requested' });
         input.value = '';

@@ -87,7 +87,8 @@
       const t0 = time(task.createdAt);
       const add = (event) => raw.push({ at: event.at || t0, ...event, lane: laneOf(event.actor) });
       rows.push({ lane: laneOf('lead'), id: task.id + ':ask', kind: 'user', at: t0, after: task.id + ':start', text: typed(task.prompt), timestampLabel: clockText(t0) });
-      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: short(typed(task.prompt), 14) || '任务', summary: typed(task.prompt).slice(0, 200), at: t0 });
+      add({ id: task.id + ':start', kind: 'start', actor: 'you', label: '你 · ' + (short(typed(task.prompt), 40) || '任务'), summary: typed(task.prompt).slice(0, 200), at: t0 });
+      if (task.prompt) details[task.id + ':start'] = [{ id: task.id + ':ask-detail', kind: 'think', label: '你的需求', duration: '', detail: typed(task.prompt) }];
       let previous = null;
       let lastEvent = task.id + ':start', lastWork = '', lastFail = '';
       const byStep = new Map();
@@ -133,7 +134,7 @@
         const ansAt = time(task.updatedAt) || t0 + model.nodes.length + 2;
         const cleanAnswer = readable(answerText);
         add({ id: ansId, kind: 'commit', actor: 'lead', label: '组长答复', summary: cleanAnswer.slice(0, 120), at: ansAt });
-        details[ansId] = [{ id: ansId + ':reply', kind: 'message', label: '组长答复', duration: '', detail: cleanAnswer }];
+        details[ansId] = [{ id: ansId + ':reply', kind: 'think', label: '组长答复', duration: '', detail: cleanAnswer }];
         rows.push({ lane: laneOf('lead'), id: ansId + ':say', kind: 'assistant', at: ansAt + 1, after: ansId, actor: 'lead', text: cleanAnswer, timestampLabel: clockText(ansAt) });
         stat('lead').steps += 1;
       } else if (task.state === 'failed' && task.error && !rows.some((r) => r.id.startsWith(task.id + ':') && r.kind === 'assistant')) {
@@ -164,7 +165,7 @@
       const { actor, steps } = stats.get(laneId);
       titles[laneId] = { title: memberName(actor) + ' · 运行情况', branch: steps ? steps + ' 步' : '' };
       const list = rows.filter((row) => row.lane === laneId).map(({ lane, after, at, ...row }) => ({ ...row, time: (timeOf.get(after) ?? 0) + (row.kind === 'user' ? -0.1 : 0.2) }));
-      for (const event of events.filter((item) => item.lane === laneId && item.kind !== 'start')) {
+      for (const event of events.filter((item) => item.lane === laneId)) {
         const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
           timestampLabel: clocks.get(event.id) || '', steps: steps.length ? steps : details[event.id] || [] });
@@ -207,7 +208,7 @@
   }
 
   // ---- mounting ----
-  let host = null, composerHome = null, lastArgs = null, laneChoice = 'all';
+  let host = null, composerHome = null, lastArgs = null, laneChoice = '';
   const css = () => document.getElementById('lancerProcessCss');
   const composer = () => document.getElementById('groupForm');
 
@@ -563,8 +564,8 @@
     toggle.title = tools ? '右侧换回任务树' : '右侧显示任务详情：补丁审核与应用、改动、步骤输出、成员';
     toggle.hidden = direct;
     const data = toFixture(args);
-    // Lanes are members now: the conversation shows every member's work unless the person picked one lane.
-    const lane = data.lanes.some((item) => item.id === laneChoice) ? laneChoice : 'all';
+    // Lanes are members now: default to the lead lane so user & assistant messages render inline (user can still pick 全部会话).
+    const lane = laneChoice === 'all' ? 'all' : (data.lanes.some((item) => item.id === laneChoice) ? laneChoice : (data.lanes[0]?.id || 'all'));
     window.LancerProcess.render(host, {
       data, lane, time: data.timelineEnd + 1, composer: direct ? emptyComposer() : form,
       ...(direct ? { conversation: directElement() } : {}),
