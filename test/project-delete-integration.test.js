@@ -56,7 +56,8 @@ test('project deletion through the real Bridge control socket clears both sides 
 
 test('releaseWorkspace: the last project on a slot takes the slot\'s leftover tasks and its Git copy with it', async t => {
   const { projectDelete } = require('../orchestrator/project-delete');
-  const base = await fs.mkdtemp(path.join(os.tmpdir(), 'ad-release-'));
+  // Real path: macOS tmp is behind /var → /private/var and Windows may give an 8.3 name; the repository check compares real paths.
+  const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ad-release-')));
   t.after(() => fs.rm(base, { recursive: true, force: true }));
   const repository = path.join(base, 'repos', 'mac-5.git');
   await fs.mkdir(repository, { recursive: true });

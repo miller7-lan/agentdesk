@@ -2,6 +2,11 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 02:35（北京时间）· 0.10.1 重发 0.10.0
+
+- 0.10.0 的打包在 Mac/Windows 上失败：新测试 releaseWorkspace 用 mkdtemp 的原始路径，macOS 的 /var→/private/var 和 Windows 8.3 名让 realpath 检查判为 project_repository_changed。测试改用 realpath；功能代码未改（VPS2 为 Linux，不受影响）。v0.10.0 标签保留未发布。
+- 验证：npm test 通过；看 release.yml 两个平台的 build 与 upload-vps2。
+
 ## 2026-12-03 02:20（北京时间）· 0.10.0 状态条、动作按钮、删除项目修复与冻结、合并覆盖、成员切换、图例分类
 
 - 断网可见性：src/orchestrator.js 新增状态条（statusTask/nowLine/eventLine/trackConnection）、离线横幅和回来后的补报卡片；真机断网测试（任务 8bb8 accept-10：computer_offline → waiting_computer → 电脑连上后在原会话继续）通过。
