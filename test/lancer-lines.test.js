@@ -149,3 +149,22 @@ test('0.9.3: a task line shows its newest real request; 继续 keeps the title; 
   assert.equal(lines.find((line) => line.id === 'dddddddd-4').title, '另一个问题');
   assert.ok(fixture.minimumGraphHeight >= fixture.events.length * 36);
 });
+
+test('0.9.6: member lanes carry their AI company logo; the person and 本机 have none', () => {
+  const { toFixture } = load();
+  const task = { id: 'gggggggg-6', prompt: '修一下测试', state: 'completed', createdAt: '2026-12-02T03:00:00Z' };
+  const groupModel = () => ({ nodes: [
+    { role: 'claude', kind: 'plan', label: '规划', state: 'completed', at: '2026-12-02T03:00:01Z' },
+    { role: 'codex', kind: 'step', label: '改代码', stepId: 'fix', state: 'completed', at: '2026-12-02T03:00:05Z' },
+    { role: 'antigravity', kind: 'step', label: '审查', stepId: 'rev', state: 'completed', at: '2026-12-02T03:00:09Z' },
+  ] });
+  const fixture = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel });
+  const logo = Object.fromEntries(fixture.lanes.map((lane) => [lane.id, lane.logo]));
+  assert.equal(logo['ai:lead'], './avatar-assets/claude.svg');
+  assert.match(logo['ai:codex'], /^\.\/avatar-assets\/codex-(dark|light)\.svg$/);
+  assert.equal(logo['ai:antigravity'], './avatar-assets/antigravity.svg');
+  for (const lane of fixture.lanes.filter((item) => ['you', 'local'].includes(item.relay?.[0]))) assert.equal(lane.logo, undefined);
+  const { PATCHES } = require('node:fs').readFileSync(require('node:path').join(__dirname, '../src/vendor/lancer-process/process.js'), 'utf8')
+    .includes('className:"lt-wrap"') ? { PATCHES: true } : { PATCHES: false };
+  assert.ok(PATCHES, 'bundle shows the logo in front of the member tag');
+});

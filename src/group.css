@@ -1173,3 +1173,9 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 
 /* 0.9.3: lane heads showed the member twice (dot + name, then avatar + the same name); keep one line. */
 .lh > .lhc > .a { display: none !important; }   /* the Lancer bundles style .lhc .a later with equal weight */
+
+/* 0.9.6: AI company mark in front of a member tag (conversation rows, thread title). Same height as the tag text,
+   centred on it, never squeezed. */
+.lt-wrap { display: inline-flex; align-items: center; gap: 5px; flex: none; vertical-align: middle; }
+.lt-logo { width: 14px; height: 14px; flex: none; display: block; object-fit: contain; }
+.tg-logo { width: 16px; height: 16px; align-self: center; margin-right: -2px; }

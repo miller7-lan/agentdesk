@@ -85,6 +85,14 @@
 
   // Each member's colour on the task tree (the avatar's main colour: Claude orange, Codex green, Antigravity blue-purple,
   // Grok grey so it shows in both themes).
+  // 0.9.6: the AI company's mark in front of each member's tag (transparent SVGs, src/avatar-assets, LobeHub MIT).
+  const LOGO = { lead: 'claude', claude: 'claude', codex: 'codex', grok: 'grok', antigravity: 'antigravity', gemini: 'gemini' };
+  const logoUrl = (actor) => {
+    const name = LOGO[actor];
+    if (!name) return undefined;
+    const dark = typeof document !== 'undefined' && document.documentElement?.dataset?.theme === 'dark';
+    return './avatar-assets/' + name + (['codex', 'grok'].includes(name) ? (dark ? '-dark' : '-light') : '') + '.svg';
+  };
   const MEMBER_COLOR = { lead: '#D97757', claude: '#D97757', codex: '#10A37F', grok: '#6B7280', antigravity: '#6366F1', gemini: '#4285F4', local: '#64748B' };
 
   // activities: event id -> task_activity record, filled in when a row is opened (see orchestrator.js).
@@ -218,7 +226,7 @@
     const lanes = order.map((laneId, index) => {
       const { actor, running, failed, steps, made } = stats.get(laneId);
       const note = window.AgentDeskLanes?.recoveredNote?.(made) || '';
-      return { id: laneId, name: memberName(actor), title: memberName(actor) + ' 的运行情况', color: MEMBER_COLOR[actor] || colors[index % colors.length], relay: [actor],
+      return { id: laneId, name: memberName(actor), logo: logoUrl(actor), title: memberName(actor) + ' 的运行情况', color: MEMBER_COLOR[actor] || colors[index % colors.length], relay: [actor],
         statusLabel: running ? undefined : failed ? '有失败' : [shown.at(-1)?.state === 'completed' ? '完成' : steps ? steps + ' 步' : '空闲', note].filter(Boolean).join(' · ') };
     });
     const messages = {};

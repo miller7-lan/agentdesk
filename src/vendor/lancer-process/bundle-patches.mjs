@@ -23,6 +23,12 @@ export const PATCHES = [
   // once a second (screenshot 21.51.18). Keep the scroll positions across the move.
   ['A.parentElement!==t.current&&t.current.appendChild(A)',
     'A.parentElement!==t.current&&(()=>{let k=[A,...A.querySelectorAll(".panel-body,[data-agentdesk-scroll],.flow-viewport,.process-tree-viewport,.tl,.timeline,pre")].filter(x=>x.scrollTop||x.scrollLeft).map(x=>[x,x.scrollTop,x.scrollLeft]);t.current.appendChild(A);for(let[x,y,z]of k)x.scrollTop=y,x.scrollLeft=z})()'],
+  // Company marks (0.9.6): the member tag in the conversation list and the thread title get the AI company's logo in
+  // front of them, outside the coloured tag so an orange mark never sits on the orange lead tag.
+  ['o?(0,J.jsx)("span",{className:"lt",style:{background:s.color},children:s.name}):null',
+    'o?(0,J.jsxs)("span",{className:"lt-wrap",children:[s.logo?(0,J.jsx)("img",{className:"lt-logo",src:s.logo,alt:"",draggable:!1}):null,(0,J.jsx)("span",{className:"lt",style:{background:s.color},children:s.name})]}):null'],
+  ['(0,_A.jsx)("span",{className:"tg",style:{background:h?.color},children:l.assistants?h?.parentLaneId?"分支":"会话":h?.name})',
+    '!l.assistants&&h?.logo?(0,_A.jsx)("img",{className:"lt-logo tg-logo",src:h.logo,alt:"",draggable:!1}):null,(0,_A.jsx)("span",{className:"tg",style:{background:h?.color},children:l.assistants?h?.parentLaneId?"分支":"会话":h?.name})'],
 ];
 
 export function patchBundle(file) {

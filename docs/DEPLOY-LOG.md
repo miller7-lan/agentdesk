@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 22:30（北京时间）· 0.9.6 成员标签前加 AI 公司 logo
+
+- 起因：用户要求群聊里成员前加 AI 公司 logo（抠掉背景），更容易分清。
+- 客户端：`lancer-shell.js` 泳道对象加 `logo`（LOGO 映射到 `src/avatar-assets/` 的 LobeHub MIT 透明 SVG，codex/grok 按主题选 -dark/-light；你、本机不加）。`bundle-patches.mjs` 两处：会话行 `span.lt` 包成 `.lt-wrap`，标签左侧放 `img.lt-logo`；会话标题 `span.tg` 前加 logo。`group.css` 14px，竖直居中，放在标签外面（避免橙色 Claude logo 落在橙色组长标签上）。
+- 验证：npm test 748 通过；发版前在 Mac 上用 CDP 往当前页面插同样的结构预览，34 行 logo 位置一致、竖直居中。
+- 回滚：重装 0.9.5。
+
 ## 2026-12-02 22:10（北京时间）· 0.9.5 群聊详情滚动不再弹回
 
 - 起因：Mac 截屏 21.51.18，「群聊详情」向下滚动会卡回顶部。CDP 实测：#panelBody 设 scrollTop=300，1 秒内归 0；MutationObserver 看到包含 #panel 的 .adn-tool 每 1–2 秒被重新插入一次（Lancer 的 Cg 插槽 div 重建后 appendChild 把节点搬过去，搬动会清零滚动）。
