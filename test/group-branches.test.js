@@ -66,7 +66,9 @@ test('two writers on their own branches are merged into one result', { skip: pro
   let running = 0; let peak = 0;
   const { task, project, state, id, repository, prompts } = await setup(t, twoWriters, async ({ cwd, prompt }) => {
     running += 1; peak = Math.max(peak, running);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Wait for the other writer to start (up to 5 s) instead of a fixed 50 ms window: a slow CI machine may need longer
+    // to set up the second worktree, while a serial scheduler still never reaches two at once.
+    for (const until = Date.now() + 5000; peak < 2 && Date.now() < until;) await new Promise((resolve) => setTimeout(resolve, 10));
     running -= 1;
     const file = path.join(cwd, 'app.txt');
     if (/TITLE:/.test(prompt)) fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('title: old', 'title: new'));
