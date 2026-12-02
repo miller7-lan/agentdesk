@@ -2,6 +2,12 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 16:42（北京时间）· 0.8.16 群聊合并、本机验证与泳道修复
+
+- 发布提交 `7628021`。本地 736 项测试，727 通过，9 跳过。临时仓库核实忽略文件碰撞阻止合并、撤销恢复部分暂存、占用目标分支时阻止改引用、同名项目缓存隔离。IPC 测试中同一次验证上报两次、命令只执行一次，运行期间重启门禁显示忙。浏览器验证 Claude 成员归属和直接答复事件数。
+- [三平台 CI](https://github.com/miller7-lan/agentdesk/actions/runs/46842020731) 最终通过。首次 macOS 运行的双成员并行用例及第一次重跑的桥接权限用例各失败一次；同提交标签 CI 首次通过。[正式发布](https://github.com/miller7-lan/agentdesk/actions/runs/46842028473) 与 Windows 覆盖安装检查通过。VPS2 生产 latest.json 指向 0.8.16，重新读取两个平台的安装包及 blockmap，四份文件的大小及 SHA-512 与发布清单一致。
+- 本机 Mac 从 0.8.13 经应用内更新到 0.8.16，安装审计为 installed，新进程已启动，codesign 严格校验通过。回滚备份在 `~/AgentDesk-backups/AgentDesk-0.8.13.app`。Windows 更新包已上架；配置的 Windows 真机离线，未确认安装。主控和 Bridge 服务代码本次无变更。
+
 ## 2026-12-02 13:58（北京时间）· 0.8.15：群聊多个写的成员各自分支并行、集成分支逐个合并（GROUP-SSH-BRANCHES 第 7 节第 5 步；VPS2 + 客户端）
 
 - VPS2：只换 `scheduler.js`（`integrate`/`commitWorktree`/`integrateWriters`/`sandboxWriteSlot`、`SANDBOX_WRITERS_RULE`、`WRITER_BRIEF`/`REVIEW_BRIEF`、验收工作目录取集成结果、结果说明去掉沙盒路径）。所有由调度器执行的 Git 都 `core.hooksPath=/dev/null`、不签名、固定身份。部署前确认没有运行中的任务；备份 `/root/backups/agentdesk-deploy-0.8.15-20261202-135422/`（另有 `scheduler.js.bak-20261202-135422`）；重启 orchestrator 后 `systemctl start agentdesk-home-mount`，两者 active、无 warning。去路径的小修随后同法再装一次。
