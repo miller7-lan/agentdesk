@@ -273,6 +273,57 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     });
   }
 
+  // Group chat in the sandbox (group-transfer.js on VPS2): a start snapshot bundle in, a result bundle out, over this
+  // device's own CLI key — the Bridge takes no part. Files go through ssh's stdin/stdout from/to real files (see upload).
+  const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+  const GROUP_ERRORS = {
+    bundle_prerequisite_missing: 'bundle_prerequisite_missing', group_workspace_not_allowed: '这台电脑不能使用这个主控工作区。',
+    group_result_missing: '结果还没准备好。', group_put_incomplete: '项目快照没有完整传到 VPS2，请重试。',
+    group_request_invalid: '请求无效（请先更新 VPS2 / AgentDesk）。',
+  };
+  function groupTransfer(args, { from, to, timeout = 30 * 60_000 }) {
+    const call = invocation(args, false);
+    return new Promise((resolve, reject) => {
+      let input = 'ignore';
+      let output = 'pipe';
+      try {
+        if (from) input = fs.openSync(from, 'r');
+        if (to) output = fs.openSync(to, 'w', 0o600);
+      } catch (error) { reject(error); return; }
+      const close = () => { for (const fd of [input, output]) if (typeof fd === 'number') { try { fs.closeSync(fd); } catch {} } };
+      let child;
+      try { child = spawn(SSH, call.args, { windowsHide: true, stdio: [input, output, 'pipe'], env: { ...process.env, ...call.env } }); }
+      catch (error) { close(); reject(error); return; }
+      let out = '';
+      let err = '';
+      child.stdout?.on('data', (chunk) => { out = (out + chunk).slice(-4000); });
+      child.stderr.on('data', (chunk) => { err = (err + chunk).slice(-2000); });
+      const timer = setTimeout(() => { try { child.kill(); } catch {} }, timeout);
+      child.on('error', (error) => { clearTimeout(timer); close(); reject(error); });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        close();
+        if (code === 0) { resolve(out.trim()); return; }
+        const reason = err.trim().split('\n').pop() || 'group_transfer_failed';
+        const error = new Error(GROUP_ERRORS[reason] || reason);
+        error.code = reason;
+        reject(error);
+      });
+    });
+  }
+  async function groupPut({ workspace, taskId, file }) {
+    if (!GROUP_NAME.test(workspace || '') || !GROUP_NAME.test(taskId || '')) throw new Error('group_request_invalid');
+    const size = fs.statSync(file).size;
+    const commit = await groupTransfer(['group-put', workspace, taskId, String(size)], { from: file });
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) throw new Error('group_put_failed');
+    return commit;
+  }
+  async function groupGet({ workspace, taskId, file }) {
+    if (!GROUP_NAME.test(workspace || '') || !GROUP_NAME.test(taskId || '')) throw new Error('group_request_invalid');
+    await groupTransfer(['group-get', workspace, taskId], { to: file });
+    return file;
+  }
+
   // The `pc` bridge (orchestrator/pc-bridge.js): a plain ssh without a terminal, JSON lines both ways.
   function bridgeProcess() {
     const call = invocation(['pcbridge'], false);
@@ -364,6 +415,8 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
   return {
     publicKey,
     bridgeProcess,
+    groupPut,
+    groupGet,
     async call(op, fields = {}) {
       const key = typeof fields.key === 'string' ? fields.key : fields.provider + ':' + fields.projectId + ':' + fields.chatId;
       switch (op) {

@@ -98,6 +98,8 @@
       const stopped = task.state === 'failed' || task.state === 'cancelled';
       const detail = {
         patches_ready: '等待你审核并应用补丁',
+        merge_ready: '等你合并到自己的分支',
+        merged: '已合并到你的分支',
         interrupted_windows_operation: '等待核对本机操作',
         local_operation_unknown: '等待核对本机操作',
       }[task.detail];

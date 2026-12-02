@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-02 09:40（北京时间）· 群聊改造第 1–3 步第一版：主控（已部署）+ 0.8.8 客户端
+
+- 依据 docs/GROUP-SSH-BRANCHES.md（用户新设计）。新文件 group-git.js（应用：开始快照、增量 Git 包、保存点 + 一个提交合回、撤销）、orchestrator/group-transfer.js（VPS2：group-put / group-get，经设备 CLI 钥匙，只能用自己设备的工作区）；scheduler.adoptStartSnapshot / buildResult（merge_ready，apply = 已合并），开关 groupFeatures.sandboxBranches。
+- VPS2：已部署 scheduler.js（在线上版本上打补丁，保留线上未合并的「失败任务继续」改动）、agentdesk-cli.js、group-features.js、group-transfer.js，config.json 打开 sandboxBranches；备份 *.bak-20261202-sandbox。重启主控两次（当时没有在跑的任务），随后启动 agentdesk-home-mount。
+- 验证：npm test 全过（新增 group-git 5 项、group-sandbox 2 项）。真实运行：用临时仓库经线上 agentdesk-cli 以 mac 身份 group-put 到空闲工作区 mac-5（换 windows 身份被拒），admin 提交 start_plan → Claude 规划、Codex 改、组长验收 → merge_ready（约 1.5 分钟，没有 Bridge 调用）→ group-get → 合回（保存点 + 一个提交，期间的本地改动保留）→ apply = completed/merged → 撤销回到合并前。第一次结果里混进了 __pycache__/*.pyc，已加过滤并重测通过。测试用的引用、worktree、结果包已清理。
+- 回滚：config.json 关掉 sandboxBranches 并重启（旧客户端和关掉开关时走原来的 Bridge 快照）；或换回 *.bak-20261202-sandbox。
+
 ## 2026-12-02 09:20（北京时间）· 0.8.7 = 0.8.6 重发
 
 - v0.8.6 标签的 Windows 测试失败（新测试用 path.resolve 在 Windows 得到 D:\\ 路径），未上传。改用 path.posix，Windows 上跳过 bash -n。

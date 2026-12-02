@@ -57,6 +57,7 @@ const CAPABILITY_GUIDE = [
 const PLANNER_PROMPT = 'Plan this development task. Return only a JSON array of steps {id, capability, prompt, dependsOn (earlier step IDs)} with at most 12 steps. ' +
   CAPABILITY_GUIDE + ' The CLIs run on subscriptions, so quota is what runs out; spread work so that no member\u2019s quota runs out while another\u2019s sits unused. Task: ';
 const terminal = new Set(['completed', 'failed', 'cancelled', 'needs_review']);
+const RESULT_JUNK = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.DS_Store|Thumbs\.db)(?:\/|$)|\.py[co]$/;
 
 function validateAcceptance(value = {}) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('invalid_acceptance');
@@ -2275,10 +2276,12 @@ event(task, state, detail) {
     delete task.notBefore;
     delete task.waitingFor;
     const repo = this.config.workspaces[task.workspace].repository;
+    // The app sent the project itself (group-put, GROUP-SSH-BRANCHES §3.1): that is this task's snapshot.
+    await this.adoptStartSnapshot(task, repo, signal);
     // Group planning first asks the person's computer whether the project can be snapshotted at all (Git there,
     // folder a repository with a commit). If not, the lead still plans and answers, without the snapshot.
     // Only while there is no snapshot yet: a plan already made on the real project needs no new question.
-    const planning = task.groupPlan && !task.groupPlan.approved && (!task.groupPlan.base || task.groupPlan.noProject);
+    const planning = !task.start && task.groupPlan && !task.groupPlan.approved && (!task.groupPlan.base || task.groupPlan.noProject);
     if (planning) {
       try {
         task.projectState = await this.projectReadiness(task, signal);
@@ -2289,7 +2292,8 @@ event(task, state, detail) {
         return;
       }
     } else if (task.groupPlan && !task.groupPlan.noProject) delete task.projectState;
-    if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
+    if (task.start) { /* the repository holds the start snapshot already */ }
+    else if (!planning || task.projectState.ready) await this.restoreDeletedRepository(task, repo, signal);
     // A project that is not a Git repository with a commit yet still gets a plan (on the empty base), which needs the
     // mirror folder to exist — after a project delete removed it, git failed here with "spawn git ENOENT".
     else await this.ensureEmptyRepository(task, repo, signal);
@@ -2305,6 +2309,7 @@ event(task, state, detail) {
     }
     // A plan that only reads ran its planning on the person's computer: its members read there too, no snapshot.
     if (!task.base && !task.snapshot && task.groupPlan?.live) task.base = task.groupPlan.base;
+    if (!task.base && task.start) task.base = task.start.commit;
     if (!task.base && task.snapshot) {
       const { head, version } = await this.files.call(this.bridgeRoute(task.workspace), task.id, 'command.execute',
         { operation: 'git_project_snapshot_status', workspace: task.workspace }, 120000, signal);
@@ -2462,6 +2467,11 @@ event(task, state, detail) {
         seen.add(key);
       }
     }
+    if (writers.length && task.start) {
+      await this.buildResult(task, repo, path.join(this.config.stateDir, 'worktrees', task.id), writers, signal);
+      this.save(task, 'needs_review', 'merge_ready');
+      return;
+    }
     if (writers.length) {
       this.save(task, 'needs_review', 'patches_ready');
       return;
@@ -2474,6 +2484,58 @@ event(task, state, detail) {
       }
     }
     this.save(task, 'completed', 'completed');
+  }
+
+  // GROUP-SSH-BRANCHES §3.1: a start snapshot the app put into this workspace's repository for this task (group-put)
+  // becomes the task's snapshot: the lead plans and the members work on it, nothing is read through the Bridge.
+  async adoptStartSnapshot(task, repo, signal) {
+    if (task.start || task.startChecked || !this.features?.sandboxBranches || !task.groupPlan) return;
+    task.startChecked = true;
+    const commit = await git(repo, ['rev-parse', '-q', '--verify', 'refs/agentdesk/start/' + task.id + '^{commit}'], signal)
+      .then((out) => out.trim(), () => '');
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) return;
+    task.start = { commit };
+    task.projectState = { ready: true };
+    task.snapshot = { head: commit, version: 'start:' + commit, base: commit };
+    task.groupPlan.base = commit;
+    delete task.groupPlan.noProject; delete task.groupPlan.live; delete task.groupPlan.unreadable;
+    this.save(task, task.state, 'project_snapshot_ready');
+  }
+
+  // GROUP-SSH-BRANCHES §3.4: the writers' changes, in order, as one commit on agentdesk/result/<task> from the start
+  // snapshot, and the Git bundle the app fetches (group-get) to merge into the person's branch.
+  async buildResult(task, repo, root, writers, signal) {
+    const branch = 'agentdesk/result/' + task.id;
+    const folder = path.join(root, 'result');
+    if (!await stat(path.join(folder, '.git')).then(() => true, () => false)) {
+      await git(repo, ['worktree', 'prune'], signal).catch(() => {});
+      await mkdir(path.dirname(folder), { recursive: true, mode: 0o700 });
+      await git(repo, ['worktree', 'add', '-f', '-B', branch, folder, task.start.commit], signal);
+    }
+    await git(folder, ['reset', '--hard', task.start.commit], signal);
+    await git(folder, ['clean', '-fdx'], signal);
+    for (const writer of writers) {
+      try { await git(folder, ['apply', '--index', '--binary', '--whitespace=nowarn', path.join(root, writer.id + '.patch')], signal); }
+      catch { throw new Error('result_conflict:' + writer.id); }
+    }
+    // Byproducts of running the project in the sandbox (test caches, compiled Python, Finder files, installed packages)
+    // that the task added: not changes for the person's branch.
+    const added = (await git(folder, ['diff', '--cached', '--name-only', '-z', '--diff-filter=A', task.start.commit], signal)).split('\0').filter(Boolean);
+    const junk = added.filter((file) => RESULT_JUNK.test(file));
+    if (junk.length) await git(folder, ['rm', '--cached', '-q', '--', ...junk], signal);
+    const summary = clip(String(task.acceptance?.summary || task.groupPlan?.rounds?.at(-1)?.summary || ''), 1500);
+    const members = writers.map((step) => `- ${step.role}：${clip(String(step.output || '').replace(/\s+/g, ' '), 300)}`).join('\n');
+    await git(folder, ['-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@localhost', 'commit', '-q', '--no-gpg-sign', '--allow-empty',
+      '-m', clip(task.prompt.split('\n')[0], 72), '-m', [summary, members].filter(Boolean).join('\n\n') || 'AgentDesk'], signal);
+    const commit = (await git(folder, ['rev-parse', 'HEAD'], signal)).trim();
+    const { resultFile } = require('./group-transfer');
+    const file = resultFile(this.config.stateDir, task.workspace, task.id);
+    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+    await rm(file, { force: true });
+    await git(repo, ['bundle', 'create', '-q', file, 'refs/heads/' + branch, '^' + task.start.commit], signal);
+    const files = [...new Set(writers.flatMap((step) => step.paths || []))].filter((file) => !junk.includes(file));
+    task.result = { commit, branch, files: files.slice(0, 200), fileCount: files.length,
+      title: clip(task.prompt.split('\n')[0], 80), summary: [summary, members].filter(Boolean).join('\n\n').slice(0, 4000) };
   }
 
   // Asks the person's computer whether the project can be snapshotted. An older Bridge does not know the question:
@@ -4180,6 +4242,12 @@ event(task, state, detail) {
   }
 
   async apply(task, force = false) {
+    // Sandbox tasks: the app merged the result into the person's branch itself (group-git.js); this records it.
+    if (task?.start && task.state === 'needs_review' && task.detail === 'merge_ready') {
+      this.save(task, 'completed', 'merged');
+      this.pump();
+      return this.status(task.id);
+    }
     if (!task || task.state !== 'needs_review' || task.pendingRequest || this.running.has(task.id) ||
       !['patches_ready', 'accepted_with_risk'].includes(task.detail)) {
       throw new Error('patch_not_applicable');

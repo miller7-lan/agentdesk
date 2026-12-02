@@ -2144,6 +2144,73 @@ ipcMain.handle('orchestrator:control', (event, frame) => {
   }
   return orchestratorControl(frame);
 });
+// Group chat in the sandbox (docs/GROUP-SSH-BRANCHES.md, group-git.js): the app sends the project's start snapshot to
+// VPS2 itself over this device's CLI key, and merges the result back into the person's branch (save point, one
+// commit, undo). The Bridge takes no part. A project without a local Git folder simply goes the old way.
+const GROUP_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+function groupLocalRoot(projectId) {
+  const project = appConfig?.value.projects.find((item) => item.id === projectId);
+  return project?.kind === 'local' && typeof project.localRoot === 'string' && fs.existsSync(project.localRoot) ? project.localRoot : null;
+}
+const groupTemp = (name) => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-group-')), name);
+ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {}) => {
+  if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '')) return { ok: false, error: 'invalid_request' };
+  const root = groupLocalRoot(projectId);
+  const cli = nativeCliBackend();
+  if (!root || !cli?.groupPut) return { ok: false, error: 'no_local_project' };
+  const gg = require('./group-git');
+  let file;
+  try {
+    const snap = await gg.startSnapshot(root, taskId);
+    file = groupTemp('start.bundle');
+    await gg.bundleStart(root, taskId, file, { syncKey: workspace });
+    let commit;
+    try { commit = await cli.groupPut({ workspace, taskId, file }); }
+    catch (error) {
+      if (error.code !== 'bundle_prerequisite_missing') throw error;
+      await gg.bundleStart(root, taskId, file, { full: true });
+      commit = await cli.groupPut({ workspace, taskId, file });
+    }
+    if (commit !== snap.commit) throw new Error('group_put_mismatch');
+    await gg.markSynced(root, taskId, workspace);
+    logger?.audit('group_start', { taskId, status: 'ok', skipped: snap.skipped.length });
+    return { ok: true, commit, branch: snap.branch, detached: snap.detached, busy: snap.busy,
+      skipped: snap.skipped.slice(0, 30).map(({ path: file, reason }) => ({ path: file, reason })) };
+  } catch (error) {
+    logger?.audit('group_start', { taskId, status: 'failed', error: String(error.code || error.message).slice(0, 80) });
+    return { ok: false, error: error.message };
+  } finally { if (file) fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+});
+ipcMain.handle('group:merge', async (event, { projectId, taskId, workspace, title, body, branch } = {}) => {
+  if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || !GROUP_ID.test(workspace || '') ||
+      typeof branch !== 'string' || !branch || branch.length > 250) return { ok: false, error: 'invalid_request' };
+  const root = groupLocalRoot(projectId);
+  const cli = nativeCliBackend();
+  if (!root || !cli?.groupGet) return { ok: false, error: 'no_local_project' };
+  const file = groupTemp('result.bundle');
+  try {
+    await cli.groupGet({ workspace, taskId, file });
+    const result = await require('./group-git').mergeBack(root, { taskId, title: String(title || '').slice(0, 120), body: String(body || '').slice(0, 6000), branch, bundle: file });
+    logger?.audit('group_merge', { taskId, status: result.ok ? 'ok' : 'failed', ...(result.error && { error: result.error }) });
+    if (!result.ok) return result;
+    // VPS2 hears that it is merged (the task completes); the merge itself already happened here.
+    const told = await orchestratorControl({ operation: 'apply', taskId, ...(projectId && { projectId }) }).catch((error) => ({ ok: false, error: error.message }));
+    return { ...result, reported: Boolean(told?.ok) };
+  } catch (error) {
+    logger?.audit('group_merge', { taskId, status: 'failed', error: String(error.message).slice(0, 80) });
+    return { ok: false, error: error.message };
+  } finally { fs.rmSync(path.dirname(file), { recursive: true, force: true }); }
+});
+ipcMain.handle('group:undo', async (event, { projectId, taskId, title, branch } = {}) => {
+  if (!fromMainWindow(event) || !GROUP_ID.test(taskId || '') || typeof branch !== 'string' || !branch) return { ok: false, error: 'invalid_request' };
+  const root = groupLocalRoot(projectId);
+  if (!root) return { ok: false, error: 'no_local_project' };
+  try {
+    const result = await require('./group-git').undoMerge(root, { taskId, title: String(title || '').slice(0, 120), branch });
+    logger?.audit('group_undo', { taskId, status: result.ok ? 'ok' : 'failed', ...(result.mode && { mode: result.mode }), ...(result.error && { error: result.error }) });
+    return result;
+  } catch (error) { return { ok: false, error: error.message }; }
+});
 ipcMain.handle('orchestrator:save-build', async (event, frame) => {
   if (!fromMainWindow(event) || !/^build:[0-9a-f-]{36}$/.test(frame?.artifact || '')) return { ok: false };
   const request = { taskId: frame.taskId, projectId: frame.projectId, operation: 'task_artifacts', artifact: frame.artifact };

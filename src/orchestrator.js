@@ -45,6 +45,8 @@ window.__groupReady = (async () => {
     repair_unfixed: '暂时没修好，已记录。可以直接回复「重试」或点「重跑」。',
     direct_edit_not_written: '「直接改」模式下这一步没有在你电脑上写入任何文件，没完成要做的修改。',
     patches_ready: '补丁已准备好，等待应用到本机工作区。',
+    merge_ready: '改动做好了，等你合并到自己的分支。',
+    merged: '已合并到你的分支。',
     snapshot_recovery_checking: '快照重试后仍未成功，正在检查项目连接。',
     snapshot_recovery_retry: '项目已就绪，正在为原任务重新读取快照。',
     planning_started: '开始制定计划',
@@ -231,6 +233,7 @@ window.__groupReady = (async () => {
   let previewMember = 'codex';
 
   const groups = new Map();
+  const startedSnapshots = new Map();   // task id → start snapshot sent for it (a retried send reuses it)
   // Several group chats per project: the first keeps the project's id, the others are "<project>~<suffix>".
   // A task belongs to the group it was sent from (task.group); tasks without one belong to the first group.
   const projectIdOf = (id) => String(id ?? '').split('~')[0];
@@ -612,8 +615,8 @@ window.__groupReady = (async () => {
 
   function persist(group) {
     if (isExample(group.id) || temporary) return;
-    const records = [...group.records.values()].filter((task) => !task.redacted && !isCleared(group.id, task)).map(({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group }) =>
-      ({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group }));
+    const records = [...group.records.values()].filter((task) => !task.redacted && !isCleared(group.id, task)).map(({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group, localStart, localMerge }) =>
+      ({ id, prompt, provider, model, time, state, updatedAt, createdAt, replyTo, group, ...(localStart && { localStart }), ...(localMerge && { localMerge }) }));
     if (group.id === liveProject) store.set('groupTasks', records);
     else {
       savedByGroup[group.id] = records;
@@ -623,7 +626,8 @@ window.__groupReady = (async () => {
 
   function updateTask(group, id, summary, complete = false) {
     const previous = group.records.get(id) || {};
-    const local = complete ? { prompt: previous.prompt, time: previous.time, replyTo: previous.replyTo, group: previous.group } : previous;
+    const local = complete ? { prompt: previous.prompt, time: previous.time, replyTo: previous.replyTo, group: previous.group,
+      localStart: previous.localStart, localMerge: previous.localMerge } : previous;
     const task = { ...local, ...summary, id };
     if (isCleared(group.id, task)) return;
     group.records.set(id, task);
@@ -1603,11 +1607,54 @@ window.__groupReady = (async () => {
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-permission-open" data-forward-value="${esc(task.id + ':' + step.id)}">查看并批准</button></div>`);
     for (const step of (task.steps || []).filter((item) => item.state === 'waiting_choice')) parts.push(`<p>${esc(memberName(step.role))} 这一步没完成，等你选接手的模型。</p>
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-handover-open" data-forward-value="${esc(task.id + ':' + step.id)}">选择接手的模型</button></div>`);
+    if (task.detail === 'merge_ready' && task.state === 'needs_review') {
+      const where = task.localStart?.branch;
+      const count = task.result?.fileCount ?? task.result?.files?.length;
+      parts.push(`<p>任务 ${label} 的改动做好了${count ? `（${count} 个文件）` : ''}。合并时先给你现在的文件夹存一个保存点，再把改动作为一个提交加到「${esc(where || '任务开始时的分支')}」上；你这期间自己改的都会保留。</p>
+      <div class="task-actions">${where ? `<button type="button" class="btn primary" data-group-merge="${esc(task.id)}">合并到我的分支</button>` : ''}
+      <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
+    }
+    if (task.localMerge && !task.localMerge.undone) parts.push(`<p>任务 ${label} 的改动已合并到「${esc(task.localMerge.branch)}」（提交 ${esc(String(task.localMerge.commit || '').slice(0, 8))}）。</p>
+      <div class="task-actions"><button type="button" class="btn" data-group-undo="${esc(task.id)}">撤销这项任务的改动</button></div>`);
     if (!patch && ['failed', 'cancelled'].includes(task.state)) parts.push(`<p>任务 ${label} ${task.state === 'failed' ? '没有完成' : '已取消'}${task.detail ? '：' + esc(textOf(task.detail)) : ''}</p>
       <div class="task-actions"><button type="button" class="btn primary" data-forward="data-retry-task" data-forward-value="${esc(task.id)}">让组长重新来</button>
       <button type="button" class="btn" data-lancer-detail="tasks" data-lancer-task="${esc(task.id)}">任务详情</button></div>`);
     return parts.length ? `<div class="lancer-actions">${parts.join('')}</div>` : '';
   }
+  const MERGE_ERRORS = {
+    merge_conflict: 'AI 改的地方和你这期间改的地方撞了，你的文件夹没有动。', repository_busy: '项目正在合并或变基，先处理完再合并。',
+    untracked_would_be_overwritten: '有个没加进 Git 的文件会被覆盖，先挪开它再合并（保存点已存好）。', branch_missing: '任务开始时的分支已经不在了。',
+    nothing_to_merge: '这些改动你的分支上已经有了。', already_merged: '已经合并过了。', no_local_project: '这个项目没有本机文件夹。',
+    uncommitted_changes: '有没提交的改动和要撤销的地方冲突，先提交或收好再撤销（现在的样子已另存）。', undo_conflict: '后来的改动和这项任务改的地方撞了，没法自动撤销。',
+  };
+  document.addEventListener('click', async (event) => {
+    const mergeId = event.target.closest('[data-group-merge]')?.dataset.groupMerge;
+    const undoId = event.target.closest('[data-group-undo]')?.dataset.groupUndo;
+    if (!mergeId && !undoId) return;
+    const group = currentGroup();
+    const task = group?.records.get(mergeId || undoId);
+    if (!task || !task.localStart?.branch || stillBusy()) return;
+    const button = event.target.closest('button');
+    if (button) button.disabled = true;
+    const project = A.proj(projectIdOf(group.id));
+    try {
+      if (mergeId) {
+        A.toast('正在取回结果并合并…');
+        const result = await api.groupMerge({ projectId: project?.id, taskId: task.id, workspace: projectOf(group), title: task.result?.title || String(task.prompt || '').split('\n')[0].slice(0, 80),
+          body: task.result?.summary || '', branch: task.localStart.branch });
+        if (!result.ok) { A.toast('没有合并：' + (MERGE_ERRORS[result.error] || result.error) + (result.conflicts?.length ? '（' + result.conflicts.slice(0, 5).join('、') + '）' : '')); return; }
+        updateTask(group, task.id, { localMerge: { branch: task.localStart.branch, commit: result.commit, savePoint: result.savePoint, at: Date.now() }, ...(result.reported && { state: 'completed', detail: 'merged' }) }, true);
+        A.toast(`已合并到「${task.localStart.branch}」${result.onTarget ? '' : '（你现在在别的分支上，切回去就能看到）'}${result.savedChanges ? '；合并前没提交的改动存成了保存点' : ''}`);
+      } else {
+        if (!confirm('撤销这项任务对你项目的改动？撤销前会把现在的样子另存一份。')) return;
+        const result = await api.groupUndo({ projectId: project?.id, taskId: task.id, title: task.result?.title || '', branch: task.localMerge?.branch || task.localStart.branch });
+        if (!result.ok) { A.toast('没有撤销：' + (MERGE_ERRORS[result.error] || result.error)); return; }
+        updateTask(group, task.id, { localMerge: { ...task.localMerge, undone: true } }, true);
+        A.toast(result.mode === 'reset' ? '已撤销：分支和文件夹回到合并前' : '已撤销：加了一个撤销提交，之后的改动都保留');
+      }
+      render();
+    } finally { if (button) button.disabled = false; }
+  });
   $('#groupPending')?.addEventListener('click', (event) => {
     const group = currentGroup();
     const detail = event.target.closest('[data-lancer-detail]');
@@ -2806,11 +2853,26 @@ window.__groupReady = (async () => {
         state: 'awaiting_details', detail: 'plan_questions',
         plan: { rounds: [{ revision: 1, questions: ['这项任务的交付物是什么？', '你会根据哪些条件验收？'] }] },
       } : { state: 'completed', steps: [{ id: 'scout', role: request.provider || 'codex', output: '示例 · 已完成只读处理。' }] };
+      // GROUP-SSH-BRANCHES §3.1: a new task first sends the project as it is now (start snapshot) to VPS2 over this
+      // computer's own connection. A project without a local Git folder (or an older VPS2) goes the old way.
+      let localStart = startedSnapshots.get(id);
+      if (!localStart && operation === 'start_plan' && !isExample(group.id) && api.groupStart && request.project) {
+        A.toast('正在把项目当前的样子送到云端…');
+        const project = A.proj(projectIdOf(group.id));
+        const sent = await api.groupStart({ projectId: project?.id, taskId: id, workspace: request.project }).catch((error) => ({ ok: false, error: error.message }));
+        if (sent.ok) {
+          localStart = { commit: sent.commit, branch: sent.branch, detached: sent.detached };
+          startedSnapshots.set(id, localStart);
+          const left = sent.skipped?.length ? `；这几个没送进云端：${sent.skipped.map((item) => item.path).slice(0, 6).join('、')}${sent.skipped.length > 6 ? ' 等' : ''}（像密钥或超过 10 MB）` : '';
+          A.toast(sent.busy ? `项目正在${sent.busy === 'merge' ? '合并' : '变基'}，这项任务只读${left}` : `项目已送到云端${left}`);
+        } else if (sent.error !== 'no_local_project') A.toast('项目没能送到云端（' + sent.error + '），这次按原来的方式进行');
+      }
+      if (current !== generation) return;
       const summaries = isExample(group.id) ? [demo] : await control(operation, { taskId: id, ...request });
       if (current !== generation) return;
       for (const summary of Array.isArray(summaries) ? summaries : [summaries]) {
         const taskId = summary.id || id;
-        updateTask(group, taskId, { ...request, ...summary, time: Date.now() });
+        updateTask(group, taskId, { ...request, ...summary, time: Date.now(), ...(localStart && taskId === id && { localStart }) });
         group.selected = taskId;
       }
       group.output = null;

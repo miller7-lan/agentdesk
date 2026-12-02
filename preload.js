@@ -78,6 +78,10 @@ contextBridge.exposeInMainWorld('desk', {
     saveBuild: (frame) => ipcRenderer.invoke('orchestrator:save-build', frame),
     // Q4: a downloaded group patch, checked against its sha256 before it is kept.
     savePatch: (frame) => ipcRenderer.invoke('orchestrator:save-patch', frame),
+    // Group chat in the sandbox (group-git.js): start snapshot to VPS2, merge the result back, undo it.
+    groupStart: (request) => ipcRenderer.invoke('group:start', request),
+    groupMerge: (request) => ipcRenderer.invoke('group:merge', request),
+    groupUndo: (request) => ipcRenderer.invoke('group:undo', request),
   },
   localChange: {
     pick: (kind) => ipcRenderer.invoke('localChange:pick', kind),

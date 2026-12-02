@@ -19,6 +19,9 @@ const FEATURES = {
   credentialSandbox: 'Mac 上群聊本机命令用 sandbox 只挡 AgentDesk 自己的密钥目录，凭据目录和 .git 不挡（和原生单聊一样）；Windows 不强制（M2）',
   envFix: '测试、验证、诊断、审查、验收可直接打本机环境修复补丁，带备份、写令牌、O2 排队、回传云端（P1、R1–R3、E1–E12）',
   leadAdvice: '规划失败时由组长链中下一位可用成员总结单聊建议，失败时退回规则建议（要求 4）',
+  // docs/GROUP-SSH-BRANCHES.md stage 1–3: the app sends the start snapshot itself (group-put); changes come back as
+  // one result branch the app merges into the person's branch (merge_ready → apply = merged). Off: Bridge snapshot.
+  sandboxBranches: '群聊用应用送来的开始快照，改动合成一个结果分支，由应用合回你的分支（保存点、可撤销）',
 };
 
 function groupFeatures(value) {

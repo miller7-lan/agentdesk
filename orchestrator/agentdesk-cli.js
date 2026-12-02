@@ -646,6 +646,8 @@ async function main() {
   if (original.startsWith('incident ')) { await incident(original); return; }
   if (/^incident-(status|resolved) /.test(original)) { incidentStatus(original); return; }
   if (original.startsWith('upload ')) { upload(original); return; }
+  // Group chat in the sandbox: the start snapshot in, the result out (group-transfer.js).
+  if (/^group-(put|get) /.test(original)) { await require('./group-transfer').main({ original, device: process.env.AGENTDESK_DEVICE, state: STATE }); return; }
   if (original.startsWith('stop ')) { await stop(original, process.env); return; }
   if (/^handoff-(status|resend) /.test(original)) {
     const [op,provider,chatId,projectId,...rest] = original.split(' ');

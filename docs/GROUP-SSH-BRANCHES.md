@@ -1,6 +1,12 @@
 # 群聊改造：沙盒里的原生 CLI、分支并行、组长合并
 
-2026-12-02 定下方向，**设计，未实现**。取代 [GROUP-REDESIGN.md](GROUP-REDESIGN.md) 里「群聊怎么读写你的项目」和「权限上限」两部分；其余部分（组长只看简报、任务板认领、程序接替、项目记忆、界面）不变。
+2026-12-02 定下方向。**实施进度（0.8.8，2026-12-02）**：第 7 节第 1–3 步的第一版已上线，开关 `groupFeatures.sandboxBranches`（VPS2 已开）：
+- 点发送时应用拍开始快照（`group-git.js` `startSnapshot`：按 .gitignore，不收像密钥的和超过 10 MB 的新文件，不碰分支/暂存区/工作目录，不跑钩子不签名），经本机 CLI 钥匙 `ssh agentdesk@vps2 group-put` 送进该工作区仓库 `refs/agentdesk/start/<任务号>`（`orchestrator/group-transfer.js`，增量 Git 包，VPS2 缺前置提交时自动补发完整包）；VPS2 收到后这项任务不再经 Bridge 拍快照（`scheduler.adoptStartSnapshot`）。
+- 成员仍在各自 worktree 写、组长验收；写完后按顺序合成一个提交放在 `agentdesk/result/<任务号>`（`buildResult`，去掉 `__pycache__`、`node_modules` 等运行产物），任务停在「等你合并」（`merge_ready`）。
+- 应用「合并到我的分支」：`group-get` 取回 → 先存保存点（有没提交的改动就提交「AgentDesk 保存点：…合并前」，标记 `agentdesk/save/<任务号>`）→ 三方合并成一个提交「AgentDesk：<标题>」加到任务开始时的分支（已切走就不检出直接加）→ 冲突时什么都不动 → 告诉 VPS2（`apply` = 已合并）。「撤销这项任务的改动」：之后没别的提交就退回合并前（没提交的改动恢复成没提交），否则单独撤回那一个提交；撤销前现在的样子存到 `refs/agentdesk/before-undo/<任务号>`。
+- **还没做**：每个写代码成员独立分支 + 集成分支逐个合并（现在仍是补丁按顺序合）、沙盒里原生权限全开、成员只读看整台电脑由应用提供、跟上你那边的新改动、本机验证执行器、成果下载包、转入单聊、去掉旧机制（第 7 节第 4–7 步）。
+
+以下是设计原文。取代 [GROUP-REDESIGN.md](GROUP-REDESIGN.md) 里「群聊怎么读写你的项目」和「权限上限」两部分；其余部分（组长只看简报、任务板认领、程序接替、项目记忆、界面）不变。
 
 ## 1. 为什么改
 

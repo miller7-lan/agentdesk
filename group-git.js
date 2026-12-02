@@ -1,0 +1,241 @@
+// Group chat in the sandbox (docs/GROUP-SSH-BRANCHES.md §3.1, §3.4 step 6, §3.5): what AgentDesk does in the person's
+// own Git repository. Nothing here runs AI code; every step is plain Git, done by AgentDesk.
+//
+//   startSnapshot  when a task is sent: the project as it is (committed + uncommitted, by .gitignore, without big or
+//                  secret-looking new files) as a commit under refs/agentdesk/start/<task>. The branch, the index and
+//                  the working folder are not touched; no hooks, no signing.
+//   bundleStart    that snapshot as a Git bundle for the sandbox, only what the sandbox does not have yet.
+//   mergeBack      the AI's result (start → result) as ONE commit on the branch the task started on. Before it, the
+//                  save point: uncommitted work is committed on that branch ("AgentDesk 保存点"), tagged
+//                  agentdesk/save/<task>. A three-way merge keeps what the person changed meanwhile; a conflict
+//                  changes nothing. On another branch now: the commit is added to the task's branch without checkout.
+//   undoMerge      back to the save point when nothing came after; otherwise one revert commit. What the folder holds
+//                  at that moment is kept first under refs/agentdesk/before-undo/<task>.
+const { execFile } = require('node:child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const TASK = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+const MAX_NEW_FILE = 10 * 1024 * 1024;
+// New files that look like keys or credentials never leave the computer (a forgotten .gitignore entry would leak them).
+const SECRET = /(^|\/)(?:id_(?:rsa|dsa|ecdsa|ed25519)[^/]*|[^/]*\.(?:pem|key|p12|pfx|keystore|jks)|credentials[^/]*|secrets?[^/]*|\.env(?:\.[^/]*)?|\.npmrc|\.pypirc|\.netrc|\.git-credentials)$/i;
+const IDENTITY = { GIT_AUTHOR_NAME: 'AgentDesk', GIT_AUTHOR_EMAIL: 'agentdesk@localhost', GIT_COMMITTER_NAME: 'AgentDesk', GIT_COMMITTER_EMAIL: 'agentdesk@localhost' };
+
+function git(cwd, args, { env = {}, input, allowFail = false, maxBuffer = 64 * 1024 * 1024 } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = execFile('git', ['-c', 'core.quotepath=false', '-c', 'core.fsmonitor=false', ...args], {
+      cwd, maxBuffer, windowsHide: true, encoding: 'buffer',
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', LC_ALL: 'C', ...env },
+    }, (error, stdout, stderr) => {
+      const out = stdout.toString('utf8');
+      if (error && !allowFail) {
+        const wrapped = new Error('git_failed: ' + args[0] + ': ' + (stderr.toString('utf8').trim().split('\n').pop() || error.message));
+        wrapped.code = error.code; wrapped.stdout = out; wrapped.stderr = stderr.toString('utf8');
+        reject(wrapped);
+        return;
+      }
+      resolve(allowFail ? { code: error ? (typeof error.code === 'number' ? error.code : 1) : 0, stdout: out, stderr: stderr.toString('utf8') } : out);
+    });
+    if (input !== undefined) child.stdin.end(input); else child.stdin?.end();
+  });
+}
+
+const checkTask = (taskId) => { if (!TASK.test(taskId || '')) throw new Error('invalid_task_id'); };
+async function revParse(cwd, ref) {
+  const { code, stdout } = await git(cwd, ['rev-parse', '-q', '--verify', ref + '^{commit}'], { allowFail: true });
+  return code === 0 ? stdout.trim() : null;
+}
+async function topLevel(root) { return (await git(root, ['rev-parse', '--show-toplevel'])).trim(); }
+async function gitDir(top) { return path.resolve(top, (await git(top, ['rev-parse', '--git-dir'])).trim()); }
+
+// A merge, rebase, cherry-pick or revert in progress: nothing that writes may start.
+async function busyState(top) {
+  const dir = await gitDir(top);
+  for (const name of ['MERGE_HEAD', 'rebase-merge', 'rebase-apply', 'CHERRY_PICK_HEAD', 'REVERT_HEAD']) {
+    if (fs.existsSync(path.join(dir, name))) return name === 'MERGE_HEAD' ? 'merge' : name.startsWith('rebase') ? 'rebase' : name === 'REVERT_HEAD' ? 'revert' : 'cherry-pick';
+  }
+  return null;
+}
+async function currentBranch(top) {
+  const { code, stdout } = await git(top, ['symbolic-ref', '-q', '--short', 'HEAD'], { allowFail: true });
+  return code === 0 ? stdout.trim() : null;
+}
+
+// The folder as a tree, in a private index: tracked files as they are now (changes and deletions), new files by
+// .gitignore minus big and secret-looking ones. Returns { tree, skipped }.
+async function folderTree(top, parent) {
+  const index = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-index-')), 'index');
+  const env = { GIT_INDEX_FILE: index, GIT_LITERAL_PATHSPECS: '1' };
+  try {
+    if (parent) await git(top, ['read-tree', parent], { env }); else await git(top, ['read-tree', '--empty'], { env });
+    await git(top, ['add', '-u', '--', '.'], { env });
+    const others = (await git(top, ['ls-files', '-z', '--others', '--exclude-standard'], { env })).split('\0').filter(Boolean);
+    const take = [];
+    const skipped = [];
+    for (const file of others) {
+      if (file.endsWith('/')) { skipped.push({ path: file, reason: 'nested_repository' }); continue; }
+      if (SECRET.test(file)) { skipped.push({ path: file, reason: 'secret' }); continue; }
+      let size = 0;
+      try { size = fs.lstatSync(path.join(top, file)).size; } catch { continue; }
+      if (size > MAX_NEW_FILE) { skipped.push({ path: file, reason: 'too_large', size }); continue; }
+      take.push(file);
+    }
+    if (take.length) await git(top, ['add', '-f', '--pathspec-from-file=-', '--pathspec-file-nul'], { env, input: take.join('\0') + '\0' });
+    const tree = (await git(top, ['write-tree'], { env })).trim();
+    return { tree, skipped };
+  } finally {
+    fs.rmSync(path.dirname(index), { recursive: true, force: true });
+  }
+}
+
+async function commitTree(top, tree, parents, message, { identity = IDENTITY } = {}) {
+  const args = ['commit-tree', '--no-gpg-sign', tree];
+  for (const parent of parents) args.push('-p', parent);
+  return (await git(top, [...args, '-F', '-'], { env: identity, input: message })).trim();
+}
+
+// The person's own name on the result commit when Git knows it; AgentDesk otherwise.
+async function personIdentity(top) {
+  const name = (await git(top, ['config', 'user.name'], { allowFail: true })).stdout.trim();
+  const email = (await git(top, ['config', 'user.email'], { allowFail: true })).stdout.trim();
+  if (!name || !email) return IDENTITY;
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
+}
+
+async function startSnapshot(root, taskId) {
+  checkTask(taskId);
+  const top = await topLevel(root);
+  const busy = await busyState(top);
+  const head = await revParse(top, 'HEAD');
+  const branch = await currentBranch(top);
+  const { tree, skipped } = await folderTree(top, head);
+  const commit = await commitTree(top, tree, head ? [head] : [], `AgentDesk 开始快照 ${taskId}\n`);
+  await git(top, ['update-ref', 'refs/agentdesk/start/' + taskId, commit]);
+  return { commit, head, branch, detached: !branch && Boolean(head), busy, skipped, root: top };
+}
+
+// Only what the sandbox lacks: everything after the last snapshot it confirmed (refs/agentdesk/synced/<key>).
+async function bundleStart(root, taskId, file, { syncKey = 'default', full = false } = {}) {
+  checkTask(taskId);
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(syncKey)) throw new Error('invalid_sync_key');
+  const top = await topLevel(root);
+  const start = await revParse(top, 'refs/agentdesk/start/' + taskId);
+  if (!start) throw new Error('start_snapshot_missing');
+  const synced = full ? null : await revParse(top, 'refs/agentdesk/synced/' + syncKey);
+  const args = ['bundle', 'create', '-q', file, 'refs/agentdesk/start/' + taskId];
+  if (synced && synced !== start) args.push('^' + synced);
+  await git(top, args);
+  return { file, start, incremental: Boolean(synced && synced !== start), basis: synced };
+}
+async function markSynced(root, taskId, syncKey = 'default') {
+  checkTask(taskId);
+  const top = await topLevel(root);
+  const start = await revParse(top, 'refs/agentdesk/start/' + taskId);
+  if (start) await git(top, ['update-ref', 'refs/agentdesk/synced/' + syncKey, start]);
+}
+
+// Three-way merge of trees without touching the folder: { tree } or { conflicts: [paths] }.
+async function mergeTrees(top, base, ours, theirs) {
+  const { code, stdout } = await git(top, ['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', '--merge-base=' + base, ours, theirs], { allowFail: true });
+  const parts = stdout.split('\0');
+  if (code === 0) return { tree: parts[0].trim() };
+  if (code === 1) return { conflicts: [...new Set(parts.slice(1).filter(Boolean))] };
+  throw new Error('git_merge_tree_failed');
+}
+
+async function mergeBack(root, { taskId, title, body = '', branch, bundle }) {
+  checkTask(taskId);
+  const top = await topLevel(root);
+  if (await busyState(top)) return { ok: false, error: 'repository_busy' };
+  const start = await revParse(top, 'refs/agentdesk/start/' + taskId);
+  if (!start) return { ok: false, error: 'start_snapshot_missing' };
+  if (bundle) await git(top, ['fetch', '-q', '--no-tags', '--no-write-fetch-head', bundle, `refs/heads/agentdesk/result/${taskId}:refs/agentdesk/result/${taskId}`, '--force']);
+  const result = await revParse(top, 'refs/agentdesk/result/' + taskId);
+  if (!result) return { ok: false, error: 'result_missing' };
+  if (await revParse(top, 'refs/agentdesk/merged/' + taskId)) return { ok: false, error: 'already_merged' };
+  if (!branch) return { ok: false, error: 'branch_required' };
+  const ref = 'refs/heads/' + branch;
+  const before = await revParse(top, ref);
+  if (!before) return { ok: false, error: 'branch_missing' };
+  const onTarget = (await currentBranch(top)) === branch;
+  // The save point: what the folder holds right now, committed on the branch (only when something is uncommitted).
+  let save = before;
+  let skipped = [];
+  if (onTarget) {
+    const folder = await folderTree(top, before);
+    skipped = folder.skipped;
+    const beforeTree = (await git(top, ['rev-parse', before + '^{tree}'])).trim();
+    if (folder.tree !== beforeTree) save = await commitTree(top, folder.tree, [before], `AgentDesk 保存点：${title} 合并前\n`);
+  }
+  const merged = await mergeTrees(top, start, save, result);
+  if (merged.conflicts) return { ok: false, error: 'merge_conflict', conflicts: merged.conflicts.slice(0, 50) };
+  if (merged.tree === (await git(top, ['rev-parse', save + '^{tree}'])).trim()) return { ok: false, error: 'nothing_to_merge' };
+  const message = `AgentDesk：${title}\n\n${String(body).trim()}\n`.replace(/\n{3,}$/, '\n');
+  const commit = await commitTree(top, merged.tree, [save], message, { identity: await personIdentity(top) });
+  if (onTarget) {
+    if (save !== before) await git(top, ['update-ref', '-m', 'AgentDesk save point', ref, save, before]);
+    await git(top, ['read-tree', save]);   // the index matches the save point; the folder already does
+    await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
+    // Two-tree merge: the folder and index move from the save point to the result; a file that is not tracked and
+    // would be overwritten stops it before anything changes.
+    try { await git(top, ['read-tree', '-m', '-u', save, commit]); }
+    catch (error) { return { ok: false, error: 'untracked_would_be_overwritten', detail: error.message, savePoint: save }; }
+  }
+  await git(top, ['update-ref', '-m', 'AgentDesk: ' + title, ref, commit, save]);
+  await git(top, ['update-ref', 'refs/tags/agentdesk/save/' + taskId, save]);
+  await git(top, ['update-ref', 'refs/agentdesk/pre/' + taskId, before]);
+  await git(top, ['update-ref', 'refs/agentdesk/merged/' + taskId, commit]);
+  return { ok: true, commit, savePoint: save, savedChanges: save !== before, onTarget, skipped };
+}
+
+async function undoMerge(root, { taskId, title = '', branch }) {
+  checkTask(taskId);
+  const top = await topLevel(root);
+  if (await busyState(top)) return { ok: false, error: 'repository_busy' };
+  const merged = await revParse(top, 'refs/agentdesk/merged/' + taskId);
+  const save = await revParse(top, 'refs/tags/agentdesk/save/' + taskId);
+  const pre = await revParse(top, 'refs/agentdesk/pre/' + taskId);
+  if (!merged || !save || !pre) return { ok: false, error: 'not_merged' };
+  if (!branch) return { ok: false, error: 'branch_required' };
+  const ref = 'refs/heads/' + branch;
+  const head = await revParse(top, ref);
+  if (!head) return { ok: false, error: 'branch_missing' };
+  const onTarget = (await currentBranch(top)) === branch;
+  // Everything as it is now, so the undo itself can be undone.
+  const now = onTarget ? (await folderTree(top, head)).tree : (await git(top, ['rev-parse', head + '^{tree}'])).trim();
+  const keep = await commitTree(top, now, [head], `AgentDesk 撤销前：${title}\n`);
+  await git(top, ['update-ref', 'refs/agentdesk/before-undo/' + taskId, keep]);
+  const dirty = onTarget && now !== (await git(top, ['rev-parse', head + '^{tree}'])).trim();
+  if (head === merged) {
+    // Nothing came after: the branch goes back to before the merge and the folder to the save point (the person's
+    // uncommitted changes of that moment are uncommitted again).
+    if (onTarget) {
+      if (dirty) return { ok: false, error: 'uncommitted_changes', keptAt: keep };
+      await git(top, ['read-tree', head]);
+      await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
+      await git(top, ['read-tree', '-m', '-u', head, save]);
+      await git(top, ['update-ref', '-m', 'AgentDesk undo', ref, pre, head]);
+      await git(top, ['read-tree', pre]);
+      await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
+    } else await git(top, ['update-ref', '-m', 'AgentDesk undo', ref, pre, head]);
+    await git(top, ['update-ref', '-d', 'refs/agentdesk/merged/' + taskId]);
+    return { ok: true, mode: 'reset', branch, keptAt: keep };
+  }
+  // Other commits came after: only this task's commit is taken back, as a new commit.
+  const parent = (await git(top, ['rev-parse', merged + '^'])).trim();
+  const reverted = await mergeTrees(top, merged, head, parent);
+  if (reverted.conflicts) return { ok: false, error: 'undo_conflict', conflicts: reverted.conflicts.slice(0, 50), keptAt: keep };
+  const commit = await commitTree(top, reverted.tree, [head], `撤销 AgentDesk：${title}\n\nThis reverts commit ${merged}.\n`, { identity: await personIdentity(top) });
+  if (onTarget) {
+    await git(top, ['update-index', '-q', '--refresh'], { allowFail: true });
+    try { await git(top, ['read-tree', '-m', '-u', head, commit]); }
+    catch (error) { return { ok: false, error: 'uncommitted_changes', detail: error.message, keptAt: keep }; }
+  }
+  await git(top, ['update-ref', '-m', 'AgentDesk undo', ref, commit, head]);
+  await git(top, ['update-ref', '-d', 'refs/agentdesk/merged/' + taskId]);
+  return { ok: true, mode: 'revert', commit, branch, keptAt: keep };
+}
+
+module.exports = { startSnapshot, bundleStart, markSynced, mergeBack, undoMerge, SECRET, MAX_NEW_FILE, git, SHA };
