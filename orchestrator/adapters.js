@@ -116,6 +116,10 @@ function templateProvider(t) {
     output: (event) => field(event, t.outputField),
     usage: (event) => field(event, t.usageField),
     failure: (event) => field(event, t.errorField),
+    // The event that carries the final answer (doneField, e.g. "result" for Antigravity): the CLI is ended shortly
+    // after it, so a command it moved to the background cannot keep the step waiting (2026-12-03, 00:58: Antigravity
+    // answered, then waited on a hung background command for its whole timeout).
+    ...(t.doneField && { done: (event) => field(event, t.doneField) !== undefined }),
   };
 }
 
@@ -186,7 +190,9 @@ function errorDetail(text) {
 async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printTimeoutMs, signal, log, onSession, session, model, effort, mcp, attachmentDirectory, gitView, readPaths = [], hidePaths = [], history }) {
   if (effort !== undefined && !effortsFor(name, config, model).includes(effort)) effort = undefined;   // never pass an unknown level
   if (signal.aborted) throw signal.reason;
-  const provider = config.template ? templateProvider(config.template) : providers[name];
+  const provider = config.template
+    ? templateProvider(name === 'antigravity' && config.template.doneField === undefined ? { ...config.template, doneField: 'result' } : config.template)
+    : providers[name];
   if (!provider) throw new Error(name + '_not_supported');
   const freshSession = !session && ((provider.plain && !provider.template) || provider.generateSession);
   if (freshSession) {
