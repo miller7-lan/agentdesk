@@ -1908,6 +1908,13 @@ event(task, state, detail) {
       if (!limit) continue;
       let last = Date.parse(step.startedAt || '') || now;
       try { last = Math.max(last, require('node:fs').statSync(path.join(this.config.stateDir, 'logs', taskId, stepId + '.log')).mtimeMs); } catch { /* no output yet */ }
+      // Grok runs with plain output and writes almost nothing to the step log; its work goes to its own session
+      // file (2026-12-03: review-port was stopped as stalled at 10 minutes while it was still running commands).
+      if (step.role === 'grok') {
+        for (const file of grokSessionFiles(this.config.stateDir, task, step)) {
+          try { last = Math.max(last, require('node:fs').statSync(file).mtimeMs); } catch { /* gone */ }
+        }
+      }
       if (now - last < limit) continue;
       this.save(task, task.state, `${stepId}:stalled:${step.role}:${Math.round(limit / 60000)}`);
       controller.abort(new Error(`cli_stalled: ${Math.round(limit / 60000)} 分钟没有任何输出`));

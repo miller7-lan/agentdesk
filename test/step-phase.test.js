@@ -53,3 +53,27 @@ test('status leaves out the kept copy of steps so a long task still fits one fra
     assert.equal(scheduler.status('k').keptSteps, undefined);
   } finally { store.close(); }
 });
+
+test('a Grok step writing only to its own session file is not stopped as stalled', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stall-'));
+  const store = new Store(':memory:');
+  try {
+    const scheduler = new Scheduler({ config: { stateDir: dir, workspaces: {}, stallTimeoutMs: 600_000, stuckCommandMs: 0, adapters: { grok: { bin: 'g', env: {} } } },
+      store, files: {}, adapter: async () => ({ output: '' }) });
+    const session = 'a3154988-d1fd-443e-99a3-11203c90324a';
+    const sessions = path.join(dir, 'cli-history', 'adapter-group-mac', 'grok', '.grok', 'sessions', 'cwd', session);
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(sessions, 'updates.jsonl'), '{}\n');           // written just now
+    const step = { id: 'review', role: 'grok', state: 'running', session, startedAt: new Date(Date.now() - 11 * 60_000).toISOString() };
+    const task = { id: 't', owner: 'mac', state: 'running', steps: [step] };
+    scheduler.tasks.set('t', task);
+    const controller = new AbortController();
+    scheduler.stepControllers = new Map([['t:review', controller]]);
+    scheduler.save = () => {};
+    scheduler.watchStalls();
+    assert.equal(controller.signal.aborted, false);
+    fs.utimesSync(path.join(sessions, 'updates.jsonl'), new Date(Date.now() - 11 * 60_000), new Date(Date.now() - 11 * 60_000));
+    scheduler.watchStalls();
+    assert.match(String(controller.signal.reason?.message), /^cli_stalled/);
+  } finally { store.close(); fs.rmSync(dir, { recursive: true, force: true }); }
+});
