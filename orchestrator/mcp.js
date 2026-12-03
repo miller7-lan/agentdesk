@@ -161,9 +161,10 @@ function request(socketPath, frame, timeout = 35000, limit) {
 }
 
 if (require.main === module) {
-  const [socketPath = process.env.AGENTDESK_MCP_SOCKET, capability = process.env.AGENTDESK_MCP_CAPABILITY] = process.argv.slice(2);
+  // The scope may come as the third argument: Codex starts MCP servers with a fixed environment.
+  const [socketPath = process.env.AGENTDESK_MCP_SOCKET, capability = process.env.AGENTDESK_MCP_CAPABILITY, scope = process.env.AGENTDESK_MCP_SCOPE] = process.argv.slice(2);
   if (!socketPath || !capability) process.exit(1);
-  const exposed = toolsFor(process.env.AGENTDESK_MCP_SCOPE);
+  const exposed = toolsFor(scope);
   const names = new Set(exposed.map(({ name }) => name));
   const input = createInterface({ input: process.stdin });
   input.on('line', async (line) => {
@@ -238,7 +239,11 @@ if (require.main === module) {
           throw error;
         }
       } else {
-        throw new Error('unsupported_mcp_method');
+        // A method this server does not know is a JSON-RPC error, not a tool result: Codex 0.173 opens with
+        // server/discover (MCP 2026-07-28) and falls back to initialize only on "method not found"; a result
+        // here failed its handshake, so Codex steps had no agentdesk tools at all (2026-12-03).
+        process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: frame.id, error: { code: -32601, message: 'Method not found: ' + String(frame.method) } }) + '\n');
+        return;
       }
     } catch (error) {
       result = { isError: true, content: [{ type: 'text', text: error.message }] };
