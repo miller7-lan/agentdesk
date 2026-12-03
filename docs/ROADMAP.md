@@ -24,7 +24,7 @@ AgentDesk 本身不是 agent，它是 **VPS 上 Codex App Server 的 macOS / Win
 
 | 模块 | 文件 | 作用 |
 |---|---|---|
-| 连接层 | `remote.js` | 通过 OpenSSH 拉起 VPS 上的 `codex app-server`（JSON-RPC over stdio），外加可选反向隧道；重试退避、心跳、空闲休眠 |
+| 连接层 | `remote.js` | 通过 OpenSSH 拉起 VPS 上的 `codex app-server`（JSON-RPC over stdio）；重试退避、心跳、空闲休眠 |
 | 单聊连接层 | `chat-link.js` | 每个 provider 一条 SSH 连接，跑 `chat-server`；空闲休眠、输入唤醒、不重放超时变更 |
 | 单聊服务 | `orchestrator/chat-server.js`、`chat-mcp.js` | Codex app-server 兼容子集；每轮 spawn Claude/Grok/Antigravity CLI，经 MCP capability 把文件工具请求转给 App |
 | 本机桌面 | `desktop.js` | 包装 `agent-desktop` MCP 二进制，作为 dynamicTools 注入线程 |

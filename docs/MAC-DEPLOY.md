@@ -61,7 +61,6 @@ done
   "claudeKey": "/Users/yourname/.agentdesk/keys/claude_ed25519",
   "grokKey": "/Users/yourname/.agentdesk/keys/grok_ed25519",
   "antigravityKey": "/Users/yourname/.agentdesk/keys/antigravity_ed25519",
-  "remoteForward": "",
   "manageSshd": false
 }
 ```

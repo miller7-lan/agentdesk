@@ -238,7 +238,7 @@ Antigravity 仍须先核实实际 CLI 的模板参数与登录状态。
 
 1. 将 `windows-bridge.example.json` 复制到 Windows 用户的 `.agentdesk` 目录，填写项目路径、已授权命令、Windows 自有 Relay 令牌和 VPS 2 SSH 配置。命令使用固定的程序与参数数组。若需要执行 Maven 或 Gradle 的批处理文件，可配置固定的 `cmd.exe /d /c` 参数数组。项目设为 `write:true` 才能改文件，启用 `desktop:true` 后再通过 AgentDesk 桌面开关启停本机控制。
 2. 给 Windows Bridge 一把独立 SSH 密钥。在 VPS 2 为 `agentdesk` 用户登记其公钥，限制为下面的强制命令。保留独立的现有 Codex App Server 公钥，以继续使用原 AgentDesk 界面。核对 SSH 主机指纹后更新 Windows 的 `known_hosts`。
-3. 在 Windows 的 `.agentdesk/remote.json` 加上 `orchestratorBridge`，值是 Bridge 配置的绝对路径，然后重启 AgentDesk。主路和备用路会分别连接，VPS 2 默认选择 SSH。只使用新版 Windows Bridge 时可将旧 SSH MCP 隧道设为 `"remoteForward":""` 和 `"manageSshd":false`。
+3. 在 Windows 的 `.agentdesk/remote.json` 加上 `orchestratorBridge`，值是 Bridge 配置的绝对路径，然后重启 AgentDesk。主路和备用路会分别连接，VPS 2 默认选择 SSH。只使用新版 Windows Bridge 时可设 `"manageSshd":false`（旧的 SSH MCP 反向隧道已在 0.10.3 移除）。
 
 Windows Bridge 的 `controlSocket` 使用本机命名管道（样例为 `\\.\pipe\agentdesk-windows-control`），`controlWorkspace` 指定主控已登记的工作区 ID。桌面应用使用该管道发送群聊和成员请求；未配置 Bridge 的 Windows 客户端不开放主控入口。各台电脑使用独立 SSH 公钥和私有工作区。在应用「工作区」里为项目填写相同的主控工作区 ID，并选择已有提交、工作区干净的本机 Git 仓库。
 

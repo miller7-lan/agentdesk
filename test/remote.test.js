@@ -22,13 +22,13 @@ function setup(t, options = {}) {
   const services = [];
   const remote = new Remote({
     config: {
-      host: 'vps.example.invalid', codexUser: 'codexdev', tunnelUser: 'windows-tunnel',
-      codexKey: '/tmp/codex_ed25519', tunnelKey: '/tmp/tunnel_ed25519', knownHosts: '/tmp/known_hosts',
-      remoteForward: '', idleMinutes: 10, manageSshd: false, ...options.config,
+      host: 'vps.example.invalid', codexUser: 'codexdev',
+      codexKey: '/tmp/codex_ed25519', knownHosts: '/tmp/known_hosts',
+      idleMinutes: 10, manageSshd: false, ...options.config,
     },
     timing: {
       handshake: 200, request: 200, heartbeat: 10000, heartbeatReply: 200,
-      tunnel: 200, retry: [10], ...options.timing,
+      retry: [10], ...options.timing,
     },
     service: async (...args) => {
       services.push(args);
@@ -196,36 +196,6 @@ test('manual reconnect cancels backoff and rejects old requests immediately', as
   assert.equal(services.filter(([command]) => command === 'query').length, 3);
 });
 
-test('tunnel is ready only after forwarding is acknowledged; stale close cannot break replacement', async (t) => {
-  const { remote, spawned } = setup(t, { config: { remoteForward: '127.0.0.1:2222:127.0.0.1:22' } });
-  await remote.start();
-  const oldTunnel = spawned[0];
-  assert(oldTunnel.args.includes('-v'));
-  assert.equal(remote.state.tunnel, 'connecting');
-  oldTunnel.stderr.write('debug1: remote forward success for: listen 127.0.0.1:2222, connect 127.0.0.1:22\n');
-  assert.equal(remote.state.tunnel, 'up');
-  oldTunnel.emit('exit', 255);
-  await until(() => spawned.length === 3);
-  const fresh = spawned[2];
-  oldTunnel.emit('close', 255);
-  fresh.stderr.write('debug1: remote forward success for: listen 127.0.0.1:2222\n');
-  assert.equal(remote.state.tunnel, 'up');
-  assert.equal(remote.tunnelProc, fresh);
-});
-
-test('a stalled tunnel is replaced without waiting for a process exit', async (t) => {
-  const { remote, spawned } = setup(t, {
-    config: { remoteForward: '127.0.0.1:2222:127.0.0.1:22' }, timing: { tunnel: 25 },
-  });
-  await remote.start();
-  await connect(remote, spawned[1]);
-  await until(() => spawned.length === 3);
-  assert(spawned[0].killed);
-  assert.equal(remote.state.tunnel, 'connecting');
-  spawned[2].stderr.write('debug1: remote forward success for: listen 127.0.0.1:2222\n');
-  assert.equal(remote.state.tunnel, 'up');
-});
-
 test('stop cancels retries and resolves waiters, including connection failures without exit', async (t) => {
   const { remote, spawned } = setup(t);
   await remote.start();
@@ -270,7 +240,7 @@ test('server settings bundled in the installer override a stale remote.json; key
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'agentdesk-bundle-'));
   t.after(() => fsp.rm(dir, { recursive: true, force: true }));
   const local = path.join(dir, 'remote.json');
-  await fsp.writeFile(local, JSON.stringify({ host: '198.51.100.1', tunnelKey: 'C:/keys/tunnel', idleMinutes: 5 }));
+  await fsp.writeFile(local, JSON.stringify({ host: '198.51.100.1', codexKey: 'C:/keys/codex', idleMinutes: 5 }));
   const bundle = path.join(dir, 'agentdesk-server.json');
   const key = 'AAAAC3NzaC1lZDI1NTE5AAAAI' + 'A'.repeat(43);
   await fsp.writeFile(bundle, JSON.stringify({ host: '203.0.113.10', port: 2222, knownHosts: '[203.0.113.10]:2222 ssh-ed25519 ' + key }));
@@ -279,7 +249,7 @@ test('server settings bundled in the installer override a stale remote.json; key
   const config = loadConfig(local, bundledServer(bundle));
   assert.equal(config.host, '203.0.113.10');           // the new server wins over the old install's host
   assert.equal(config.port, 2222);
-  assert.equal(config.tunnelKey, 'C:/keys/tunnel');    // keys and personal settings stay as the person set them
+  assert.equal(config.codexKey, 'C:/keys/codex');    // keys and personal settings stay as the person set them
   assert.equal(config.idleMinutes, 5);
   const trusted = await configuredHost(null, config);
   assert.equal(trusted.host, '203.0.113.10');
@@ -340,21 +310,6 @@ test('openBridge falls back to the remote jump and lets a session jump override 
   remote.openBridge({ ...bridge, jump: other });
   const overridden = JSON.parse(Buffer.from(spawned[1].spawnOptions.env.AGENTDESK_SSH_JUMP, 'base64url').toString('utf8'));
   assert.equal(overridden.jump.host, 'relay2.example.invalid');
-});
-
-test('the reverse tunnel still omits -p and follows the jump when forced', async (t) => {
-  const jump = jumpFixture(t, 'jump');
-  const { remote, spawned } = setup(t, {
-    config: { jump, remoteForward: '127.0.0.1:2222:127.0.0.1:22' },
-  });
-  await remote.start();
-  const tunnel = spawned[0];
-  const codex = spawned[1];
-  assert(tunnel.args.includes('-R'));
-  assert(!tunnel.args.includes('-p'));
-  assert(tunnel.args.some((arg) => arg.startsWith('ProxyCommand=')));
-  assert.equal(codex.args[codex.args.indexOf('-p') + 1], '22');
-  assert(codex.args.some((arg) => arg.startsWith('ProxyCommand=')));
 });
 
 test('bundled jump settings expose only the public endpoint and merge with local secrets', async (t) => {

@@ -213,7 +213,7 @@ restrict,port-forwarding,permitopen="<VPS2_HOST>:22" ssh-ed25519 <PUBKEY> agentd
 ```
 
 - `restrict` 关闭 PTY、agent、X11、user-rc 等一切非转发能力；`port-forwarding` 只重新打开 TCP 转发。
-- `permitopen` 只允许转发到 VPS2 的 22。若客户端 `port`（Codex/单聊用的目标端口）不是 22，再加一个 `permitopen="<VPS2_HOST>:<TARGET_PORT>"`；反向隧道固定连 22。
+- `permitopen` 只允许转发到 VPS2 的 22。若客户端 `port`（Codex/单聊用的目标端口）不是 22，再加一个 `permitopen="<VPS2_HOST>:<TARGET_PORT>"`。
 - 不需要改 `sshd_config`、不需要 reload，下一次连接即生效。
 
 ```sh

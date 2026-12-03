@@ -65,7 +65,7 @@ async function collectDiagnostics({ version, config, remote, logger, request = a
         })),
       },
       remote: {
-        ...Object.fromEntries(['sshd', 'tunnel', 'codex'].map((key) => [key, remoteStates.has(remote[key]) ? remote[key] : 'unknown'])),
+        ...Object.fromEntries(['sshd', 'codex'].map((key) => [key, remoteStates.has(remote[key]) ? remote[key] : 'unknown'])),
         route: remote.route?.suspended ? 'suspended'
           : ['direct', 'jump'].includes(remote.route?.route) ? remote.route.route : 'unknown',
       },

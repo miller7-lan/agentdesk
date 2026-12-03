@@ -1,4 +1,4 @@
-// 远程连接：Windows sshd + 反向隧道 + VPS 上的 Codex app-server（JSON-RPC over SSH stdio）
+// 远程连接：Windows sshd + VPS 上的 Codex app-server（JSON-RPC over SSH stdio）
 const { spawn, execFile } = require('child_process');
 const { EventEmitter } = require('events');
 const os = require('os');
@@ -14,12 +14,9 @@ const DIR = path.join(HOME, '.agentdesk');
 const mac = process.platform === 'darwin';
 const DEFAULTS = {
   host: '',
-  tunnelUser: 'windows-tunnel',
   codexUser: 'codexdev',
-  tunnelKey: path.join(DIR, 'tunnel_ed25519'),
   codexKey: path.join(DIR, 'codex_vps_ed25519'),
   knownHosts: path.join(HOME, '.ssh', 'known_hosts'),
-  remoteForward: mac ? '' : '127.0.0.1:2222:127.0.0.1:22',
   manageSshd: !mac,
   port: 22,
   idleMinutes: 10,          // 空闲时断开 Codex，输入时自动重连
@@ -47,7 +44,7 @@ function bundledServer(file = BUNDLED_SERVER) {
   const user = (name) => value[name] === undefined || /^[a-z_][a-z0-9_-]{0,31}$/.test(value[name]);
   if (!value || typeof value !== 'object' || typeof value.host !== 'string' || !/^[A-Za-z0-9.:-]{1,253}$/.test(value.host) ||
       (value.port !== undefined && !(Number.isInteger(value.port) && value.port > 0 && value.port < 65536)) ||
-      !user('tunnelUser') || !user('codexUser') ||
+      !user('codexUser') ||
       (value.knownHosts !== undefined && (typeof value.knownHosts !== 'string' || value.knownHosts.length > 16384)) ||
       (value.workspace !== undefined && typeof value.workspace !== 'string')) {
     return { configError: '安装包内的服务器配置格式不对' };
@@ -73,7 +70,7 @@ function bundledServer(file = BUNDLED_SERVER) {
     };
   }
   const result = { host: value.host, bundledHost: true };
-  for (const name of ['port', 'tunnelUser', 'codexUser', 'workspace']) if (value[name] !== undefined) result[name] = value[name];
+  for (const name of ['port', 'codexUser', 'workspace']) if (value[name] !== undefined) result[name] = value[name];
   if (value.knownHosts) result.bundledKnownHosts = value.knownHosts;
   if (jump) result.jump = jump;
   return result;
@@ -124,17 +121,14 @@ class Remote extends EventEmitter {
     this.service = service;
     this.timing = {
       handshake: 30000, request: 60000, heartbeat: 20000, heartbeatReply: 15000,
-      tunnel: 30000, retry: [1000, 3000, 5000, 10000, 20000, 30000, 60000], ...timing,
+      retry: [1000, 3000, 5000, 10000, 20000, 30000, 60000], ...timing,
     };
     this.route = routeFor(this.cfg.jump, { host: this.cfg.host, port: this.cfg.port || 22 });
     if (this.cfg.host) this.route.setProbe(probeTcpBanner(this.cfg.host, this.cfg.port || 22));
-    this.state = { sshd: 'unknown', tunnel: 'idle', codex: 'idle', detail: '', route: this.route.snapshot() };
+    this.state = { sshd: 'unknown', codex: 'idle', detail: '', route: this.route.snapshot() };
     this.stopping = false;
-    this.tunnelProc = null;
     this.codexProc = null;
-    this.tunnelConnection = null;
     this.codexConnection = null;
-    this.tunnelRetry = 0;
     this.codexRetry = 0;
     this.retryTimers = new Map();
     this.nextId = 1;
@@ -223,7 +217,7 @@ class Remote extends EventEmitter {
   scheduleRetry(channel, reason, delayOverride) {
     this.cancelRetry(channel);
     if (this.stopping || (channel === 'codex' && this.sleeping)) return;
-    const attempt = channel === 'codex' ? this.codexRetry++ : this.tunnelRetry++;
+    const attempt = this.codexRetry++;
     const delays = this.timing.retry;
     // Up to 20% earlier at random, so several clients cut off by the same network fault do not all redial at once.
     const delay = delayOverride === undefined
@@ -232,8 +226,7 @@ class Remote extends EventEmitter {
     this.set({ [channel]: 'retry', detail: reason + '，' + Math.ceil(delay / 1000) + ' 秒后自动重连' });
     const timer = setTimeout(() => {
       this.retryTimers.delete(channel);
-      if (channel === 'codex') this.startCodex();
-      else this.startTunnel();
+      this.startCodex();
     }, delay);
     this.retryTimers.set(channel, timer);
     timer.unref?.();
@@ -252,7 +245,6 @@ class Remote extends EventEmitter {
         this.set({ sshd: 'failed', detail: error.message });
       }
       if (this.stopping || id !== this.startId) return;
-      this.startTunnel();
       this.startCodex();
     })();
     this.starting = task;
@@ -277,76 +269,9 @@ class Remote extends EventEmitter {
     if (!this.stopping) this.set({ sshd: 'failed', detail: 'sshd 启动超时' });
   }
 
-  startTunnel() {
-    if (!this.cfg.host || this.stopping || this.tunnelConnection) return;
-    this.cancelRetry('tunnel');
-    if (!this.cfg.remoteForward) return this.set({ tunnel: 'external' });
-    this.set({ tunnel: 'connecting' });
-    const c = this.cfg;
-    const choice = this.route.routeForAttempt();
-    const invocation = buildSshInvocation({
-      cfg: c, key: c.tunnelKey, port: null, target: c.tunnelUser + '@' + c.host,
-      targetHost: c.host, route: choice.route, jump: c.jump,
-      extraArgs: ['-v', '-N', '-o', 'ExitOnForwardFailure=yes', '-R', c.remoteForward],
-    });
-    let child;
-    try {
-      child = this.spawnProcess(SSH, invocation.args, {
-        windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
-        env: { ...process.env, ...invocation.env },
-      });
-    } catch (error) { this.scheduleRetry('tunnel', error.message); return; }
-    const connection = { child, output: '', ready: false, route: choice.route, routeNoted: false };
-    this.tunnelConnection = connection;
-    this.tunnelProc = child;
-    const fail = (reason) => this.dropTunnel(connection, reason);
-    connection.timer = setTimeout(() => {
-      if (!connection.routeNoted) {
-        connection.routeNoted = true;
-        this.route.noteFailure(choice.route, { kind: 'transport' });
-      }
-      fail('隧道建立超时');
-    }, this.timing.tunnel);
-    child.on('error', (error) => {
-      connection.output = (connection.output + '\n' + error.message).slice(-4096);
-      this.noteRouteFailure(connection);
-      fail(error.message);
-    });
-    child.on('exit', (code) => {
-      this.noteRouteFailure(connection, code);
-      fail(this.exitReason(connection.output, code, '隧道断开'));
-    });
-    child.on('close', (code) => {
-      this.noteRouteFailure(connection, code);
-      fail(this.exitReason(connection.output, code, '隧道已关闭'));
-    });
-    child.stderr.on('data', (data) => {
-      if (this.tunnelConnection !== connection) return;
-      connection.output = (connection.output + data).slice(-4096);
-      // OpenSSH confirms that the server accepted the remote listening socket.
-      if (!connection.ready && /remote forward success for:/i.test(connection.output)) {
-        connection.ready = true;
-        clearTimeout(connection.timer);
-        this.tunnelRetry = 0;
-        this.route.noteSuccess(choice.route);
-        this.set({ tunnel: 'up', detail: '' });
-      }
-    });
-  }
-
   exitReason(output, code, fallback) {
-    if (/remote port forwarding failed/i.test(output)) return 'VPS 转发端口被占用';
     const message = output.trim().split(/\r?\n/).filter((line) => line && !/^debug\d:/.test(line)).pop();
     return message || fallback + '（退出码 ' + code + '）';
-  }
-
-  dropTunnel(connection, reason, retry = true) {
-    if (this.tunnelConnection !== connection) return;
-    this.tunnelConnection = null;
-    this.tunnelProc = null;
-    clearTimeout(connection.timer);
-    try { connection.child.kill(); } catch {}
-    if (retry) this.scheduleRetry('tunnel', reason);
   }
 
   startCodex() {
@@ -639,16 +564,13 @@ class Remote extends EventEmitter {
 
   reconnect() {
     this.cancelRetry('codex');
-    this.cancelRetry('tunnel');
     this.codexRetry = 0;
-    this.tunnelRetry = 0;
     this.sleeping = false;
     this.route.manualReconnect();
     const connection = this.codexConnection;
     const begin = () => {
       if (this.codexConnection) this.dropCodex(this.codexConnection, '正在重新连接', false);
-      if (this.tunnelConnection) this.dropTunnel(this.tunnelConnection, '正在重新连接', false);
-      this.set({ codex: 'connecting', tunnel: this.cfg.remoteForward ? 'connecting' : 'external', detail: '正在重新连接' });
+      this.set({ codex: 'connecting', detail: '正在重新连接' });
       return this.start();
     };
     if (connection?.ready && this.ownedThreads.size) {
@@ -662,11 +584,9 @@ class Remote extends EventEmitter {
     this.startId++;
     this.starting = null;
     this.cancelRetry('codex');
-    this.cancelRetry('tunnel');
     if (this.codexConnection) this.dropCodex(this.codexConnection, 'AgentDesk 已关闭', false);
-    if (this.tunnelConnection) this.dropTunnel(this.tunnelConnection, 'AgentDesk 已关闭', false);
     for (const resolve of [...this.readyWaiters]) resolve(false);
-    this.set({ codex: 'idle', tunnel: 'idle' });
+    this.set({ codex: 'idle' });
     this.route.stop();
     if (this.cfg.manageSshd && this.cfg.stopSshdOnExit !== false) await this.service('stop', 'sshd');
   }

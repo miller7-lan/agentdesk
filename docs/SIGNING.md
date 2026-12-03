@@ -10,7 +10,7 @@ Windows 使用 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD` 保存签名材料。�
 
 - `host`、`port`：VPS2 的 IP 或域名和 SSH 端口。
 - `knownHosts`：服务器的 SSH 主机公钥，一行 known_hosts 格式。在 VPS2 上运行 `cat /etc/ssh/ssh_host_ed25519_key.pub`，在前面加上 `IP ` 即可（端口不是 22 时写成 `[IP]:端口 `）。首次启动时用户仍要核对并确认这个指纹。
-- `tunnelUser`、`codexUser`：可选，默认 `windows-tunnel`、`codexdev`。
+- `codexUser`：可选，默认 `codexdev`。
 
 工作流在打包前把它写成 `agentdesk-server.json`，放进安装包。应用以它为准，覆盖每台电脑上 `~/.agentdesk/remote.json` 里的主机和端口；SSH 私钥和其他个人设置仍从本机读取，**私钥永远不进安装包**。换 VPS 时只要改这个 secret，重新运行工作流。
 

@@ -98,7 +98,7 @@ async function createSession(bootstrap, password, workspace) {
       controlSocket,
       remote: { host: bootstrap.host, port: 22, codexUser: 'agentdesk', codexKey: chat.filename,
         codexCertificate: temp('chat-cert.pub'), knownHosts: temp('known_hosts'),
-        remoteForward: '', manageSshd: false, workspace: '/var/lib/agentdesk-orchestrator/desktop-workspace' },
+        manageSshd: false, workspace: '/var/lib/agentdesk-orchestrator/desktop-workspace' },
       bridge: {
         stateDir: path.join(identities, 'bridge-state'), controlSocket, controlWorkspace: id,
         workspaces: { [id]: { root: workspace, desktop: true, write: true, commands: { 'git-status': ['git', 'status', '--short'] } } },
