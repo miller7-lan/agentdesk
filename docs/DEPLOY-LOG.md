@@ -2,6 +2,18 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 15:39（北京时间）· 0.10.3 派遣单聊完整过程、组长收尾、Codex 群聊可用、检测修复
+
+- 客户端：派遣单聊按各家官方样式显示过程（src/vendor-transcript.js）；状态写清在等什么（stepPhase）；多任务线节点特效、引导到对话、只留一条流动虚线（group.css 隐藏 process-flight 实线）；长时间运行只提醒（:long_running:）；停止后等你决定（文字）。Mac 真机用 CDP 换 9 个前端文件重载验证：加载正常、派遣单聊和过程记录显示正常、引导线只剩虚线。
+- VPS2（已按文件复制部署，备份 *.bak-20261203-*；服务已重启，无运行中任务时进行）：
+  - scheduler.js：后一个写步骤接前一个的补丁（冲突时该步失败交组长，不再让任务崩溃）；成员报告 failed/partial（有后续依赖时）不算完成；验收/审查不通过时停止后续；accept-N 命名冲突；停止步骤等用户选择；只在本地副本里跑过命令时，超时/重启后可续跑（localActs）；远程命令不按本机 CPU 判卡住、卡住上限放宽到 17 分钟；45 分钟改为提醒（cliHardTimeoutMs 默认 24 小时）；验收由组长收尾和返工（acceptance.leadFinishes，默认开）。
+  - service.js：每次 agentdesk 工具调用记录 localActs。
+  - adapters.js：Codex 的 MCP 参数带上范围；放行该范围的全部工具（Codex 审批策略为 never，原来第一条命令就被拒）。
+  - mcp.js：线上是 feat/wechat-admin 版本（remote_* 工具），只在其上补了「未知方法回 -32601」（Codex 0.173 先发 server/discover）；仓库里的 mcp.js 不含微信工具，部署时不要整份覆盖。
+  - 系统：claude-shared-remount.path/.timer —— /root/.claude.json 被改写后立刻刷新 /srv/claude-shared/.claude.json 的单文件绑定（失效会让 Codex 的 bwrap 起不来）。
+- 验证：npm test 797 项 0 失败；真实群聊任务 f48e15c9 中 Codex 在 Mac 上跑通 gh 登录检查、推送 fork 分支、建 Release 草稿；组长第 4 轮验收自行核对通过。
+- 回滚：VPS2 各文件有 .bak-20261203-* 备份；客户端回 0.10.2。
+
 ## 2026-12-03 03:05（北京时间）· 0.10.2 重发 0.10.0
 
 - 0.10.1 的 Windows 打包失败：同一测试在清理时先删文件夹、后关 sqlite，Windows 报 EBUSY。改为先 close 再 rm；功能代码未改。v0.10.1 标签保留未发布（Mac 包已打成但未上传）。
