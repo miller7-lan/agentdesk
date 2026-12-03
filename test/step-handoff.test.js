@@ -59,8 +59,15 @@ test('a write step that runs out of quota hands its working tree and log to the 
   const scheduler = new Scheduler({ config, store, files: {}, adapter });
   const task = { id: 'task-1', steps: [] };
   const step = { id: 'impl', role: 'codex', capability: 'implement', write: true, dependsOn: [] };
-  task.steps.push(step);
+  // Queued Codex steps of the same task move off Codex at once (2026-12-03); one the lead named stays and waits.
+  const later = { id: 'later', role: 'codex', capability: 'implement', write: true, dependsOn: ['impl'], state: 'queued' };
+  const named = { id: 'named', role: 'codex', capability: 'implement', write: true, dependsOn: ['impl'], state: 'queued', named: true };
+  task.steps.push(step, later, named);
   const { output } = await scheduler.execute(task, step, repo, new AbortController().signal, 'Fix add()');
+  assert.equal(later.role, 'antigravity');
+  assert.deepEqual(later.memberChanges, [{ from: 'codex', to: 'antigravity', reason: 'quota' }]);
+  assert.equal(named.role, 'codex');
+  assert.deepEqual(step.memberChanges, [{ from: 'codex', to: 'antigravity', reason: 'quota' }]);
   assert.equal(output, 'done');
   assert.deepEqual(prompts.map((item) => item.name), ['codex', 'antigravity']);
   assert.doesNotMatch(prompts[0].prompt, /Hand-off/);

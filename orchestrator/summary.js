@@ -81,6 +81,8 @@ function stepDigest(step) {
     ...(step.output !== undefined && { output: clip(step.output, STEP_OUTPUT) }),
     ...(paths.length && { paths, pathCount: (step.paths || []).length }),
     ...(step.verdict && { verdict: verdictDigest(step.verdict) }),
+    // The plan named another member; the lead should know who really did the work, and why it changed.
+    ...(step.memberChanges?.length && { memberChanges: step.memberChanges.slice(-3) }),
   };
 }
 

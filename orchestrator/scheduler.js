@@ -563,10 +563,34 @@ class Scheduler {
           prompt = basePrompt + handoff.note;
         }
         this.save(task, task.state, `${step.id}:reassigned:${step.role}->${next}:${reason}`);
+        step.memberChanges = [...(step.memberChanges || []), { from: step.role, to: next, reason }].slice(-6);
+        const blocked = step.role;
         step.role = next;
         delete step.session;
         delete step.model;   // a model ID belongs to one CLI; the next CLI uses its default
+        this.moveQueuedOff(task, blocked, reason);
       }
+    }
+  }
+
+  // A member that ran out of quota (or lost its login) cannot start this task's queued steps either: they move to
+  // another member now, so the plan shows who will really do them (2026-12-03: four steps stayed on Codex for an
+  // hour, each found out only when it started). Steps the person or the lead pinned to the member wait for it.
+  moveQueuedOff(task, blocked, reason) {
+    for (const step of task.steps || []) {
+      if (step.state !== 'queued' || step.role !== blocked || !step.capability || step.named || task.provider ||
+          step.fixedReview || step.pinnedReadOnly || LEAD_CAPABILITIES.has(step.capability)) continue;
+      const tried = [...new Set([...(step.tried || []), blocked])];
+      const next = this.pickForTask(task, step.capability, tried);
+      if (!next || (step.write && !this.router.canWrite(next))) continue;
+      this.save(task, task.state, `${step.id}:reassigned:${blocked}->${next}:${reason}`);
+      step.tried = tried;
+      step.memberChanges = [...(step.memberChanges || []), { from: blocked, to: next, reason }].slice(-6);
+      step.role = next;
+      delete step.session;
+      delete step.effort;
+      const fallback = this.orderModels(task, step.capability, next)[0] || this.defaultModelFor(next);
+      if (fallback) step.model = fallback; else delete step.model;
     }
   }
 
