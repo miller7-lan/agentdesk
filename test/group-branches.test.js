@@ -168,3 +168,26 @@ test('a member that reports failed is not counted as done and is not handed to t
   assert.ok(!core.handovers, 'not handed over to another model');
   assert.notEqual(task.steps.find((step) => step.id === 'ui').state, 'completed');
 });
+
+// 2026-12-03: steps that were ready at 00:29 waited 25 minutes for one slow step of the same wave.
+test('a step starts as soon as its own dependencies are done, not after the whole wave', { skip: process.platform === 'win32' }, async (t) => {
+  const plan = { summary: '一慢一快', steps: [
+    { id: 'slow', capability: 'implement', role: 'codex', prompt: 'SLOW: take long', dependsOn: [] },
+    { id: 'fast', capability: 'implement', role: 'grok', prompt: 'FAST: quick', dependsOn: [] },
+    { id: 'next', capability: 'implement', role: 'grok', prompt: 'NEXT: after fast', dependsOn: ['fast'] },
+  ] };
+  const order = [];
+  let releaseSlow;
+  const slowGate = new Promise((resolve) => { releaseSlow = resolve; });
+  const { task } = await setup(t, plan, async ({ cwd, prompt }) => {
+    const name = /SLOW:/.test(prompt) ? 'slow' : /FAST:/.test(prompt) ? 'fast' : 'next';
+    order.push('start:' + name);
+    if (name === 'slow') await slowGate;
+    if (name === 'next') releaseSlow();   // only reached while slow is still running
+    fs.writeFileSync(path.join(cwd, name + '.txt'), name + '\n');
+    order.push('end:' + name);
+    return { output: 'done' };
+  });
+  assert.ok(order.indexOf('start:next') < order.indexOf('end:slow'), order.join(','));
+  assert.equal(task.detail, 'merge_ready', task.detail);
+});

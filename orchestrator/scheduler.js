@@ -1884,6 +1884,48 @@ event(task, state, detail) {
     return true;
   }
 
+  // Runs a wave and, each time one of its steps completes, starts the steps that became ready, instead of waiting
+  // for the whole wave (2026-12-03: steps ready at 00:29 waited 25 minutes behind one slow step). One step per
+  // member at a time, as for a wave. After a failure, or when the lead must decide something, nothing new starts;
+  // the steps already at work finish, then the caller handles the outcome as before.
+  runReady(task, wave, repo, root, signal) {
+    const started = [];
+    const results = new Map();
+    const busy = new Set(wave.map((step) => step.role));
+    let failed = false;
+    return new Promise((resolve) => {
+      let open = 0;
+      const launch = (step) => {
+        open += 1;
+        this.runStep(task, step, repo, root, signal).then(
+          (value) => ({ status: 'fulfilled', value }), (reason) => ({ status: 'rejected', reason }),
+        ).then((result) => {
+          results.set(step, result);
+          busy.delete(step.role);
+          if (result.status === 'rejected') failed = true;
+          open -= 1;
+          if (!failed && !signal.aborted) more();
+          if (!open) resolve({ started, results: [...wave, ...started].map((item) => results.get(item)) });
+        });
+      };
+      const more = () => {
+        if (task.pendingTriage || (this.features?.stageGroups && task.serialAfterFailure) ||
+            task.steps.some((step) => ['waiting_choice', 'waiting_permission', 'proposed'].includes(step.state))) return;
+        const ready = task.steps.filter((step) => step.state === 'queued' && !this.isAcceptStep(step) &&
+          !wave.includes(step) && !started.includes(step) &&
+          step.dependsOn.every((id) => ['completed', 'skipped'].includes(task.steps.find((dep) => dep.id === id)?.state)));
+        for (const step of ready) {
+          if (busy.has(step.role)) this.spillOver(task, step, busy);
+          if (busy.has(step.role)) continue;
+          busy.add(step.role);
+          started.push(step);
+          launch(step);
+        }
+      };
+      for (const step of wave) launch(step);
+    });
+  }
+
   // After a stall: the same member with one of its other models, the default first, never one that already
   // stalled on this step. Returns false when there is none left or the step has switched twice already.
   switchModel(task, step) {
@@ -2689,7 +2731,9 @@ event(task, state, detail) {
           for (const step of stale) { step.state = 'queued'; delete step.finishedAt; }
           continue;
         }
-        const results = await Promise.allSettled(wave.map((step) => this.runStep(task, step, repo, root, signal)));
+        const flow = await this.runReady(task, wave, repo, root, signal);
+        wave.push(...flow.started);
+        const results = flow.results;
         signal.throwIfAborted();
         if (wave.some((step) => step.error === 'local_operation_unknown')) {
           this.save(task, 'needs_review', 'local_operation_unknown');
