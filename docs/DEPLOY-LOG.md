@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 17:00（北京时间）· 0.10.5 清理遗留：反向隧道、「改动」选项、60 天清理修复、本机 30 天标记清理
+
+- 客户端：remote.js 删掉 Windows 旧 SSH MCP 反向隧道（VPS2 早无 windows-tunnel 用户，只会无限重试），状态/诊断去掉 tunnel；群聊输入框去掉已失效的「改动：安全/直接改」和隐藏的 #groupModel；group-git.js pruneOld：每次 group:start 成功后在后台删 30 天前任务的本机标记（start/result/merged/pre/index/before-undo 引用和 save 标签，保留 synced 和分支）。Mac 真机用 CDP 换 index.html、orchestrator.js、live.js 重载：加载正常，群聊输入框只剩 组长模型/思考/方案/自动接手，状态栏正常。
+- VPS2（已部署，08:53 UTC 重启主控，当时无运行中任务；备份 cleanup.js.bak-20261203-cleanup）：cleanup.js 把 agentdesk/result/<任务> 当成任务号 result 的无主分支每小时删除（mac 上等待合并的 2a45dd0c 今天被删 15 次）；现在按任务判断，开始快照引用和 group-bundles 跟着任务清，无记录的引用超过 1 天、bundles 超过 60 天才算无主。重启后首轮 pass_done branchesRemoved 0，两个结果分支保留。
+- 验证：npm test 796 项 0 失败；线上 dryRun 无待清项。
+- 回滚：VPS2 恢复 cleanup.js.bak-20261203-cleanup 并重启；客户端回 0.10.4。
+
 ## 2026-12-03 15:45（北京时间）· 0.10.4 重发 0.10.3
 
 - 0.10.3 打包失败：stuck-command 测试读 /proc（Mac、Windows 没有），adapter-finish 两项用 sleep 和 Unix 进程组（Windows 不行）。这些只对 VPS2（Linux）上的主控有意义，改为在其他平台跳过；功能代码未改。v0.10.3 标签保留未发布。
