@@ -781,3 +781,31 @@ test('a planned step the lead calls accept-2 runs like any other step, and the s
   assert.equal(task.state, 'completed', String(task.detail));
   assert.deepEqual(ran, ['look', 'accept-2', 'push-2']);
 });
+
+test('a planned acceptance that says rework stops the steps after it', { timeout: 10000 }, async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const ran = [];
+  const scheduler = schedulerFor(dir, mirror, async ({ name, prompt }) => {
+    if (/publish it/.test(prompt)) ran.push('push-2');
+    if (/check the result/.test(prompt) && name !== 'claude') ran.push('accept-2');
+    if (name === 'claude' && /check the result/.test(prompt)) {
+      ran.push('accept-2');
+      return { output: '```json\n' + JSON.stringify({ verdict: 'rework', summary: 'not on the branch yet', findings: [] }) + '\n```' };
+    }
+    if (name === 'claude') return { output: decision('fail') };
+    return { output: 'done' };
+  }, { acceptance: { mode: 'off' } });
+  t.after(() => scheduler.store.close());
+  const task = scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'ship' });
+  task.base = head;
+  task.planRaw = JSON.stringify([
+    { id: 'accept-2', role: 'claude', capability: 'accept', prompt: 'check the result', dependsOn: [] },
+    { id: 'push-2', capability: 'scout', prompt: 'publish it', dependsOn: ['accept-2'] },
+  ]);
+  await scheduler.run(task, new AbortController().signal).catch(() => {});
+  assert.deepEqual(ran, ['accept-2'], 'push-2 never starts');
+  const accept = task.steps.find((step) => step.id === 'accept-2');
+  assert.equal(accept.state, 'failed');
+  assert.match(accept.error, /^verdict_stops_plan: accept-2 rework — not on the branch yet/);
+  assert.equal(task.steps.find((step) => step.id === 'push-2').state === 'completed', false);
+});

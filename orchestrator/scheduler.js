@@ -4025,6 +4025,14 @@ event(task, state, detail) {
         }
         const verdict = ['review', 'accept'].includes(step.capability) ? parseReviewVerdict(output) : null;
         if (verdict) step.verdict = verdict;
+        // A planned acceptance that does not accept, or a review that says blocked, stops the steps after it; the
+        // lead decides what comes next (2026-12-03: accept-2 said rework 「不能推送」 and push-2 started anyway).
+        // A review's rework goes on to the fix step the plan has for it; an acceptance nothing waits on keeps its
+        // rework rounds (finalize).
+        if (verdict && !this.isAcceptStep(step) && task.steps.some((item) => item.dependsOn?.includes(step.id)) &&
+            ((step.capability === 'accept' && verdict.verdict !== 'accept') || (step.capability === 'review' && verdict.verdict === 'blocked'))) {
+          throw new Error('verdict_stops_plan: ' + step.id + ' ' + verdict.verdict + (verdict.summary ? ' — ' + clip(verdict.summary, 600) : ''));
+        }
         if (readonlyStep) {
           if (await worktreeState(folder, signal) !== before && (task.envFixSeq || 0) === envFixSeq) throw new Error('readonly_step_changed_files');
           // The writer's patch belongs to the writer step; a review must not claim it.
@@ -4315,7 +4323,7 @@ event(task, state, detail) {
   handOver(task, error, signal) {
     if (signal.aborted || task.autoHandover === false || !error || error.message?.startsWith('executor_waiting:') ||
         error.message?.startsWith('budget_exceeded:') || error.message?.startsWith('member_reported_failed:') ||
-        error.message?.startsWith('upstream_patch_failed:')) return false;
+        error.message?.startsWith('upstream_patch_failed:') || error.message?.startsWith('verdict_stops_plan:')) return false;
     const failed = task.steps.filter((step) => step.state === 'failed' && step.capability && !LEAD_CAPABILITIES.has(step.capability));
     const limit = this.config.handoverLimit ?? 3;
     if (!failed.length || failed.some((step) => (step.handovers || 0) >= limit)) return false;
