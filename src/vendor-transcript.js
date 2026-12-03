@@ -172,7 +172,7 @@
         case 'thinking': out.push(`<details class="vt-row vt-think" data-vt="${esc(ctx.key(key))}" ${ctx.open(key) ? 'open' : ''}><summary class="vt-dim">Thought</summary><div class="vt-thought">${esc(item.text)}</div></details>`); break;
         case 'message': out.push(`<div class="vt-row vt-say"><div class="vt-md">${ctx.md(item.text)}</div></div>`); break;
         case 'command': out.push(`<div class="vt-row vt-card">${icon}<b>${runningOf(item) ? 'Running command' : 'Ran command'}</b>${time}<pre class="vt-cmd">${esc(item.command)}</pre>${runningOf(item) ? spin : ''}` +
-          outputBlock(String(item.output || '').replace(/^Created At:.*\n(?:Completed At:.*\n)?/, ''), { key: ctx.key(key), is: ctx.open(key) }, '', 4) + '</div>'); break;
+          outputBlock(String(item.output || '').replace(/^Created At:.*\n(?:Completed At:.*\n)?/, '').replace(/^\s*Command exited with code \d+\.\s*(?:Command output:\s*)?/, ''), { key: ctx.key(key), is: ctx.open(key) }, '', 4) + '</div>'); break;
         case 'edit': out.push(`<div class="vt-row">${icon}<b>${esc(AGY_VERB[item.tool] || 'Edited')}</b> ${(item.files || []).map((file) => `<code>${esc(base(file.path))}</code>`).join(', ')}${time}</div>`); break;
         case 'tool': out.push(`<div class="vt-row">${icon}<b>${esc(AGY_VERB[item.tool] || item.name)}</b> <span class="vt-dim">${esc(short(item.input, 140))}</span>${time}${runningOf(item) ? spin : ''}` +
           (failedOf(item) ? outputBlock(item.output, { key: ctx.key(key), is: ctx.open(key) }, '', 3) : '') + '</div>'); break;

@@ -23,7 +23,7 @@ const tailClip = (value, limit = MAX_OUTPUT) => {
 const brief = (input) => {
   if (!input || typeof input !== 'object') return clip(input, 300);
   const pick = input.command ?? input.cmd ?? input.CommandLine ?? input.commandLine ?? input.file_path ?? input.path ??
-    input.absolute_path ?? input.target_file ?? input.target_directory ?? input.TargetFile ?? input.targetFile ?? input.DirectoryPath ?? input.directoryPath ??
+    input.absolute_path ?? input.target_file ?? input.target_directory ?? input.Path ?? input.AbsolutePath ?? input.SearchPath ?? input.Url ?? input.Query ?? input.Pattern ?? input.TargetFile ?? input.targetFile ?? input.DirectoryPath ?? input.directoryPath ??
     input.pattern ?? input.query ?? input.url;
   return clip(typeof pick === 'string' ? pick : JSON.stringify(input), 300);
 };
@@ -348,7 +348,10 @@ function grokUpdates(text, record = new Record()) {
       const name = meta.name || update.title || 'tool';
       const input = update.rawInput && typeof update.rawInput === 'object' ? update.rawInput : {};
       const web = update.kind === 'search' || input.variant === 'WebSearch' || /web_search|search_web/i.test(name);
-      const item = record.tool('grok:' + update.toolCallId, name, input, { vendor: 'grok', label: clip(meta.label || (web ? 'Web Search' : ''), 60), at });
+      // use_tool wraps a tool Grok found with search_tool (AgentDesk's own): show the real tool and its arguments.
+      const inner = name === 'use_tool' && typeof input.tool_name === 'string';
+      const item = record.tool('grok:' + update.toolCallId, inner ? input.tool_name.replace(/^agentdesk_windows__/, '') : name,
+        inner ? (input.tool_input ?? {}) : input, { vendor: 'grok', label: clip(inner ? '' : meta.label || (web ? 'Web Search' : ''), 60), at });
       if (item && web) Object.assign(item, { kind: 'search', text: clip(input.query || input.search_term || '', 300) });
     } else if (kind === 'tool_call_update' && update.toolCallId) {
       const id = 'grok:' + update.toolCallId;

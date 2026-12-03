@@ -121,7 +121,7 @@
   // a dashed line to the other member's node.
   // What the person expanded or collapsed in a transcript (key -> open), kept across the 2.5 s refreshes.
   const transcriptOpen = new Map();
-  if (typeof document !== 'undefined') document.addEventListener('toggle', (event) => {
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('toggle', (event) => {
     const box = event.target;
     if (box?.matches?.('details[data-vt]')) transcriptOpen.set(box.dataset.vt, box.open);
   }, true);
