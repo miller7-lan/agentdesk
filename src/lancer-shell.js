@@ -132,6 +132,7 @@
     const recent = [...tasks].sort((a, b) => time(b.createdAt) - time(a.createdAt));
     const shown = recent.filter((task, index) => index < 6 || dispatchTasks.has(task.id)).reverse();
     const dispatchKeys = new Set(dispatchItems.map(dispatchStepKey));
+    const dispatchSnaps = new Map(dispatchItems.map((item) => [dispatchStepKey(item), item.snap]));
     // A follow-up ("继续", 让组长重新来) is a new task on VPS2 but the same conversation for the person: it joins the line
     // of the task it answers (replyTo) instead of showing up as one more line, under that first request's title.
     const byId = new Map(tasks.map((task) => [task.id, task]));
@@ -283,8 +284,14 @@
       dispatchEventIds = new Set(events.filter((event) => {
         if (event.actor !== dispatch.provider || !event.hash) return false;
         const key = event.id.slice(0, event.id.indexOf(':')) + ':' + event.hash;
-        return dispatchKeys.has(key) && (String(event.evidenceModel || '') === String(dispatch.model || '') ||
-          (!event.evidenceModel && (event.kind === 'retry' || event.label.startsWith('改派'))));
+        if (!dispatchKeys.has(key)) return false;
+        if (event.evidenceModel) return String(event.evidenceModel) === String(dispatch.model || '');
+        // The group's task list (status summaries, refreshed every few seconds) carries no step models, so its
+        // nodes have none: the log showed, then vanished at the next refresh (screenshot 2026-12-03 08.23.11).
+        // Without a model the step belongs here when this conversation still holds it (not moved to another model).
+        const snap = dispatchSnaps.get(key);
+        return event.kind === 'retry' || event.label.startsWith('改派') ||
+          Boolean(snap && snap.state !== 'switched' && String(snap.model || '') === String(dispatch.model || ''));
       }).map((event) => event.id));
       for (const key of Object.keys(messages)) {
         messages[key] = messages[key].filter((row) => dispatchEventIds.has(row.eventId || row.id.replace(/:(?:say|live)$/, '')));

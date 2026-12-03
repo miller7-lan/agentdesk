@@ -135,6 +135,24 @@ test('opening a particular dispatch preserves the group tree and filters the con
   assert.ok(!f.messages['ai:grok'].some((row) => String(row.text || '').includes('dispatch A')));
 });
 
+test('a dispatch keeps its live log when the group list refresh brings steps without models (2026-12-03 08.23.11)', () => {
+  const { toFixture, groupModel } = load();
+  // The list refresh's task summary: steps carry no model.
+  const task = { id: 'qb', prompt: '调研', state: 'running', steps: [
+    { id: 'research', role: 'grok', capability: 'research', state: 'running' },
+  ] };
+  const activity = { items: [{ kind: 'message', text: '我先看项目里现有的远程桌面代码' }] };
+  const dispatch = (model) => ({ provider: 'grok', model,
+    items: [{ t: 'dispatch-step', taskId: 'qb', stepId: 'research', snap: { state: 'running', model: 'grok-4.7' } }] });
+  const live = (f) => f.messages['ai:grok'].some((row) => String(row.text || '').includes('远程桌面代码'));
+  const f = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel, activities: { 'qb:research': activity },
+    dispatch: dispatch('grok-4.7') });
+  assert.ok(live(f), 'the running step\'s log stays in its conversation');
+  const other = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel, activities: { 'qb:research': activity },
+    dispatch: dispatch('grok-4.5') });
+  assert.ok(!live(other), 'a conversation of another model does not take it');
+});
+
 test('0.9.3: a task line shows its newest real request; 继续 keeps the title; long tasks get room in the tree', () => {
   const { toFixture } = load();
   const tasks = [
