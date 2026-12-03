@@ -100,6 +100,14 @@ const fill = (list, values) => (list || []).map((arg) => arg.replace(/\{(prompt|
 
 // A CLI described entirely by configuration, so a new subscription CLI (Antigravity first) can be added
 // after checking its flags on the server, without code changes. See orchestrator/OPERATIONS.md.
+// Antigravity's own events, filled in when its template does not say: the result event ends the step, and the
+// conversation id is taken from the init event already.
+function antigravityDefaults(t) {
+  const sessions = [].concat(t.sessionField || []);
+  return { ...t, doneField: t.doneField === undefined ? 'result' : t.doneField,
+    sessionField: sessions.includes('conversation_id') ? sessions : ['conversation_id', ...sessions] };
+}
+
 function templateProvider(t) {
   return {
     template: true,
@@ -112,7 +120,9 @@ function templateProvider(t) {
       ...fill(model ? t.modelArgs : [], { model }),
       ...fill(t.args, { prompt, session }),
     ],
-    session: (event) => field(event, t.sessionField),
+    // sessionField may list several places; the first present wins (Antigravity: its init event names the
+    // conversation at once, the result only at the end, so a step stopped before its answer could not resume it).
+    session: (event) => [].concat(t.sessionField).map((name) => field(event, name)).find((value) => typeof value === 'string' && value),
     output: (event) => field(event, t.outputField),
     usage: (event) => field(event, t.usageField),
     failure: (event) => field(event, t.errorField),
@@ -191,7 +201,7 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
   if (effort !== undefined && !effortsFor(name, config, model).includes(effort)) effort = undefined;   // never pass an unknown level
   if (signal.aborted) throw signal.reason;
   const provider = config.template
-    ? templateProvider(name === 'antigravity' && config.template.doneField === undefined ? { ...config.template, doneField: 'result' } : config.template)
+    ? templateProvider(name === 'antigravity' ? antigravityDefaults(config.template) : config.template)
     : providers[name];
   if (!provider) throw new Error(name + '_not_supported');
   const freshSession = !session && ((provider.plain && !provider.template) || provider.generateSession);
