@@ -4,10 +4,12 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
+// The fake CLIs start `sleep` and rely on Unix process groups; the orchestrator runs on Linux.
+const unixOnly = { skip: process.platform === 'win32' && 'needs sleep and Unix process groups' };
 
 // Claude Code -p moves a Bash call past 120 s to the background and, after its final answer, keeps running until
 // that command ends (seen with a `find` over a slow home mount). The step must end with the answer, not wait.
-test('a Claude step ends after its final answer even while a background command still runs', async (t) => {
+test('a Claude step ends after its final answer even while a background command still runs', unixOnly, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ad-finish-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'fake-claude.js');
@@ -26,7 +28,7 @@ console.log(JSON.stringify({ type: 'result', result: 'plan ready', session_id: '
 });
 
 // Antigravity (a template CLI) answered, then waited on a hung background command (2026-12-03 00:58).
-test('an Antigravity step ends after its result event even while a background command still runs', async (t) => {
+test('an Antigravity step ends after its result event even while a background command still runs', unixOnly, async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ad-finish-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const bin = path.join(dir, 'fake-agy.js');

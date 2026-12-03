@@ -34,9 +34,11 @@ function setup(t, busy, line = LINE) {
   return { scheduler, task, step, controller };
 }
 
+// The CPU check reads /proc, and the orchestrator only runs on Linux (VPS2).
+const linuxOnly = { skip: process.platform !== 'linux' && 'reads /proc; the orchestrator runs on Linux' };
 const settle = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test('an idle command with no result is ended by the lead and the member is woken with a note', async (t) => {
+test('an idle command with no result is ended by the lead and the member is woken with a note', linuxOnly, async (t) => {
   const { scheduler, task, step, controller } = setup(t, false);
   const now = Date.now();
   assert.equal(scheduler.wakeStuckCommand(task, step, controller, now), false);          // first CPU sample
@@ -49,7 +51,7 @@ test('an idle command with no result is ended by the lead and the member is woke
   assert.match(step.guidance.at(-1).text, /timeout 120/);
 });
 
-test('a busy command is left alone, and a step is woken at most three times', async (t) => {
+test('a busy command is left alone, and a step is woken at most three times', linuxOnly, async (t) => {
   const { scheduler, task, step, controller } = setup(t, true);
   const now = Date.now();
   scheduler.wakeStuckCommand(task, step, controller, now);
@@ -65,7 +67,7 @@ const REMOTE = 'stdout ' + JSON.stringify({ event: 'step_update', step_update: {
   step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'agentdesk_windows',
     ToolName: 'local_shell_run', Arguments: JSON.stringify({ script: 'npm run dist:mac', timeout_ms: 900000 }) } } } }) + '\n';
 
-test('a command running on the person\'s computer is not woken for idle CPU here, and not stalled before the Bridge\'s limit', async (t) => {
+test('a command running on the person\'s computer is not woken for idle CPU here, and not stalled before the Bridge\'s limit', linuxOnly, async (t) => {
   const { scheduler, task, step, controller } = setup(t, false, REMOTE);
   const now = Date.now();
   scheduler.wakeStuckCommand(task, step, controller, now);
