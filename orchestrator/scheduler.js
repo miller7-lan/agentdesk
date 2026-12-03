@@ -389,6 +389,32 @@ function leadChainOf(self, task) {
   return [...roles];
 }
 
+// The completed writers a writer step builds on: every writer it depends on, directly or through other steps,
+// replaced by the step whose cumulative patch superseded it. In plan order, each once.
+function upstreamWriters(task, step) {
+  const byId = new Map((task.steps || []).map((item) => [item.id, item]));
+  const seen = new Set();
+  const found = new Set();
+  const visit = (id) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    const item = byId.get(id);
+    if (!item) return;
+    if (item.write && item.state === 'completed' && item.paths?.length) {
+      let current = item;
+      const hops = new Set();
+      while (current.supersededBy && current.supersededBy !== step.id && byId.has(current.supersededBy) && !hops.has(current.id)) {
+        hops.add(current.id);
+        current = byId.get(current.supersededBy);
+      }
+      if (current.id !== step.id && current.state === 'completed' && current.paths?.length) found.add(current.id);
+    }
+    for (const dep of item.dependsOn || []) visit(dep);
+  };
+  for (const dep of step.dependsOn || []) visit(dep);
+  return (task.steps || []).filter((item) => found.has(item.id));
+}
+
 class Scheduler {
   constructor({ config, store, files, adapter = runAdapter, now = () => Date.now() }) {
     this.config = config;
@@ -3634,8 +3660,23 @@ event(task, state, detail) {
     const readonlyStep = acceptanceTree || step.capability === 'review' && Boolean(sharedWriter || reviewOnly);
     const treeStep = acceptanceTree ? step.id : step.worktreeStep || sharedWriter?.worktreeStep || sharedWriter?.id || step.id;
     const folder = path.join(root, treeStep);
+    const fresh = !(await readFile(path.join(folder, '.git'), 'utf8').then(() => true, () => false));
     await this.ensureWorktree(repo, folder, task, { id: treeStep }, signal);
     if (treeStep !== step.id) step.worktreeStep = treeStep;
+    // A writer after another writer builds on its work (2026-12-03: impl-app, mac-test and fix each started from the
+    // empty base and found nothing of impl-core's 273 files). Its new tree gets the earlier writers' patches, so its
+    // own patch is cumulative and replaces theirs, like a rework's: nothing is counted twice, nothing is redone.
+    if (step.write && !sharedWriter && !acceptanceTree && !reviewOnly && fresh) {
+      const chain = upstreamWriters(task, step);
+      for (const writer of chain) {
+        try {
+          await git(folder, ['apply', '--index', '--binary', path.join(root, writer.id + '.patch')], signal);
+        } catch (error) {
+          throw new Error('upstream_patch_failed:' + writer.id + ': ' + String(error.message || error).slice(0, 300));
+        }
+      }
+      if (chain.length) step.builtOn = chain.map((writer) => writer.id);
+    }
     const dependencies = task.steps.filter((dep) => step.dependsOn.includes(dep.id))
       .map((dep) => ({ id: dep.id, output: dep.output?.slice(0, 4000), paths: dep.paths?.slice(0, 50),
         patch: dep.paths?.length ? path.join(root, dep.id + '.patch') : undefined,
@@ -3685,6 +3726,8 @@ event(task, state, detail) {
           prompt += '\nReview the uncommitted changes in this working tree. Do not change files in this working tree.';
         } else if (sharedWriter) {
           prompt += `\nContinue in the existing working tree of ${sharedWriter.id}; your change builds on it.`;
+        } else if (step.builtOn?.length) {
+          prompt += `\nThis working tree already holds the uncommitted changes of ${step.builtOn.join(', ')}; build on them and do not redo them.`;
         }
         if (task.start && step.write) prompt += WRITER_BRIEF;
         if (!['plan', 'accept', 'triage', 'review'].includes(step.capability) && !step.usesBrief) prompt += MEMBER_REPORT;
@@ -3741,6 +3784,12 @@ event(task, state, detail) {
         const reported = ['review', 'accept'].includes(step.capability) ? { output, report: null } : memberReport(output);
         step.output = reported.output;
         if (reported.report) step.report = reported.report; else delete step.report;
+        // A member that says it could not do the step has not done it (2026-12-03: impl-app, mac-test and fix all wrote
+        // 「阻塞」 with result failed, were recorded as completed and the next steps ran on nothing). The lead decides:
+        // another member would meet the same missing input, so this is not handed over to the next model.
+        if (reported.report?.result === 'failed' && !LEAD_CAPABILITIES.has(step.capability)) {
+          throw new Error('member_reported_failed: ' + (reported.report.summary || reported.report.goal || 'the member could not do this step'));
+        }
         const verdict = ['review', 'accept'].includes(step.capability) ? parseReviewVerdict(output) : null;
         if (verdict) step.verdict = verdict;
         if (readonlyStep) {
@@ -3756,8 +3805,13 @@ event(task, state, detail) {
           if (!step.write && paths.length) throw new Error('readonly_step_changed_files');
           if (paths.length) await writeFile(path.join(root, step.id + '.patch'), patch, { mode: 0o600 });
           step.paths = paths;
-          // A rework patch is cumulative over its parent, so only the newest patch is applied.
+          // A rework patch is cumulative over its parent, so only the newest patch is applied. So is the patch of a
+          // writer built on earlier writers (builtOn).
           if (sharedWriter) sharedWriter.supersededBy = step.id;
+          for (const id of step.builtOn || []) {
+            const writer = task.steps.find((item) => item.id === id);
+            if (writer && !writer.supersededBy) writer.supersededBy = step.id;
+          }
         }
         await this.checkpointStep(task, step, folder, signal, null, step.paths);
         step.state = 'completed';
@@ -4027,7 +4081,8 @@ event(task, state, detail) {
   // is kept) with what it reported and why it stopped. At most three handovers per step; then the lead.
   handOver(task, error, signal) {
     if (signal.aborted || task.autoHandover === false || !error || error.message?.startsWith('executor_waiting:') ||
-        error.message?.startsWith('budget_exceeded:')) return false;
+        error.message?.startsWith('budget_exceeded:') || error.message?.startsWith('member_reported_failed:') ||
+        error.message?.startsWith('upstream_patch_failed:')) return false;
     const failed = task.steps.filter((step) => step.state === 'failed' && step.capability && !LEAD_CAPABILITIES.has(step.capability));
     const limit = this.config.handoverLimit ?? 3;
     if (!failed.length || failed.some((step) => (step.handovers || 0) >= limit)) return false;

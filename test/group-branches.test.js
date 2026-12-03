@@ -127,3 +127,44 @@ test('markers left behind are still a conflict; after three rounds the task wait
   assert.match(task.detail, /^integration_conflict:/);
   assert.equal(task.integrationConflicts, 4);
 });
+
+// 2026-12-03 (task 2a45dd0c): impl-core wrote 273 files, then impl-app, mac-test and fix each started on the empty
+// base, found nothing and still counted as completed. A writer after a writer builds on its work.
+const chained = { summary: '先写核心再写界面', steps: [
+  { id: 'core', capability: 'implement', role: 'codex', prompt: 'CORE: write core.txt', dependsOn: [] },
+  { id: 'ui', capability: 'implement', role: 'grok', prompt: 'UI: build on core.txt', dependsOn: ['core'] },
+] };
+
+test('a writer after a writer starts from its changes and its patch replaces the earlier one', { skip: process.platform === 'win32' }, async (t) => {
+  let seenCore = null;
+  const { task, prompts, repository, id } = await setup(t, chained, async ({ cwd, prompt }) => {
+    if (/CORE:/.test(prompt)) fs.writeFileSync(path.join(cwd, 'core.txt'), 'core\n');
+    else {
+      seenCore = fs.existsSync(path.join(cwd, 'core.txt')) ? fs.readFileSync(path.join(cwd, 'core.txt'), 'utf8') : null;
+      fs.writeFileSync(path.join(cwd, 'ui.txt'), 'ui\n');
+    }
+    return { output: 'done' };
+  });
+  assert.equal(seenCore, 'core\n');
+  const core = task.steps.find((step) => step.id === 'core');
+  const ui = task.steps.find((step) => step.id === 'ui');
+  assert.deepEqual(ui.builtOn, ['core']);
+  assert.equal(core.supersededBy, 'ui');
+  assert.deepEqual([...ui.paths].sort(), ['core.txt', 'ui.txt']);
+  assert.match(prompts.find((p) => /UI:/.test(p)), /already holds the uncommitted changes of core/);
+  assert.equal(task.detail, 'merge_ready', task.detail);
+  const tree = run(repository, 'ls-tree', '-r', '--name-only', 'agentdesk/result/' + id).split('\n');
+  assert.ok(tree.includes('core.txt') && tree.includes('ui.txt'), tree.join(','));
+});
+
+test('a member that reports failed is not counted as done and is not handed to the next model', { skip: process.platform === 'win32' }, async (t) => {
+  const { task } = await setup(t, chained, async ({ prompt }) => {
+    if (/CORE:/.test(prompt)) return { output: '缺少输入，无法继续。\n```agentdesk-report\n{"goal":"写核心","result":"failed","summary":"工作区是空的","changes":[],"needsYou":""}\n```' };
+    return { output: 'done' };
+  });
+  const core = task.steps.find((step) => step.id === 'core');
+  assert.notEqual(core.state, 'completed');
+  assert.match(String(core.error || task.lastStepFailure?.[0]?.error || ''), /member_reported_failed: 工作区是空的/);
+  assert.ok(!core.handovers, 'not handed over to another model');
+  assert.notEqual(task.steps.find((step) => step.id === 'ui').state, 'completed');
+});
