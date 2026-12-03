@@ -33,13 +33,19 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const TRASH = '.cleanup-trash';
 const ARCHIVE = 'cleanup-archive';
 const AUDIT = 'cleanup-audit.jsonl';
+// group-transfer.js keeps each sandbox task's files in <stateDir>/group-bundles/<workspace>/<task><suffix>.
+const BUNDLES = 'group-bundles';
 const LOCK = '.cleanup.lock';
 const AUDIT_MAX = 5 * 1024 * 1024;
 const LOCK_STALE = 2 * 3600_000;
 // Top-level folders of the state directory that never hold upload copies and must not be scanned:
 // mounted user homes, Git mirrors, CLI logins/history, task folders and the cleanup's own archive.
-const UPLOAD_SKIP = new Set(['mounts', 'repos', 'homes', 'cli-history', 'worktrees', 'logs', 'ssh', ARCHIVE]);
+const UPLOAD_SKIP = new Set(['mounts', 'repos', 'homes', 'cli-history', 'worktrees', 'logs', 'ssh', BUNDLES, ARCHIVE]);
 const REFERENCE_KEYS = ['replyTo', 'reviewOf'];
+const BUNDLE_SUFFIXES = ['.result.bundle', '.start.json', '.verify.json'];
+// A start snapshot is put into the mirror just before its task is submitted: one with no task record is only an
+// orphan once it is this old.
+const ORPHAN_REF_DAYS = 1;
 
 function retention(config = {}) {
   const value = { ...DEFAULTS, ...config };
@@ -229,9 +235,14 @@ async function clearTask(ctx, task, eligible) {
   }
   if (!eligible(task)) return null;   // started again, referenced or changed since the list was taken
   let bytes = 0;
-  for (const kind of ['worktrees', 'logs']) {
+  const targets = [['worktrees', path.join(ctx.stateDir, 'worktrees', task.id)], ['logs', path.join(ctx.stateDir, 'logs', task.id)]];
+  // GROUP-SSH-BRANCHES: the start snapshot's settings, the result bundle the app fetches and the verify report.
+  if (typeof task.workspace === 'string' && SAFE_ID.test(task.workspace)) {
+    for (const suffix of BUNDLE_SUFFIXES) targets.push(['group_bundle', path.join(ctx.stateDir, BUNDLES, task.workspace, task.id + suffix)]);
+  }
+  for (const [kind, target] of targets) {
     try {
-      bytes += await quarantine(ctx, path.join(ctx.stateDir, kind, task.id), { kind, taskId: task.id });
+      bytes += await quarantine(ctx, target, { kind, taskId: task.id });
     } catch (error) {
       await ctx.fail({ action: 'clear_task', kind, taskId: task.id }, error);
       return null;
@@ -240,10 +251,22 @@ async function clearTask(ctx, task, eligible) {
   return bytes;
 }
 
-// Deletes `agentdesk/<task>/…` branches whose task was cleared, or whose task record is gone and has no folder
-// left. Prunes worktree registrations first so a branch is not held by a worktree that no longer exists.
+// The task a ref belongs to: step branches `agentdesk/<task>/<step>`, the sandbox integration branch
+// `agentdesk/result/<task>` and the start snapshot `refs/agentdesk/start/<task>`.
+function refTask(ref) {
+  const parts = ref.split('/');
+  if (parts[0] === 'refs' && parts[1] === 'agentdesk' && parts[2] === 'start') return parts.length === 4 ? parts[3] : null;
+  if (parts[0] !== 'agentdesk') return null;
+  return parts[1] === 'result' ? (parts.length === 3 ? parts[2] : null) : parts[1];
+}
+
+// Deletes the refs of tasks that were cleared, or whose task record is gone and has no folder left: step and
+// result branches and start snapshots. Prunes worktree registrations first so a branch is not held by a worktree
+// that no longer exists. A ref is never taken for an orphan by its name alone (`agentdesk/result/<task>` once
+// passed as the task "result" and lost the branch of a task still waiting to be merged).
 async function sweepBranches(ctx, tasks, repositories, { unknownAllowed }) {
   const byId = new Map(tasks.map((task) => [task.id, task]));
+  const orphanCutoff = (ctx.now - ORPHAN_REF_DAYS * DAY) / 1000;
   let removed = 0;
   for (const repository of repositories) {
     // A mirror that was never created or has moved is reported, not treated as a failure.
@@ -253,25 +276,31 @@ async function sweepBranches(ctx, tasks, repositories, { unknownAllowed }) {
     }
     try {
       if (!ctx.dryRun) await git(repository, ['worktree', 'prune']);
-      const refs = (await git(repository, ['for-each-ref', '--format=%(refname:short) %(objectname)', 'refs/heads/agentdesk/']))
+      const refs = (await git(repository, ['for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix)',
+        'refs/heads/agentdesk/', 'refs/agentdesk/start/']))
         .split('\n').filter(Boolean).map((line) => line.split(' '));
       const doomed = [];
-      for (const [branch, commit] of refs) {
-        const id = branch.split('/')[1];
+      for (const [ref, commit, time] of refs) {
+        const branch = ref.startsWith('refs/heads/') ? ref.slice('refs/heads/'.length) : null;
+        const id = refTask(branch || ref);
         if (!id || !SAFE_ID.test(id)) continue;
         const task = byId.get(id);
         if (task ? !task.cleanedAt : !unknownAllowed) continue;
         if (!task && await fs.lstat(path.join(ctx.stateDir, 'worktrees', id)).then(() => true, () => false)) continue;
-        doomed.push({ branch, commit, taskId: id });
+        if (!task && !(Number(time) > 0 && Number(time) < orphanCutoff)) continue;
+        doomed.push(branch ? { branch, commit, taskId: id } : { ref, commit, taskId: id });
       }
       if (!doomed.length) continue;
       if (ctx.dryRun) {
-        for (const item of doomed) ctx.planned.push({ action: 'delete_branch', repository, ...item });
+        for (const item of doomed) ctx.planned.push({ action: item.branch ? 'delete_branch' : 'delete_ref', repository, ...item });
         continue;
       }
-      // The commit is logged so `git branch <branch> <commit>` restores it until Git's own gc drops the objects.
-      for (const item of doomed) await ctx.audit({ action: 'delete_branch', repository, ...item });
-      await git(repository, ['branch', '-D', '--', ...doomed.map((item) => item.branch)]);
+      // The commit is logged so `git branch <branch> <commit>` (or `git update-ref <ref> <commit>`) restores it
+      // until Git's own gc drops the objects.
+      for (const item of doomed) await ctx.audit({ action: item.branch ? 'delete_branch' : 'delete_ref', repository, ...item });
+      const branches = doomed.filter((item) => item.branch).map((item) => item.branch);
+      if (branches.length) await git(repository, ['branch', '-D', '--', ...branches]);
+      for (const item of doomed) if (item.ref) await git(repository, ['update-ref', '-d', item.ref, item.commit]);
       removed += doomed.length;
     } catch (error) {
       await ctx.fail({ action: 'sweep_branches', repository }, error);
@@ -323,6 +352,27 @@ async function clearOrphans(ctx, tasks) {
   const known = new Set(tasks.map((task) => task.id));
   const cutoff = ctx.now - ctx.keep.historyDays * DAY;
   let removed = 0;
+  // Sandbox task files (group-bundles/<workspace>/<task>.*) whose task record is gone.
+  let spools = [];
+  try { spools = await fs.readdir(path.join(ctx.stateDir, BUNDLES), { withFileTypes: true }); } catch {}
+  for (const spool of spools) {
+    if (!spool.isDirectory() || !SAFE_ID.test(spool.name)) continue;
+    let files;
+    try { files = await fs.readdir(path.join(ctx.stateDir, BUNDLES, spool.name), { withFileTypes: true }); } catch { continue; }
+    for (const entry of files) {
+      const suffix = BUNDLE_SUFFIXES.find((item) => entry.name.endsWith(item));
+      const id = suffix && entry.name.slice(0, -suffix.length);
+      if (!entry.isFile() || !id || !SAFE_ID.test(id) || known.has(id)) continue;
+      const file = path.join(ctx.stateDir, BUNDLES, spool.name, entry.name);
+      try {
+        if ((await fs.lstat(file)).mtimeMs >= cutoff) continue;
+        await quarantine(ctx, file, { kind: 'orphan_group_bundle', taskId: id });
+        removed += 1;
+      } catch (error) {
+        if (error.code !== 'ENOENT') await ctx.fail({ action: 'clear_orphan', kind: BUNDLES, taskId: id }, error);
+      }
+    }
+  }
   for (const kind of ['worktrees', 'logs']) {
     const root = path.join(ctx.stateDir, kind);
     let entries;

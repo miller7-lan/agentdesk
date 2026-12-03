@@ -289,3 +289,42 @@ test('the state directory must be a real, deep, absolute path', async () => {
     await assert.rejects(cleanup({ tasks: [], running: new Set(), config: { stateDir }, now, statfs: roomy }), /unsafe_state_dir/);
   }
 });
+
+// GROUP-SSH-BRANCHES sandbox tasks: `agentdesk/result/<task>` once passed as the task "result" and was deleted by
+// the next hourly pass while its task still waited to be merged.
+test('sandbox result branches, start snapshots and bundles follow their task, not their name', async (t) => {
+  const { stateDir, repo, tasks, config, git } = setup(t);
+  const head = git(repo, 'rev-parse', 'HEAD');
+  const stamp = (days) => ({ ...process.env, GIT_COMMITTER_DATE: new Date(now - days * DAY).toISOString() });
+  const snapshot = (id, days) => {
+    const commit = execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit-tree', head + '^{tree}', '-p', head, '-m', 'start ' + id],
+      { cwd: repo, encoding: 'utf8', env: stamp(days) }).trim();
+    git(repo, 'update-ref', 'refs/agentdesk/start/' + id, commit);
+    git(repo, 'branch', 'agentdesk/result/' + id, commit);
+  };
+  snapshot('review', 0);        // waiting to be merged: kept
+  snapshot('old-done', 4);      // cleared this pass: its refs go too
+  snapshot('just-sent', 0);     // put in just before its task was submitted: no record yet, kept
+  snapshot('gone-task', 3);     // no record, old: an orphan
+  const spool = path.join(stateDir, 'group-bundles', 'p');
+  fs.mkdirSync(spool, { recursive: true });
+  for (const id of ['review', 'old-done']) {
+    for (const suffix of ['.result.bundle', '.start.json']) fs.writeFileSync(path.join(spool, id + suffix), 'x');
+  }
+  const orphan = path.join(spool, 'gone-task.result.bundle');
+  fs.writeFileSync(orphan, 'x');
+  fs.utimesSync(orphan, new Date(now - 61 * DAY), new Date(now - 61 * DAY));
+
+  await cleanup({ tasks, running: new Set(['running']), config, now, statfs: async () => ({ blocks: 100, bavail: 60 }) });
+  const branches = git(repo, 'for-each-ref', '--format=%(refname)', 'refs/heads/agentdesk/result/', 'refs/agentdesk/start/').split('\n').sort();
+  assert.deepEqual(branches, [
+    'refs/agentdesk/start/just-sent', 'refs/agentdesk/start/review',
+    'refs/heads/agentdesk/result/just-sent', 'refs/heads/agentdesk/result/review',
+  ]);
+  assert.ok(fs.existsSync(path.join(spool, 'review.result.bundle')));
+  assert.ok(!fs.existsSync(path.join(spool, 'old-done.result.bundle')));
+  assert.ok(!fs.existsSync(path.join(spool, 'old-done.start.json')));
+  assert.ok(!fs.existsSync(orphan));
+  const audit = fs.readFileSync(path.join(stateDir, 'cleanup-audit.jsonl'), 'utf8');
+  assert.match(audit, /"action":"delete_ref","repository":"[^"]+","ref":"refs\/agentdesk\/start\/gone-task"/);
+});

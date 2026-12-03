@@ -152,7 +152,7 @@ agent 在 VPS2 的代码副本里改代码。通过本机 Bridge，它还能看�
 
 ### 定期清理
 
-主控每小时清理一次已结束任务留下的文件：各步骤的代码副本和补丁、CLI 日志、镜像里的 worktree 登记和 `agentdesk/<任务>/…` 分支。任务记录本身保留，历史、额度统计不受影响。
+主控每小时清理一次已结束任务留下的文件：各步骤的代码副本和补丁、CLI 日志、镜像里的 worktree 登记和 `agentdesk/<任务>/…` 分支，以及沙盒群聊的结果分支 `agentdesk/result/<任务>`、开始快照 `refs/agentdesk/start/<任务>` 和 `group-bundles/<工作区>/<任务>.*`。没有任务记录的开始快照和结果分支，提交时间超过 1 天才按无主清理（开始快照在任务提交前就送进镜像）；无主的 group-bundles 文件超过历史期限（60 天）才清。任务记录本身保留，历史、额度统计不受影响。
 
 | 设置（`config.json` 的 `retention`） | 默认 | 含义 |
 |---|---|---|
@@ -174,7 +174,7 @@ agent 在 VPS2 的代码副本里改代码。通过本机 Bridge，它还能看�
 - 只清已结束（完成、取消、失败）且不在运行的任务；还没结束的任务通过 `reviewOf`/`replyTo` 引用的任务保留文件；清理前再核对一次状态，期间被重试或改动过的任务本轮跳过。
 - 所有路径解析父目录的符号链接后必须仍在状态目录内，目标本身不跟随链接；`.agentdesk-uploads` 是符号链接时拒绝处理；`mounts`、`repos`、`homes`、`cli-history` 等目录不扫描。
 - 不原地递归删除：先在同一文件系统内原子改名到 `.cleanup-trash/`，过了 `trashDays` 再删；跨文件系统时拒绝，不退回到直接删除。
-- 每一步先写 `cleanup-audit.jsonl`（0600，超过 5 MB 轮转为 `.1`），写不进去就不执行；删除分支时记下提交号，可用 `git branch <分支> <提交>` 恢复。
+- 每一步先写 `cleanup-audit.jsonl`（0600，超过 5 MB 轮转为 `.1`），写不进去就不执行；删除分支时记下提交号，可用 `git branch <分支> <提交>` 恢复（开始快照：`git update-ref <引用> <提交>`）。
 - 单项失败记入结果的 `errors` 并写审计日志，不影响其余项；`ad doctor` 的 `cleanup` 显示 `ok`、`errors`、`missingRepositories`。文件没清掉的任务（`cleanedAt` 为空）不会被删除记录。
 - 数据库里一条任务记录都没有时（新装或读取异常），不把任何目录或分支当作无主清理，结果里显示 `orphanGuard: no_task_records`。
 - `.cleanup.lock` 保证同一时间只有一轮清理；持有进程已退出或超过 2 小时的锁会被接管。
