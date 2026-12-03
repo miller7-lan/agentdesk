@@ -174,7 +174,8 @@
         case 'command': out.push(`<div class="vt-row vt-card">${icon}<b>${runningOf(item) ? 'Running command' : 'Ran command'}</b>${time}<pre class="vt-cmd">${esc(item.command)}</pre>${runningOf(item) ? spin : ''}` +
           outputBlock(String(item.output || '').replace(/^Created At:.*\n(?:Completed At:.*\n)?/, '').replace(/^\s*Command exited with code \d+\.\s*(?:Command output:\s*)?/, ''), { key: ctx.key(key), is: ctx.open(key) }, '', 4) + '</div>'); break;
         case 'edit': out.push(`<div class="vt-row">${icon}<b>${esc(AGY_VERB[item.tool] || 'Edited')}</b> ${(item.files || []).map((file) => `<code>${esc(base(file.path))}</code>`).join(', ')}${time}</div>`); break;
-        case 'tool': out.push(`<div class="vt-row">${icon}<b>${esc(AGY_VERB[item.tool] || item.name)}</b> <span class="vt-dim">${esc(short(item.input, 140))}</span>${time}${runningOf(item) ? spin : ''}` +
+        // Antigravity names the file, not its whole path (the path is in the tooltip).
+        case 'tool': out.push(`<div class="vt-row">${icon}<b>${esc(AGY_VERB[item.tool] || item.name)}</b> <span class="vt-dim" title="${esc(item.input)}">${esc(/^\/[^\s{]+$/.test(String(item.input || '')) ? base(item.input) : short(item.input, 140))}</span>${time}${runningOf(item) ? spin : ''}` +
           (failedOf(item) ? outputBlock(item.output, { key: ctx.key(key), is: ctx.open(key) }, '', 3) : '') + '</div>'); break;
         case 'search': out.push(`<div class="vt-row">${icon}<b>Searched web</b> ${esc(item.text)}${time}</div>`); break;
         case 'error': out.push(`<div class="vt-row vt-err">✕ ${esc(item.text)}</div>`); break;
