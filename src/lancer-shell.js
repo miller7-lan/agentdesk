@@ -266,12 +266,14 @@
       titles[laneId] = { title: memberName(actor) + ' · 运行情况', branch: steps ? steps + ' 步' : '' };
       const list = rows.filter((row) => row.lane === laneId).map(({ lane, after, at, placeAt, tail, ...row }) => ({ ...row, time: (timeOf.get(after) ?? 0) + (row.kind === 'user' ? (tail ? 0.15 : -0.1) : 0.2) }));
       for (const event of events.filter((item) => item.lane === laneId)) {
-        const steps = activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
+        // The group chat shows the steps only; how a member worked (commands, reads, tool calls) is in its dispatch
+        // conversation (2026-12-03 08.35.36: an opened row listed dozens of 读取文件 / BASE=… lines).
+        const steps = dispatch && activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
           timestampLabel: clocks.get(event.id) || '', steps: [...(details[event.id] || []), ...steps] });
       }
       // Live work of running steps: on the member's own line and on the lead's (the lane shown by default).
-      for (const event of events.filter((item) => item.running && activities[item.id] && (item.lane === laneId || laneId === 'ai:lead'))) {
+      for (const event of events.filter((item) => dispatch && item.running && activities[item.id] && (item.lane === laneId || laneId === 'ai:lead'))) {
         const text = liveText(activities[event.id]);
         if (text) list.push({ id: event.id + ':live', kind: 'assistant', actor: event.actor, running: true, time: event.time + 0.3,
           text: (laneId === event.lane ? '' : memberName(event.actor) + ' 正在做：\n') + text, timestampLabel: '实时' });

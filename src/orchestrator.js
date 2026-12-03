@@ -1651,9 +1651,8 @@ window.__groupReady = (async () => {
   });
 
   // The window's Lancer interface (src/lancer-shell.js): the open group chat, or a single chat in the same window.
-  // Step details in the Lancer conversation: a row's activity record is fetched when the row is opened, and again
-  // every few seconds while an open row's step is still running. Lead rows without a step are the plan rounds.
-  const lancerActivity = new Map();   // event id -> { activity, at, loading }
+  // Rows the person opened in the Lancer conversation. The group chat shows steps only; a dispatch conversation's
+  // work log comes from agent-threads.js.
   const lancerOpen = new Set();
   function lancerStepOf(group, eventId) {
     const task = [...group.records.values()].find((item) => eventId.startsWith(item.id + ':'));
@@ -1667,10 +1666,6 @@ window.__groupReady = (async () => {
   // Shown here as the same files on this computer: the project folder the task started from, and ~ for home.
   const SANDBOX_TREE = /(?:file:\/\/)?\/[^\s'"`()]*?\/agentdesk-orchestrator\/worktrees\/[0-9a-f-]{36}(?:\/(?:[^/\s'"`()]+\/(?:\.git-views\/[^/\s'"`()]+\/)?)?|(?=[\s'"`);&|]|$))/g;
   const SANDBOX_HOME = /(?:file:\/\/)?\/[^\s'"`()]*?\/agentdesk-orchestrator\/mounts\/[A-Za-z0-9_-]+(?:\/|(?=[\s'"`)]|$))/g;
-  function localRootOf(group, task) {
-    const root = task?.localStart?.root || A.proj(projectIdOf(group.id))?.localRoot || '';
-    return String(root).replace(/\\/g, '/').replace(/\/+$/, '');
-  }
   function localize(value, root) {
     if (typeof value === 'string') {
       if (!value.includes('agentdesk-orchestrator/')) return value;
@@ -1686,26 +1681,6 @@ window.__groupReady = (async () => {
     for (const group of groups.values()) { task = group.records.get(taskId); if (task) break; }
     const root = String(task?.localStart?.root || A.proj(projectId)?.localRoot || '').replace(/\\/g, '/').replace(/\/+$/, '');
     return localize(value, root);
-  };
-  async function loadLancerActivity(group, eventId) {
-    const target = lancerStepOf(group, eventId);
-    if (!target || target.task.redacted || isExample(state.group)) return;
-    const entry = lancerActivity.get(eventId) || {};
-    if (entry.loading) return;
-    lancerActivity.set(eventId, { ...entry, loading: true });
-    try {
-      const { task, stepId } = target;
-      const activity = stepId ? await control('task_activity', { taskId: task.id, stepId })
-        : await control('task_activity', { taskId: task.id, stepId: 'group-planner' }).catch(() => control('task_activity', { taskId: task.id, stepId: 'planner' }));
-      lancerActivity.set(eventId, { activity: localize(activity, localRootOf(group, task)), at: Date.now(), loading: false });
-      repaint();
-    } catch { lancerActivity.set(eventId, { ...entry, at: Date.now(), loading: false }); }
-  }
-  const lancerRunning = (group, eventId) => {
-    const target = lancerStepOf(group, eventId);
-    if (!target) return false;
-    const step = target.stepId && target.task.steps?.find((item) => item.id === target.stepId);
-    return step ? step.state === 'running' : target.task.state === 'planning';
   };
 
   // The data for the surface's left side (lancer-shell.js navFor): every project with its group chats and the person's
@@ -1989,11 +1964,11 @@ window.__groupReady = (async () => {
       nav: lancerNav({ project: projectIdOf(group.id), group: group.id, chat: dispatch?.id }),
       activities: Object.fromEntries(dispatch ? dispatch.items.filter((item) => item.activity && item.snap?.state !== 'switched')
         .map((item) => [item.taskId + ':' + item.stepId, item.activity])
-        : [...lancerActivity].filter(([, entry]) => entry.activity).map(([id, entry]) => [id, entry.activity])),
+        : []),
       onToggle: (id, open) => {
         if (dispatch) return; // Dispatch activity is refreshed by agent-threads.js, keyed by its own session.
-        if (open) { lancerOpen.add(id); if (!lancerActivity.get(id)?.activity || lancerRunning(group, id)) loadLancerActivity(group, id); }
-        else lancerOpen.delete(id);
+        // The group chat shows steps only (2026-12-03); the work log is read in the member's dispatch conversation.
+        if (open) lancerOpen.add(id); else lancerOpen.delete(id);
       },
       onSelectSession: (id) => {
         if (id.startsWith('chat:')) { A.openSession(id.slice(5)); return; }
@@ -2008,40 +1983,6 @@ window.__groupReady = (async () => {
         if (task && task.id !== group.selected) { group.selected = task.id; setRecipient(group); repaint(); }
       },
     });
-    if (dispatch) return;
-    for (const id of new Set([...lancerOpen, ...lancerLive(group)])) {
-      const entry = lancerActivity.get(id);
-      if (lancerRunning(group, id) && !entry?.loading && Date.now() - (entry?.at || 0) > LIVE_EVERY) loadLancerActivity(group, id);
-    }
-    liveTimer(group);
-  }
-  // Live: what every running member is doing right now is fetched every few seconds while the group is open, without
-  // opening its row first (the conversation shows it as it happens, as the earlier group view did).
-  const LIVE_EVERY = 2500;
-  function lancerLive(group) {
-    const ids = [];
-    for (const task of group.records.values()) {
-      if (task.redacted || !LANCER_RUNNING.has(task.state) || !belongs(group, task)) continue;
-      for (const step of task.steps || []) if (step.state === 'running') ids.push(task.id + ':' + step.id);
-      if (task.state === 'planning') {
-        const nodes = window.AgentDeskLanes?.groupModel(task, laneHelpers)?.nodes || [];
-        nodes.forEach((node, row) => { if (node.state === 'running' && !node.stepId) ids.push(task.id + ':#' + row); });
-      }
-    }
-    return ids;
-  }
-  let liveTick = null;
-  function liveTimer(group) {
-    const wanted = lancerLive(group).length > 0;
-    if (wanted && !liveTick) liveTick = setInterval(() => {
-      const current = currentGroup();
-      if (!current || !lancerLive(current).length || document.hidden) { if (!current || !lancerLive(current).length) { clearInterval(liveTick); liveTick = null; } return; }
-      for (const id of lancerLive(current)) {
-        const entry = lancerActivity.get(id);
-        if (!entry?.loading && Date.now() - (entry?.at || 0) > LIVE_EVERY) loadLancerActivity(current, id);
-      }
-    }, LIVE_EVERY);
-    else if (!wanted && liveTick) { clearInterval(liveTick); liveTick = null; }
   }
 
 
