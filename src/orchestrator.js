@@ -159,12 +159,6 @@ window.__groupReady = (async () => {
   const form = $('#groupForm');
   const input = $('#groupInput');
   const provider = $('#groupRecipient');
-  const model = $('#groupModel');
-  function renderModelOptions() {
-    const profiles = routeState.modelProfiles?.[provider.value];
-    $('#groupModelOptions').replaceChildren(...Object.keys(profiles?.models || {}).map(id => new Option(id, id)));
-    renderLeadModels();
-  }
   // Every Claude model the server offers, for the lead; the group's own choice is kept.
   function renderLeadModels() {
     const select = document.querySelector('#groupLeadModel');
@@ -571,7 +565,7 @@ window.__groupReady = (async () => {
   const workbench = temporary ? {} : store.get('groupWorkbench', {});
   function saveWorkbench(group) {
     if (!group || temporary || isExample(group.id)) return;
-    workbench[group.id] = { panel: group.panel, leadEffort: group.leadEffort, leadModel: group.leadModel, approval: group.approval, editMode: group.editMode };
+    workbench[group.id] = { panel: group.panel, leadEffort: group.leadEffort, leadModel: group.leadModel, approval: group.approval };
     store.set('groupWorkbench', workbench);
   }
   const leadEffortSelect = () => document.querySelector('#groupLeadEffort');
@@ -582,11 +576,9 @@ window.__groupReady = (async () => {
       markSeen(previous);
       previous.draft = input.value;
       previous.provider = provider.value;
-      previous.model = model.value;
       previous.leadEffort = leadEffortSelect()?.value;
       previous.leadModel = document.querySelector('#groupLeadModel')?.value || '';
       previous.approval = document.querySelector('#groupApproval')?.value || 'small';
-      previous.editMode = document.querySelector('#groupEditMode')?.value || 'safe';
       previous.panel = state.panel;
       previous.scroll = timeline.scrollTop;
       previous.atBottom = timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 70;
@@ -597,7 +589,6 @@ window.__groupReady = (async () => {
     if (next) markSeen(next);
     input.value = next?.draft || '';
     provider.value = next?.provider || '';
-    model.value = next?.model || '';
     const effort = next?.leadEffort || workbench[id]?.leadEffort || 'high';   // a new group starts at the default
     if (leadEffortSelect() && [...leadEffortSelect().options].some((option) => option.value === effort)) leadEffortSelect().value = effort;
     const leadModelSelect = document.querySelector('#groupLeadModel');
@@ -609,8 +600,6 @@ window.__groupReady = (async () => {
     fitLeadEffort();
     const approvalSelect = document.querySelector('#groupApproval');
     if (approvalSelect) approvalSelect.value = next?.approval || workbench[id]?.approval || 'small';
-    const editModeSelect = document.querySelector('#groupEditMode');
-    if (editModeSelect) editModeSelect.value = next?.editMode || workbench[id]?.editMode || 'safe';
     laneFocus = next?.laneFocus || null;
     filter = 'all';
     filterSelect.value = '';
@@ -2736,7 +2725,7 @@ window.__groupReady = (async () => {
       }
       if (current !== generation) return;
       routeState = routes || {};
-      renderModelOptions();
+      renderLeadModels();
       knownRoutes = true;
       connected = Boolean(routeState.ssh || routeState.relay);
       syncProjectChoices();
@@ -2884,7 +2873,6 @@ window.__groupReady = (async () => {
       if (input.value.trim()) { A.toast('请先处理当前草稿'); return; }
       input.value = (task.provider && mentions[task.provider] ? '@' + mentions[task.provider] + ' ' : '') + task.prompt;
       provider.value = '';
-      model.value = task.model || '';
       setRecipient();
       input.focus();
       return;
@@ -2921,8 +2909,7 @@ window.__groupReady = (async () => {
     provider.disabled = Boolean(reply);
     $('#groupMention').disabled = Boolean(reply);
     // In the group the lead picks each member's model and effort; the person picks them only in direct chats.
-    model.hidden = model.disabled = true;
-    renderModelOptions();
+    renderLeadModels();
     input.maxLength = reply ? 2000 : 12000;
     input.placeholder = reply ? '回复组长…' : '向组长描述任务…（@成员 可指定这一条给谁做）';
     $('#groupPlanReply').hidden = !reply;
@@ -2999,7 +2986,7 @@ window.__groupReady = (async () => {
   });
   input.addEventListener('input', showSuggestions);
   input.addEventListener('blur', hideSuggestions);
-  provider.addEventListener('change', () => { model.value = ''; setRecipient(); });
+  provider.addEventListener('change', () => setRecipient());
   input.addEventListener('keydown', (event) => {
     if (event.isComposing) return;
     if (!suggestions.hidden && ['Escape', 'ArrowDown', 'ArrowUp', 'Enter'].includes(event.key) && !event.shiftKey) {
@@ -3078,7 +3065,6 @@ window.__groupReady = (async () => {
         leadEffort: $('#groupLeadEffort')?.value || undefined,
         leadModel: $('#groupLeadModel')?.value || undefined,
         approval: $('#groupApproval')?.value || undefined,
-        editMode: $('#groupEditMode')?.value || undefined,
         autoHandover: $('#groupAutoHandover') ? $('#groupAutoHandover').checked : undefined,
         provider: recipient || undefined,
         // The person's member order from the quota page (only the kinds of work they reordered).
@@ -3655,14 +3641,14 @@ window.__groupReady = (async () => {
         group.approvals.clear();
         group.output = group.reference = null;
         group.selected = group.pending = group.planReply = null;
-        group.draft = group.provider = group.model = group.taskError = group.statusError = '';
+        group.draft = group.provider = group.taskError = group.statusError = '';
       }
       connected = knownRoutes = false;
       routeState = {};
       quotas = [];
       nextQuotaAt = 0;
       if (isLiveGroup()) {
-        input.value = provider.value = model.value = '';
+        input.value = provider.value = '';
         setRecipient();
       }
       if (dialog.open) dialog.close();
@@ -3698,15 +3684,6 @@ window.__groupReady = (async () => {
     approvalPick.addEventListener('change', () => {
       const group = currentGroup();
       if (group) { group.approval = approvalPick.value; saveWorkbench(group); }
-    });
-  }
-  const editModePick = $('#groupEditMode');
-  if (editModePick) {
-    editModePick.value = (state.group && workbench[state.group]?.editMode) || 'safe';
-    editModePick.addEventListener('change', () => {
-      const group = currentGroup();
-      if (group) { group.editMode = editModePick.value; saveWorkbench(group); }
-      if (editModePick.value === 'direct') A.toast('直接改：组员会像单聊一样直接改你电脑上的文件，没有快照和审核');
     });
   }
   const leadModelPick = $('#groupLeadModel');

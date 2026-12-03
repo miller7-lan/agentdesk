@@ -216,15 +216,7 @@
                   <option value="auto">全部自动</option>
                 </select>
               </label>
-              <label class="group-recipient" title="组员改文件的方式。安全：先给项目拍快照，组员在副本上改，审核通过再应用到本机。直接改：像单聊一样，组员直接改你电脑上的文件，没有快照和审核，更快但改了就生效。只读材料、审核时两种都不拍快照。">改动
-                <select id="groupEditMode" aria-label="改动方式">
-                  <option value="safe" selected>安全</option>
-                  <option value="direct">直接改</option>
-                </select>
-              </label>
               <label class="group-recipient group-auto" title="一步失败时：开着就按这种活的顺序直接换下一个模型接着上一个的改动做，换 3 次还不行交给组长；关着就弹窗让你选模型和思考程度。会记住你上次的选择。"><input type="checkbox" id="groupAutoHandover" checked />自动接手</label>
-              <input id="groupModel" type="text" list="groupModelOptions" placeholder="模型 ID（可选）" aria-label="模型 ID" maxlength="128" hidden disabled />
-              <datalist id="groupModelOptions"></datalist>
               <span class="grow"></span>
               <button class="group-stop" id="groupStop" type="button" title="停止这个群聊里正在进行的任务" aria-label="停止任务" hidden><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
               <button class="send" id="groupSend" type="submit" title="发送任务" aria-label="发送任务"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
