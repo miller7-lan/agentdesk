@@ -227,6 +227,9 @@ function mountNote(mount, writes, tools, snapshot = false) {
       '. Use it for files outside the project' :
       (mount.project ? '; this task\u2019s project on their computer is ' + mount.project : '') + '. It is live (including changes they have not committed)') +
     '. Read, list and search there directly with your own tools (read files, rg, find, git --no-optional-locks log/diff/show) instead of tool calls' +
+    // A network mount: every folder costs about a second, so a find over the whole home runs for many minutes.
+    '. It is a slow network mount: search only inside folders you can name (the project, Desktop, a path the person gave), never across the whole home folder' +
+    (tools ? ' (for a wide search, run mdfind or find on the computer with the shell tool instead)' : '') +
     (tools ? '; use the windows_* read tools only for folders outside the home folder' : '') +
     '. Credential folders are left out on purpose. Nothing there can be changed' +
     (writes ? ': make the project\u2019s changes in your working folder (they reach the computer as a reviewed patch), and use the windows_* write tools only for files outside the project.' : '.');
