@@ -118,6 +118,9 @@ const REVIEW_BRIEF = '\nIn your summary also name which test and build scripts t
 const PLANNER_PROMPT = 'Plan this development task. Return only a JSON array of steps {id, capability, prompt, dependsOn (earlier step IDs)} with at most 12 steps. ' +
   CAPABILITY_GUIDE + ' The CLIs run on subscriptions, so quota is what runs out; spread work so that no member\u2019s quota runs out while another\u2019s sits unused. Task: ';
 const terminal = new Set(['completed', 'failed', 'cancelled', 'needs_review']);
+// The start of a rework the lead does itself (appendRework); taken off again when the step moves to a member.
+const LEAD_FINISH_NOTE = 'You are the lead. Your acceptance found the work unfinished: finish it yourself now, in this working tree and with ' +
+  'the tools you have, instead of handing it back to a member. ';
 // Git run by the scheduler itself (outside the CLI sandbox) on members' work: no hooks, no signing, fixed identity.
 const QUIET_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@localhost'];
 const RESULT_JUNK = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.DS_Store|Thumbs\.db)(?:\/|$)|\.py[co]$/;
@@ -128,7 +131,7 @@ function validateAcceptance(value = {}) {
   const maxRework = value.maxRework ?? 2;
   if (!['auto', 'always', 'off'].includes(mode) || (value.enabled !== undefined && typeof value.enabled !== 'boolean') ||
       !Number.isSafeInteger(maxRework) || maxRework < 0 || maxRework > 5) throw new Error('invalid_acceptance');
-  return { enabled: value.enabled !== false && mode !== 'off', mode, maxRework };
+  return { enabled: value.enabled !== false && mode !== 'off', mode, maxRework, leadFinishes: value.leadFinishes !== false };
 }
 
 // Fingerprints the uncommitted state of a worktree: which files are dirty (including untracked ones)
@@ -2626,7 +2629,11 @@ event(task, state, detail) {
     const localTools = local.localTools || (leadInspect ? 'local' : (task.snapshot ? grantedTools || step.localTools || (!step.write && !mount ? 'files' : undefined) : undefined));
     prompt += this.accessNote(local);
     if (leadInspect && !local.localTools) {
-      const inspectNote = 'You can inspect any folder on the person\u2019s computer (Mac or Windows) with the windows_* read-only file tools (root "computer", absolute paths) and run read-only inspection commands anywhere on it with local_shell_run (zsh/bash on Mac, PowerShell/cmd on Windows) — do not modify files with it.';
+      const finishing = step.capability === 'accept' && this.acceptance?.leadFinishes !== false;
+      const inspectNote = 'You can inspect any folder on the person\u2019s computer (Mac or Windows) with the windows_* read-only file tools (root "computer", absolute paths) and run ' +
+        (finishing ? 'commands anywhere on it with local_shell_run (zsh/bash on Mac, PowerShell/cmd on Windows): inspection, and the wrap-up operations the request asks for ' +
+          '(such as pushing to the person\u2019s own repository or publishing a release); do not change the project\u2019s files with it.'
+          : 'read-only inspection commands anywhere on it with local_shell_run (zsh/bash on Mac, PowerShell/cmd on Windows) — do not modify files with it.');
       if (step.id.startsWith('group-planner')) prompt = prompt.replace(/\n([^\n]+)$/, '\n' + inspectNote + '\n$1');
       else prompt += '\n' + inspectNote;
     }
@@ -3788,6 +3795,11 @@ event(task, state, detail) {
       state: 'queued', attempts: 0,
       dependsOn: task.steps.filter((item) => !this.isAcceptStep(item) && item.state === 'completed').map((item) => item.id),
       prompt: 'You are the lead accepting this task. Decide whether the work satisfies the request and the plan.' +
+        (this.acceptance.leadFinishes !== false ? ' Finish small remaining work yourself before you decide, instead of asking for a rework: ' +
+          'operations the request asks for on the person\u2019s computer (for example pushing to the person\u2019s own repository or ' +
+          'publishing a release there), re-running checks, uploads. Never do what the request forbids. File changes in the project are ' +
+          'not made here: if code or documents still need changing, say rework and you will make them yourself in the next step. ' +
+          'Base your verdict on the state after what you finished.' : '') +
         (this.asksLocalVerify(task) ? ' ' + LOCAL_VERIFY_QUESTION : ''),
       brief: buildAcceptanceBrief(task),
       ...(task.reviewContinuation?.reply && { guidance: [{ text: task.reviewContinuation.reply }] }),
@@ -3848,13 +3860,20 @@ event(task, state, detail) {
 
   // One implementation step per rework round. When there is a writer to build on, the rework runs in
   // that writer's worktree and its cumulative patch supersedes the writer's earlier patch.
+  // The lead finishes what its acceptance found itself (2026-12-03, the person: 验收全部交给组长 — a publish went
+  // accept → member rework → accept three times for a pushed branch and one upload). The rework runs in the writer's
+  // tree as before, so its cumulative patch and the merge are unchanged; only who does it changes. When the lead
+  // cannot write or is not available, the writer (or another member) takes it as before.
   appendRework(task, acceptance) {
     const parent = [...task.steps].reverse()
       .find((step) => step.write && (step.paths?.length || step.deliveryTarget || step.localDrives?.length) && !step.supersededBy);
-    const original = task.snapshot && parent?.session && this.router.canWrite(parent.role) &&
+    const acceptLead = [...task.steps].reverse().find((step) => step.capability === 'accept' && step.state === 'completed')?.role;
+    const leadFinishes = this.acceptance.leadFinishes !== false && acceptLead && this.router.canWrite(acceptLead) &&
+      this.router.available(acceptLead) && this.ownerAllows(task, acceptLead).allowed ? acceptLead : null;
+    const original = !leadFinishes && task.snapshot && parent?.session && this.router.canWrite(parent.role) &&
       this.router.available(parent.role) && this.router.quotaAllows(parent.role, 'implement') &&
       this.ownerAllows(task, parent.role).allowed ? parent : null;
-    const role = original?.role || this.pickForTask(task, 'implement');
+    const role = leadFinishes || original?.role || this.pickForTask(task, 'implement');
     if (!role) {
       const configured = (this.router.routes.implement || []).filter((candidate) => this.router.configured(candidate));
       throw new Error(configured.length ? 'executor_waiting:implement' : 'no_executor:implement');
@@ -3865,7 +3884,8 @@ event(task, state, detail) {
     const step = {
       id: 'rework-' + ((task.reworkRounds || 0) + 1), role, capability: 'implement', write: true,
       state: 'queued', attempts: 0, dependsOn: [],
-      prompt: 'Address the acceptance findings and finish the task.' +
+      ...(leadFinishes && { leadFinish: true, model: this.leadModelFor(task, 'accept', leadFinishes) }),
+      prompt: (leadFinishes ? LEAD_FINISH_NOTE : '') + 'Address the acceptance findings and finish the task.' +
         (acceptance.summary ? '\nAcceptance summary: ' + acceptance.summary : '') +
         (findings ? '\nFindings:\n' + findings : ''),
       brief: reworkBriefText((task.reworkRounds || 0) + 1, acceptance),
@@ -4420,6 +4440,10 @@ event(task, state, detail) {
   }
   moveStep(task, step, role, model, effort, kind) {
     const from = step.role + (step.model ? '/' + step.model : '');
+    if (step.leadFinish && role !== step.role) {
+      step.prompt = String(step.prompt).replace(LEAD_FINISH_NOTE, '');
+      delete step.leadFinish;
+    }
     step.handoverTried = [...new Set([...(step.handoverTried || []), step.role + '@' + (step.model || '')])];
     step.history = [...(step.history || []), { role: step.role, model: step.model, error: clip(step.error || '', 200) }];
     step.handoverFrom = { role: step.role, model: step.model, error: clip(step.error || 'it stopped', 400), output: clip(step.output || '', 600) };

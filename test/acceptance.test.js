@@ -129,7 +129,7 @@ test('a rework runs in the writer worktree and replaces its patch before a new a
     const text = prompt.includes('Address the acceptance findings') ? 'version two\n' : 'version one\n';
     await fs.writeFile(path.join(cwd, 'README.md'), text);
     return { output: 'edited' };
-  });
+  }, { mode: 'auto', leadFinishes: false });   // a member does the rework here
   t.after(() => scheduler.store.close());
   scheduler.files.patch = async (...args) => {
     patch = args[4];
@@ -254,7 +254,7 @@ test('planned acceptance sees each revision and the owner can continue a capped 
     }
     await fs.writeFile(file, String(++version));
     return { output: 'edited' };
-  });
+  }, { mode: 'auto', leadFinishes: false });   // a member does the rework here
   t.after(() => scheduler.store.close());
   const task = writerTask(scheduler, head);
   task.planRaw = JSON.stringify([...JSON.parse(task.planRaw),
@@ -291,4 +291,48 @@ test('group replies feed earlier results to the model within the same conversati
   for (const field of ['workspace', 'owner', 'group', 'project']) {
     assert.deepEqual(scheduler.groupConversation({ ...child, [field]: 'other' }), []);
   }
+});
+
+// 2026-12-03, the person: 验收全部交给组长. A rework the acceptance asks for is done by the lead itself, in the writer's
+// tree (its cumulative patch replaces the writer's), and the next acceptance accepts it.
+test('the lead finishes what its acceptance found itself, in the writer worktree', async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const calls = [];
+  const scheduler = schedulerFor(dir, mirror, async ({ name, prompt, cwd }) => {
+    const kind = prompt.startsWith('You are the lead accepting') ? 'accept' : prompt.startsWith('You are the lead. Your acceptance') ? 'rework' : 'edit';
+    calls.push(name + ':' + kind);
+    if (kind === 'accept') {
+      return { output: calls.filter((call) => call.endsWith(':accept')).length === 1
+        ? '```json\n' + JSON.stringify({ verdict: 'rework', summary: 'wording', findings: [{ severity: 'minor', file: 'README.md', issue: 'stale', suggestion: 'v2' }] }) + '\n```'
+        : verdict('accept') };
+    }
+    await fs.writeFile(path.join(cwd, 'README.md'), kind === 'rework' ? 'version two\n' : 'version one\n');
+    return { output: 'edited' };
+  });
+  t.after(() => scheduler.store.close());
+  const task = writerTask(scheduler, head);
+  await scheduler.run(task, new AbortController().signal);
+  assert.deepEqual(calls, ['codex:edit', 'claude:accept', 'claude:rework', 'claude:accept']);
+  const rework = task.steps.find((step) => step.id === 'rework-1');
+  assert.equal(rework.role, 'claude');
+  assert.equal(rework.leadFinish, true);
+  assert.match(rework.prompt, /^You are the lead\. Your acceptance found the work unfinished/);
+  assert.equal(rework.reworkOf, 'edit');
+  assert.equal(task.steps.find((step) => step.id === 'edit').supersededBy, 'rework-1');
+  assert.match(await fs.readFile(path.join(dir, 'worktrees', task.id, 'rework-1.patch'), 'utf8'), /version two/);
+  assert.equal(task.acceptance.verdict, 'accept');
+  assert.match(task.steps.find((step) => step.id === 'accept-1' || step.id === 'accept-2')?.prompt || '', /Finish small remaining work yourself/);
+});
+
+test('a lead rework handed over to a member no longer tells the member it is the lead', async (t) => {
+  const { dir, mirror } = await repository(t);
+  const scheduler = schedulerFor(dir, mirror, async () => ({ output: 'x' }));
+  t.after(() => scheduler.store.close());
+  const step = { id: 'rework-1', role: 'claude', capability: 'implement', write: true, leadFinish: true, state: 'failed',
+    prompt: 'You are the lead. Your acceptance found the work unfinished: finish it yourself now, in this working tree and with the tools you have, instead of handing it back to a member. Address the acceptance findings and finish the task.' };
+  const task = { id: randomUUID(), state: 'running', steps: [step] };
+  scheduler.tasks.set(task.id, task);
+  scheduler.moveStep(task, step, 'codex', undefined, undefined, 'handover');
+  assert.equal(step.prompt, 'Address the acceptance findings and finish the task.');
+  assert.equal(step.leadFinish, undefined);
 });
