@@ -121,6 +121,19 @@ const terminal = new Set(['completed', 'failed', 'cancelled', 'needs_review']);
 // The start of a rework the lead does itself (appendRework); taken off again when the step moves to a member.
 const LEAD_FINISH_NOTE = 'You are the lead. Your acceptance found the work unfinished: finish it yourself now, in this working tree and with ' +
   'the tools you have, instead of handing it back to a member. ';
+// Wrap-up the lead does itself (2026-12-03 test e8ceede7: the plan made 「组长写记录」 an implement step, the scheduler
+// gave it to codex, and it ran after the planned acceptance with nobody checking it). The plan lists such operations
+// in leadWrapUp instead of steps; the final acceptance does them.
+const LEAD_WRAPUP_RULE = 'Wrap-up the lead does itself: operations on the person\u2019s computer that deliver finished work without changing the ' +
+  'project\u2019s files (pushing to their own repository, publishing a release, uploading, tagging) and anything the requester asks the lead ' +
+  'itself to do (for example writing a record or note outside the project) are not steps, so no member does them. List each in the optional ' +
+  'top-level array leadWrapUp (short items in plain words in the requester\u2019s language, no fileIntent or other JSON, at most 6); you do them yourself during the final acceptance, after ' +
+  'every step, and they go into your summary. Do not add an accept step for them. When the request is nothing but such operations, the steps ' +
+  'are one scout step that checks what they need (read-only) and the operations go in leadWrapUp.';
+const wrapUpList = (value) => (Array.isArray(value) ? value : []).filter((item) => typeof item === 'string' && item.trim())
+  // The person reads these in the plan: internal notation the lead sometimes copies in (fileIntent={…}) is taken out.
+  .map((item) => item.replace(/\s*[（(]?\s*fileIntent\s*=\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*[）)]?/g, '').trim()).filter(Boolean)
+  .slice(0, 6).map((item) => clip(item, 300));
 // Git run by the scheduler itself (outside the CLI sandbox) on members' work: no hooks, no signing, fixed identity.
 const QUIET_GIT = ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgSign=false', '-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@localhost'];
 const RESULT_JUNK = /(?:^|\/)(?:__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|node_modules|\.DS_Store|Thumbs\.db)(?:\/|$)|\.py[co]$/;
@@ -3518,6 +3531,7 @@ event(task, state, detail) {
       'If clarification is needed return only JSON {"questions":["question 1","question 2"]}, at most 6 questions, each at most 600 characters. You can ask more in a later round.',
       'When clear return only JSON {"summary":"outline the scope and validation in at most 1800 characters","steps":[{"id":"step","capability":"implement","prompt":"concrete work and checks","dependsOn":[]}]}. User-visible text should match the requester’s language.',
       CAPABILITY_GUIDE,
+      this.acceptance.leadFinishes !== false && !readOnlyMode(task.mode) ? LEAD_WRAPUP_RULE : '',
       'Use at most 12 steps and at most 1000 characters per step prompt. If a preferred executor is selected, return exactly one step and set its role to that executor.',
       'Use each integration’s strengths and model-specific profile to choose who does each step. These are subscriptions: what runs out is quota, shown in quotaUsedPercent (the fullest of the 5-hour and weekly windows). Changing files has one owner: give every implement step to codex, on one Codex model for the whole task, so a single member makes all the changes; another member implements only when codex cannot take the work now or the requester named it. Reading, research and review go to the other members, spread by quota left: among those that can do a step equally well, prefer the lower quotaUsedPercent. capabilities lists who can take each kind of step right now. Favor fewer calls when they suffice. Each member runs one step at a time: give steps that can run in parallel (no dependsOn between them) to different members, otherwise they queue behind one another; leave role out unless a specific member matters, so an idle member can take a step when its first choice is busy.' + (task.start ? ' ' + SANDBOX_WRITERS_RULE : ''),
       'Use each executor\u2019s defaultModel as the person\u2019s preferred model for that role: give steps to it unless the person names another model or the step clearly needs a different size. newestFirst lists the models from the newest generation down; use it only to choose a clearly better size for a step (a small or fast variant for trivial reading, a stronger variant for hard work), not to switch families out of habit. ' +
@@ -3696,7 +3710,10 @@ event(task, state, detail) {
       return item.fileIntent.action === 'chat' ? '交付到当前群聊' : labels[item.fileIntent.action] + ' ' + item.intentPath +
         (item.intentDestination ? ' → ' + item.intentDestination : '');
     });
-    plan.rounds.push({ revision, summary: [result.summary, ...new Set(deliveries)].join('\n'), steps });
+    const leadWrapUp = this.acceptance.leadFinishes !== false && !readOnlyMode(task.mode) ? wrapUpList(result.leadWrapUp) : [];
+    const wrapUpLines = leadWrapUp.map((item) => '组长收尾：' + item);
+    plan.rounds.push({ revision, summary: [result.summary, ...new Set(deliveries), ...wrapUpLines].join('\n'), steps,
+      ...(leadWrapUp.length && { leadWrapUp }) });
     this.save(task, 'awaiting_approval', 'plan_proposed');
     // A small plan starts by itself when the group allows it; the final changes still wait for the person's review.
     if (this.autoApproves(task, steps)) {
@@ -3723,6 +3740,8 @@ event(task, state, detail) {
   // The plan's steps become the task's steps; after a change of direction the steps already done stay first.
   approveRound(task, round) {
     task.groupPlan.approved = round.revision;
+    if (round.leadWrapUp?.length) task.leadWrapUp = round.leadWrapUp;
+    else delete task.leadWrapUp;
     const kept = (task.keptSteps || []).map((step) => ({ ...step }));
     const taken = new Set(kept.map((step) => step.id));
     const renamed = new Map();
@@ -3742,11 +3761,29 @@ event(task, state, detail) {
     return /^accept-\d+$/.test(step.id) && step.usesBrief === true && step.capability === 'accept';
   }
 
+  // An acceptance nothing else ran after: the lead's own rounds always; a planned accept step only when no
+  // non-accept step depends on it (directly or through others). Wrap-up goes to the final acceptance alone.
+  isFinalAccept(task, step) {
+    if (this.isAcceptStep(step)) return true;
+    const after = new Set([step.id]);
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const item of task.steps) {
+        if (after.has(item.id) || !(item.dependsOn || []).some((id) => after.has(id))) continue;
+        after.add(item.id);
+        grew = true;
+      }
+    }
+    return !task.steps.some((item) => item !== step && after.has(item.id) && item.capability !== 'accept');
+  }
+
   acceptanceRequired(task) {
     // A direct edit is reviewed by its owner through the existing patch preview/apply flow.
     if (task.mode === 'edit') return false;
     if (readOnlyMode(task.mode)) return false;
     if (task.isolatedTestRequired) return true;
+    if (task.leadWrapUp?.length) return true;
     if (task.mode === 'duo') return true;
     if (!this.acceptance.enabled) return false;
     return this.acceptance.mode === 'always' || task.steps.some((step) => step.write) || task.steps.length >= 2;
@@ -3760,8 +3797,9 @@ event(task, state, detail) {
     }
     // A plan may already contain an accept step. Its verdict is the acceptance; adding accept-1 after it
     // would ask the lead the same question over the same tree for no new evidence.
+    // Only when it is the last word: no other step ran on after it, and no wrap-up is left for the final acceptance.
     const planned = [...task.steps].reverse().find((step) => step.capability === 'accept' &&
-      !this.isAcceptStep(step) && step.state === 'completed' && step.verdict);
+      !this.isAcceptStep(step) && step.state === 'completed' && step.verdict && this.isFinalAccept(task, step));
     if (planned && !task.acceptance) return this.handleAcceptance(task, planned);
     const acceptSteps = task.steps.filter((step) => this.isAcceptStep(step));
     const pending = acceptSteps.find((step) => ['queued', 'running'].includes(step.state));
@@ -4093,7 +4131,12 @@ event(task, state, detail) {
         if (step.guidance?.length) prompt += '\n\nThe person gave this guidance in your conversation while you worked; follow it, it takes priority over the plan where they conflict:\n' +
           step.guidance.map((item) => '- ' + (item.from === 'auto' ? '[from the lead, automatic] ' : '') + item.text).join('\n');
         if (step.capability === 'review') prompt += '\n\n' + REVIEW_INSTRUCTION;
-        else if (step.capability === 'accept') prompt += '\n\n' + ACCEPTANCE_INSTRUCTION;
+        else if (step.capability === 'accept') {
+          if (task.leadWrapUp?.length && this.isFinalAccept(task, step)) prompt += '\n\nThe approved plan leaves this wrap-up to you, the lead: do it ' +
+            'yourself now on the person\u2019s computer, before your verdict, and report each item\u2019s outcome in your summary. Never hand it to a ' +
+            'member. If an item cannot be done, say so and why.\n' + task.leadWrapUp.map((item) => '- ' + item).join('\n');
+          prompt += '\n\n' + ACCEPTANCE_INSTRUCTION;
+        }
         else if (step.capability === 'triage') prompt += '\n\n' + TRIAGE_INSTRUCTION;
         if (continuationNote) prompt += continuationNote;
         if (task.snapshot && step.session && (step.sessionRecovery || step.attempts > 1)) prompt += this.recoveryNote(step);

@@ -2,6 +2,14 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 18:10（北京时间）· 服务端：组长收尾不再排给成员（只部署 VPS2，客户端不变）
+
+- 起因：Mac 真机测试 e8ceede7——要求「收尾组长自己在 Mac 上写记录」，组长方案却把它排成实现步骤，调度交给了 codex；而且它排在方案里的验收步骤之后，没人再验收。
+- scheduler.js：方案可带 leadWrapUp（推送、发布、上传、在项目外写记录等不改项目文件的收尾，以及点名要组长做的事），方案摘要显示「组长收尾：…」；有收尾时一定做最终验收，并把清单交给组长在验收里亲自做；方案里的验收步骤后面还有步骤时，不再当最终验收，最后补一轮 accept-N。acceptance.leadFinishes=false 时行为不变。
+- 部署：18:00、18:08 两次重启主控（都无运行中任务），备份 scheduler.js.bak-20261203-wrapup。
+- 验证：npm test 800 项 0 失败（新增 test/lead-wrapup.test.js，旧代码 4 项中 3 项失败）；Mac 真机重跑同一任务 0d691218：成员只做 fix-calc，accept-1 由组长亲自在 Mac 桌面写好记录并复跑测试。
+- 回滚：恢复 scheduler.js.bak-20261203-wrapup 并重启 agentdesk-orchestrator（再 start agentdesk-home-mount）。
+
 ## 2026-12-03 17:00（北京时间）· 0.10.5 清理遗留：反向隧道、「改动」选项、60 天清理修复、本机 30 天标记清理
 
 - 客户端：remote.js 删掉 Windows 旧 SSH MCP 反向隧道（VPS2 早无 windows-tunnel 用户，只会无限重试），状态/诊断去掉 tunnel；群聊输入框去掉已失效的「改动：安全/直接改」和隐藏的 #groupModel；group-git.js pruneOld：每次 group:start 成功后在后台删 30 天前任务的本机标记（start/result/merged/pre/index/before-undo 引用和 save 标签，保留 synced 和分支）。Mac 真机用 CDP 换 index.html、orchestrator.js、live.js 重载：加载正常，群聊输入框只剩 组长模型/思考/方案/自动接手，状态栏正常。
