@@ -2,6 +2,10 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 20:40（北京时间）· 0.11.1：重发 0.11.0
+
+- 0.11.0 的 Windows 打包在测试阶段失败（新测试用了 `sleep` 命令，Windows 没有），没有上传，任何设备都没收到。改为用 Node 自己当替身进程，并像其他主控测试一样在 Windows 上跳过；内容与 0.11.0 相同，以 0.11.1 发布。
+
 ## 2026-12-03 20:10（北京时间）· 0.11.0：派遣单聊「终端」接管 + 无项目欢迎页
 
 - 客户端：派遣单聊「终端」按钮（src/agent-threads.js），接管画面复用原生 CLI 终端（src/native-cli.js 的 step 模式；接管中这一条派遣单聊用单聊布局显示终端，src/orchestrator.js syncLancer）；orchestrator/native-cli-ssh.js 新增 openStep / step-handback（走原生 CLI 的 SSH 入口，不经本机桥接：Mac 的桥接副本还是 0.9.0，不会随版本更新）；main.js TUI_OPS 加 step-handback。无项目时的欢迎页（src/app.js、index.html、styles.css、quota-view.js）。

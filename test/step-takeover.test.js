@@ -28,7 +28,8 @@ async function repository(t) {
 
 const until = async (check) => { for (let i = 0; i < 200 && !check(); i += 1) await new Promise((r) => setTimeout(r, 10)); assert.ok(check()); };
 
-test('take a running step over, open its CLI, hand it back: the step continues in the same session', { timeout: 10000 }, async (t) => {
+// The orchestrator runs on VPS2 (Linux): process groups and signals as there.
+test('take a running step over, open its CLI, hand it back: the step continues in the same session', { timeout: 10000, skip: process.platform === 'win32' }, async (t) => {
   const { dir, head, mirror } = await repository(t);
   const calls = [];
   const started = Promise.withResolvers();
@@ -70,7 +71,7 @@ test('take a running step over, open its CLI, hand it back: the step continues i
   assert.equal(calls.length, 1, 'nothing runs while the person has it');
 
   // The terminal's CLI (here a stand-in) is ended before the step's own run resumes the conversation.
-  const terminal = require('node:child_process').spawn('sleep', ['30'], { stdio: 'ignore' });
+  const terminal = require('node:child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { stdio: 'ignore' });
   await fs.mkdir(path.join(dir, 'takeovers'), { recursive: true });
   await fs.writeFile(path.join(dir, 'takeovers', task.id + '~look.pid'), String(terminal.pid));
   const ended = new Promise((resolve) => terminal.on('exit', () => resolve(calls.length)));
