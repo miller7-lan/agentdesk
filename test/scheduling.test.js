@@ -352,16 +352,40 @@ test('a CLI print timeout continues the same session and records the continuatio
   assert.equal(prompts.length, 2);
   assert.match(prompts[1], /continuation 1\/1/);
   assert.ok(scheduler.store.events(id).some((event) => event.detail === 'edit:continuing:1/1'));
+  // 45 minutes is only a reminder: the deadline is the 24-hour safety net, the print deadline a minute before it.
   const budget = scheduler.cliBudget({ mode: 'normal' });
-  assert.equal(budget.outer, 2700000);
-  assert.equal(budget.print, 2640000);
-  // A configured limit wins over the default, and an explicit print deadline stays inside the outer one.
-  scheduler.config.cliTimeoutMs = 1800000;
+  assert.equal(budget.outer, 24 * 3600_000);
+  assert.equal(budget.print, 24 * 3600_000 - 60000);
+  scheduler.config.cliTimeoutMs = 1800000;   // the reminder time does not shorten the deadline
+  assert.equal(scheduler.cliBudget({ mode: 'normal' }).outer, 24 * 3600_000);
+  // A configured hard limit wins over the default, and an explicit print deadline stays inside it.
+  scheduler.config.cliHardTimeoutMs = 1800000;
   assert.deepEqual(scheduler.cliBudget({ mode: 'normal' }), { outer: 1800000, print: 1740000 });
   scheduler.config.printTimeoutMs = 2000000;
   assert.deepEqual(scheduler.cliBudget({ mode: 'normal' }), { outer: 1800000, print: 1795000 });
   delete scheduler.config.printTimeoutMs;
   delete scheduler.config.cliTimeoutMs;
+  delete scheduler.config.cliHardTimeoutMs;
+
+  // Past 45 minutes the person is reminded once per 45 minutes; nothing is stopped.
+  const controller = new AbortController();
+  const running = { id: 'long', role: 'antigravity', state: 'running', startedAt: new Date(Date.now() - 46 * 60_000).toISOString() };
+  const longTask = { id: randomUUID(), state: 'running', mode: 'normal', steps: [running] };
+  scheduler.tasks.set(longTask.id, longTask);
+  scheduler.config.stallTimeoutMs = 0;
+  scheduler.config.stuckCommandMs = 0;
+  scheduler.stepControllers = new Map([[longTask.id + ':long', controller]]);
+  scheduler.watchStalls();
+  scheduler.watchStalls();
+  const reminders = scheduler.store.events(longTask.id).filter((event) => /:long_running:/.test(event.detail));
+  assert.deepEqual(reminders.map((event) => event.detail), ['long:long_running:antigravity:45']);
+  assert.equal(controller.signal.aborted, false);
+  running.startedAt = new Date(Date.now() - 91 * 60_000).toISOString();
+  running.longRunNoted = running.startedAt + ':1';
+  scheduler.watchStalls();
+  assert.ok(scheduler.store.events(longTask.id).some((event) => event.detail === 'long:long_running:antigravity:90'));
+  delete scheduler.config.stallTimeoutMs;
+  delete scheduler.config.stuckCommandMs;
 });
 
 // 2026-12-03: fix-final ran commands only in its local copy, was cut off by the print deadline and waited for a person.

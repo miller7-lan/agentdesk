@@ -691,6 +691,8 @@ window.__groupReady = (async () => {
     if (moved) return `${memberName(moved[1])} ${{ quota: '额度用尽', auth: '需要重新登录', busy: '正忙' }[moved[3]]}，改由 ${memberName(moved[2])} 接手。`;
     const switched = /^([\w-]+):model_switch:(\w+):([^>]+)->(.+):stalled$/.exec(detail || '');
     if (switched) return `${memberName(switched[2])} 卡住了，先换模型重试：${switched[3] === 'default' ? '默认模型' : switched[3]} → ${switched[4]}。`;
+    const longRun = /^([\w-]+):long_running:(\w+):(\d+)$/.exec(detail || '');
+    if (longRun) return `${memberName(longRun[2])} 这一步已经跑了 ${longRun[3]} 分钟，还在继续（只是提醒，不会停止；真卡住时会按"没有输出"自动处理）。`;
     const stalled = /^([\w-]+):stalled:(\w+):(\d+)$/.exec(detail || '');
     if (stalled) return `${memberName(stalled[2])} 超过 ${stalled[3]} 分钟没有任何输出，已自动停止；先换模型重试，再不行交给组长。`;
     if (/:stopped_by_person$/.test(detail || '')) return '你停止了这一步，等你决定交给谁接手，或者不再做。';
@@ -2222,7 +2224,7 @@ window.__groupReady = (async () => {
       else if (detail === 'triage_rework' || detail === 'triage_retry') add('组长已给出处理意见，任务重新排队。');
       else if (detail === 'triage_limit' || detail === 'acceptance_limit') add('自动处理次数已达上限，请人工查看。');
       else if (detail === 'review_conflict') add('审查意见冲突，已交给组长判断。');
-      else if (/^step_failed:|^reassign_started:|:reassigned_by_lead:|^reassign_limit|:stalled:|:model_switch:|:stopped_by_person$|:steered$|:revised_out$|^revise_deciding$|^revise_fallback$|:handover:|:chosen:|:needs_choice$|:adjusted:|^snapshot_skipped:|^mirror_synced:|:permission_requested:|:access_/.test(detail)) add(textOf(detail));
+      else if (/^step_failed:|^reassign_started:|:reassigned_by_lead:|^reassign_limit|:stalled:|:long_running:|:model_switch:|:stopped_by_person$|:steered$|:revised_out$|^revise_deciding$|^revise_fallback$|:handover:|:chosen:|:needs_choice$|:adjusted:|^snapshot_skipped:|^mirror_synced:|:permission_requested:|:access_/.test(detail)) add(textOf(detail));
       else if (detail === 'acceptance_started') add('组长开始验收。');
       else if (detail === 'rework_after_apply') add('补丁已应用，返工不会自动改写已应用的文件。');
       else if (/^triage_decision:(\w+)$/.test(detail)) add(textOf(detail));

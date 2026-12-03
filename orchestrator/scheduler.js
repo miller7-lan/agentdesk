@@ -42,7 +42,8 @@ const projectIdPattern = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const teamTimeout = 40 * 60_000;
 // A single CLI turn may run this long before the session is continued. The stall watchdog still stops a CLI
 // that writes nothing for 10 minutes, so a longer turn limit does not leave a hung process running forever.
-const defaultCliTimeoutMs = 45 * 60_000;
+const defaultCliTimeoutMs = 45 * 60_000;   // the soft limit: a reminder, the step goes on
+const defaultCliHardTimeoutMs = 24 * 3600_000;
 const mayCheckLocally = (step) => step.write || ['scout', 'review', 'triage', 'accept'].includes(step.capability);
 const hasLocalEffects = (step) => (step.write && ['files', 'desktop'].includes(step.localTools)) ||
   (step.localTools === 'commands' && mayCheckLocally(step));
@@ -1930,6 +1931,7 @@ event(task, state, detail) {
       const task = this.tasks.get(taskId);
       const step = task?.steps?.find((item) => item.id === stepId);
       if (!step || step.state !== 'running' || controller.signal.aborted) continue;
+      this.remindLongRun(task, step, now);
       if (this.wakeStuckCommand(task, step, controller, now)) continue;
       const limit = this.config.adapters[step.role]?.stallTimeoutMs ?? this.config.stallTimeoutMs ?? 600_000;
       if (!limit) continue;
@@ -1949,6 +1951,20 @@ event(task, state, detail) {
       this.save(task, task.state, `${stepId}:stalled:${step.role}:${Math.round(limit / 60000)}`);
       controller.abort(new Error(`cli_stalled: ${Math.round(limit / 60000)} 分钟没有任何输出`));
     }
+  }
+
+  // Past the soft limit (cliTimeoutMs, 45 minutes) and each further multiple of it, the person is told the step is
+  // still at work. Nothing is stopped.
+  remindLongRun(task, step, now) {
+    if (task.mode === 'team') return;
+    const soft = this.config.cliTimeoutMs || defaultCliTimeoutMs;
+    const since = Date.parse(step.startedAt || '');
+    if (!soft || !Number.isFinite(since)) return;
+    const rounds = Math.floor((now - since) / soft);
+    const key = step.startedAt + ':' + rounds;
+    if (rounds < 1 || step.longRunNoted === key) return;
+    step.longRunNoted = key;
+    this.save(task, task.state, `${step.id}:long_running:${step.role}:${Math.round(rounds * soft / 60000)}`);
   }
 
   // A command that gives no result for stuckCommandMs (3 minutes) while its processes sit idle is ended by the
@@ -2373,8 +2389,11 @@ event(task, state, detail) {
 
   // One time budget produces both deadlines. The CLI's print deadline ends first, leaving the controller
   // enough room to save the session and reap the child instead of killing it as cli_timeout.
+  // A normal call has no working deadline (2026-12-03, the person: 45 minutes is a soft limit, a reminder only):
+  // cliTimeoutMs is when the person is reminded (watchStalls); the hard deadline (cliHardTimeoutMs, default 24
+  // hours) is a last safety net. Hangs are caught by the stall watchdog, not by this.
   cliBudget(task) {
-    const outer = task.mode === 'team' ? teamTimeout : this.config.cliTimeoutMs || defaultCliTimeoutMs;
+    const outer = task.mode === 'team' ? teamTimeout : this.config.cliHardTimeoutMs || defaultCliHardTimeoutMs;
     const grace = Math.min(60000, Math.max(5000, Math.floor(outer * 0.05)));
     const configured = Number.isFinite(this.config.printTimeoutMs) ? this.config.printTimeoutMs : outer - grace;
     return { outer, print: Math.max(1000, Math.min(configured, outer - 5000)) };
