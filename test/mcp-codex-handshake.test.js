@@ -55,4 +55,7 @@ console.log(JSON.stringify({ type: 'turn.completed', usage: {} }));
   const serverArgs = args.find((arg) => arg.startsWith('mcp_servers.agentdesk_windows.args='));
   assert.ok(serverArgs, args.join(' '));
   assert.deepEqual(JSON.parse(serverArgs.slice(serverArgs.indexOf('=') + 1)).slice(1), ['/x.sock', 'cap', 'local-write']);
+  // Codex runs with approval policy never: the scope's tools are approved, or the first command fails as "requires approval".
+  assert.ok(args.includes('mcp_servers.agentdesk_windows.tools.local_shell_run.approval_mode="approve"'), args.join(' '));
+  assert.ok(!args.some((arg) => /tools\.local_env_fix\./.test(arg)), 'a tool the scope does not have is not approved');
 });

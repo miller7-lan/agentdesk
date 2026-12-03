@@ -299,6 +299,14 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
         '-c', 'mcp_servers.agentdesk_windows.command=' + JSON.stringify(server.command),
         '-c', 'mcp_servers.agentdesk_windows.args=' + JSON.stringify(server.args),
         '-c', 'mcp_servers.agentdesk_windows.default_tools_approval_mode="writes"');
+      // A group step's tools are the ones its scope allows, and the service checks every call against the step's
+      // access. Codex runs with approval policy never, so a tool left at "writes" fails as "requires approval"
+      // (2026-12-03: the publish step's first local_shell_run). Like Claude's allow list: every tool of the scope.
+      if (mcp.scope && mcp.scope !== 'direct-project') {
+        for (const { name: tool } of require('./mcp').toolsFor(mcp.scope)) {
+          args.splice(codexSettingsIndex(args), 0, '-c', `mcp_servers.agentdesk_windows.tools.${tool}.approval_mode="approve"`);
+        }
+      }
       // Direct edits of the person's project are approved by the plan already; Codex should not stop to ask per file.
       if (mcp.scope === 'direct-project') {
         for (const tool of ['windows_write_file', 'windows_edit_file', 'windows_write_files_batch']) {
