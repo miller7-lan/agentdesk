@@ -119,6 +119,13 @@
   // Lanes are the AIs of the group: one line per member (the lead first) showing everything it ran across the group's
   // recent tasks. Your requests and the lead's planning sit on the lead's line; a handoff, a dependency or a retry is
   // a dashed line to the other member's node.
+  // What the person expanded or collapsed in a transcript (key -> open), kept across the 2.5 s refreshes.
+  const transcriptOpen = new Map();
+  if (typeof document !== 'undefined') document.addEventListener('toggle', (event) => {
+    const box = event.target;
+    if (box?.matches?.('details[data-vt]')) transcriptOpen.set(box.dataset.vt, box.open);
+  }, true);
+
   function toFixture({ projectName, tasks, chats = [], memberName, describe = (code) => code, groupModel, selected, activities = {}, dispatch }) {
     // Error codes read as words: a bare code is described, a code before a message ("cli_exit_1: Error: …") keeps
     // the message and drops or describes the code.
@@ -273,12 +280,12 @@
       for (const event of events.filter((item) => item.lane === laneId)) {
         // The group chat shows the steps only; how a member worked (commands, reads, tool calls) is in its dispatch
         // conversation (2026-12-03 08.35.36: an opened row listed dozens of 读取文件 / BASE=… lines).
-        const steps = dispatch && activities[event.id] ? stepsOf(event.id, activities[event.id]) : [];
+        const steps = dispatch && activities[event.id] && !window.AgentDeskTranscript ? stepsOf(event.id, activities[event.id]) : [];
         list.push({ id: event.id, kind: 'event', eventId: event.id, time: event.time, running: event.running, completed: !event.running,
           timestampLabel: clocks.get(event.id) || '', steps: [...(details[event.id] || []), ...steps] });
       }
       // Live work of running steps: on the member's own line and on the lead's (the lane shown by default).
-      for (const event of events.filter((item) => dispatch && item.running && activities[item.id] && (item.lane === laneId || laneId === 'ai:lead'))) {
+      for (const event of events.filter((item) => dispatch && !window.AgentDeskTranscript && item.running && activities[item.id] && (item.lane === laneId || laneId === 'ai:lead'))) {
         const text = liveText(activities[event.id]);
         if (text) list.push({ id: event.id + ':live', kind: 'assistant', actor: event.actor, running: true, time: event.time + 0.3,
           text: (laneId === event.lane ? '' : memberName(event.actor) + ' 正在做：\n') + text, timestampLabel: '实时' });
@@ -327,6 +334,14 @@
           messages[lane].push({ id: id + ':switched', kind: 'assistant', actor: dispatch.provider, time: at + 0.1, timestampLabel,
             text: [words(snap.error), '已改派 → ' + memberName(snap.switchedRole || dispatch.provider), snap.switchedTo].filter(Boolean).join(' · ') });
         }
+        // The member's whole working record, drawn the way its own CLI draws it (vendor-transcript.js; 2026-12-03 09.17
+        // 「以官方为准」): live while it runs, kept after it ends, the person's expanded/collapsed choices kept across refreshes.
+        const record = activities[item.taskId + ':' + item.stepId];
+        const transcript = window.AgentDeskTranscript && snap.state !== 'switched' && (record?.items?.length || snap.state === 'running')
+          ? window.AgentDeskTranscript.render(dispatch.provider, record, { key: id, open: transcriptOpen, running: snap.state === 'running', md: window.__live?.md })
+          : '';
+        if (transcript) messages[lane].push({ id: id + ':transcript', kind: 'assistant', actor: dispatch.provider, time: at + 0.15, timestampLabel,
+          running: snap.state === 'running', text: '', html: transcript, transcript: true });
         if (!event && snap.output) messages[lane].push({ id: id + ':output', kind: 'assistant', actor: dispatch.provider, time: at + 0.2, timestampLabel, text: snap.report ? window.AgentDeskLanes.stepCard(snap) : readable(snap.output) });
       }
       messages[lane].sort((a, b) => a.time - b.time);

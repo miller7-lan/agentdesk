@@ -297,6 +297,12 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
         '-c', 'mcp_servers.agentdesk_windows.command=' + JSON.stringify(server.command),
         '-c', 'mcp_servers.agentdesk_windows.args=' + JSON.stringify(server.args),
         '-c', 'mcp_servers.agentdesk_windows.default_tools_approval_mode="writes"');
+      // Direct edits of the person's project are approved by the plan already; Codex should not stop to ask per file.
+      if (mcp.scope === 'direct-project') {
+        for (const tool of ['windows_write_file', 'windows_edit_file', 'windows_write_files_batch']) {
+          args.splice(codexSettingsIndex(args), 0, '-c', `mcp_servers.agentdesk_windows.tools.${tool}.approval_mode="approve"`);
+        }
+      }
     } else if (name === 'claude') {
       args.push('--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: { agentdesk_windows: server } }));
       addClaudeAllow(args, claudeMcpAllow('agentdesk_windows', require('./mcp').toolsFor(mcp.scope).map(({ name }) => name)));

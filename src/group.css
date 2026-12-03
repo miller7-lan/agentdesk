@@ -1230,3 +1230,56 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 /* 未开始 rows in the conversation: faded, so queued steps never read as done (bundle-patches.mjs data-pending). */
 #lancerShell .lancer-process .process-stage__head[data-pending="true"] { opacity: .5; }
 #lancerShell .lancer-process .process-stage__head[data-pending="true"] .process-stage__title { font-style: italic; }
+
+/* Dispatch transcripts, drawn like each CLI's own terminal (vendor-transcript.js). */
+.lancer-process .tx-md .vt, .vt {
+  --vt-accent: #d97757; font: 12.5px/1.55 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  background: #15161a; color: #e6e6e6; border-radius: 10px; padding: 10px 12px; margin: 2px 0; max-width: 100%;
+  overflow-x: auto; border: 1px solid rgba(255,255,255,.06);
+}
+.vt-codex { --vt-accent: #10a37f; }
+.vt-grok { --vt-accent: #a1a1aa; }
+.vt-antigravity, .vt-gemini { --vt-accent: #818cf8; font-family: ui-sans-serif, -apple-system, "Segoe UI", sans-serif; }
+.vt-row { margin: 3px 0; white-space: normal; word-break: break-word; }
+.vt-row b { color: #fff; font-weight: 600; }
+.vt-row code, .vt-cmd { font: inherit; color: #e6e6e6; }
+.vt-antigravity .vt-row code, .vt-antigravity .vt-cmd { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.vt-bullet, .vt-dot { display: inline-block; width: 1.4em; color: #9ca3af; }
+.vt-bullet.ok, .vt-dot.ok { color: #4ade80; }
+.vt-bullet.fail, .vt-dot.fail, .vt-tri.fail { color: #f87171; }
+.vt-bullet.run, .vt-dot.run, .vt-tri.run { color: var(--vt-accent); animation: vt-blink 1s steps(2) infinite; }
+.vt-bullet.say { color: #e6e6e6; }
+.vt-dot.dim { color: #6b7280; }
+.vt-tri { display: inline-block; width: 1.4em; }
+.vt-tri.ok { color: #4ade80; }
+.vt-star { color: var(--vt-accent); }
+.vt-dim { color: #8b8f98; }
+.vt-warn { color: #fbbf24; }
+.vt-err { color: #f87171; }
+.vt-indent, .vt-sub { padding-left: 1.4em; }
+.vt-sub { color: #b4b8c0; }
+.vt-out { margin: 0; padding-left: 1.4em; white-space: pre-wrap; color: #b4b8c0; font: inherit; background: none; border: 0; }
+.vt-full { padding-left: 2.8em; }
+.vt-more > summary, .vt-group > summary, .vt-think > summary { list-style: none; cursor: pointer; }
+.vt-more > summary::-webkit-details-marker, .vt-group > summary::-webkit-details-marker, .vt-think > summary::-webkit-details-marker { display: none; }
+.vt-more[open] > summary .vt-dim { display: none; }
+.vt-thought { white-space: pre-wrap; color: #9ca3af; font-style: italic; padding: 2px 0 2px 1.4em; }
+.vt-think-codex i { color: #9ca3af; }
+.vt-md { display: inline-block; vertical-align: top; max-width: calc(100% - 1.6em); font-family: ui-sans-serif, -apple-system, "Segoe UI", sans-serif; font-size: 13.5px; }
+.vt-md p { margin: 0 0 6px; }
+.vt-diff { margin: 2px 0 2px 2.8em; white-space: pre-wrap; font: inherit; background: none; border: 0; }
+.vt-add { color: #4ade80; } .vt-diff .vt-add { background: rgba(74,222,128,.10); display: inline-block; width: 100%; }
+.vt-del { color: #f87171; } .vt-diff .vt-del { background: rgba(248,113,113,.10); display: inline-block; width: 100%; }
+.vt-todo { color: #d1d5db; } .vt-todo.done { color: #6b7280; text-decoration: line-through; } .vt-todo.active { color: var(--vt-accent); font-weight: 600; }
+.vt-rule { display: flex; align-items: center; gap: 8px; color: #8b8f98; margin: 8px 0 4px; }
+.vt-rule::before, .vt-rule::after { content: ""; flex: 1; border-top: 1px solid rgba(255,255,255,.12); }
+.vt-card { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.07); border-radius: 8px; padding: 6px 8px; }
+.vt-card .vt-cmd { margin: 4px 0 2px; white-space: pre-wrap; background: rgba(0,0,0,.25); border-radius: 6px; padding: 4px 6px; }
+.vt-right { float: right; }
+.vt-agy-plan { background: rgba(129,140,248,.08); border: 1px solid rgba(129,140,248,.25); border-radius: 8px; padding: 6px 10px; margin-bottom: 6px; }
+.vt-spin { display: inline-block; width: .8em; height: .8em; margin-left: 6px; vertical-align: -1px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.15); border-top-color: var(--vt-accent); animation: vt-spin .8s linear infinite; }
+@keyframes vt-spin { to { transform: rotate(360deg); } }
+@keyframes vt-blink { 50% { opacity: .35; } }
+/* the bubble around a transcript is the transcript itself */
+#lancerShell .tx-md:has(> .vt) { padding: 0; background: none; }
