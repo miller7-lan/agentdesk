@@ -5,7 +5,7 @@ const { parseActivity } = require('../orchestrator/activity');
 const log = (...events) => events.map((event) => 'stdout ' + (typeof event === 'string' ? event : JSON.stringify(event))).join('\n');
 
 test('codex events become thinking, commands with output, file changes and the reply, updated in place', () => {
-  const { items } = parseActivity('codex', log(
+  const { items: all } = parseActivity('codex', log(
     { type: 'thread.started', thread_id: 't1' },
     { type: 'item.completed', item: { id: 'a', type: 'reasoning', text: 'Look at the auth client first.' } },
     { type: 'item.started', item: { id: 'b', type: 'command_execution', command: 'npm test', status: 'in_progress' } },
@@ -14,20 +14,22 @@ test('codex events become thinking, commands with output, file changes and the r
     { type: 'item.completed', item: { id: 'd', type: 'agent_message', text: 'Added a timeout.' } },
     { type: 'turn.completed', usage: { input_tokens: 1 } },
   ) + '\nstderr some warning');
-  assert.deepEqual(items.filter((item) => !['session', 'turn'].includes(item.kind)).map((item) => item.kind), ['thinking', 'command', 'edit', 'message']);
+  const items = all.filter((item) => !['session', 'turn'].includes(item.kind));
+  assert.deepEqual(items.map((item) => item.kind), ['thinking', 'command', 'edit', 'message']);
   assert.equal(items[1].output, '42 passed');
   assert.equal(items[1].exitCode, 0);
   assert.equal(items[2].files[0].path, 'src/auth/client.js');
 });
 
 test('claude tool calls are paired with their results; Bash is a command and Edit a file change', () => {
-  const { items } = parseActivity('claude', log(
+  const { items: all } = parseActivity('claude', log(
     { type: 'assistant', message: { content: [{ type: 'thinking', thinking: 'Plan the change.' }, { type: 'tool_use', id: 'u1', name: 'Bash', input: { command: 'ls src' } }] } },
     { type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'u1', content: [{ type: 'text', text: 'auth\nui' }] }] } },
     { type: 'assistant', message: { content: [{ type: 'tool_use', id: 'u2', name: 'Edit', input: { file_path: 'src/a.js' } }, { type: 'text', text: 'Done.' }] } },
     { type: 'result', result: 'Done.', is_error: false },
   ));
-  assert.deepEqual(items.filter((item) => !['session', 'turn'].includes(item.kind)).map((item) => item.kind), ['thinking', 'command', 'edit', 'message']);
+  const items = all.filter((item) => !['session', 'turn'].includes(item.kind));
+  assert.deepEqual(items.map((item) => item.kind), ['thinking', 'command', 'edit', 'message']);
   assert.equal(items[1].command, 'ls src');
   assert.equal(items[1].output, 'auth\nui');
   assert.equal(items[1].status, 'completed');
@@ -59,7 +61,7 @@ test('gemini deltas join into one reply; unknown CLIs and plain text still show 
 });
 
 test('antigravity step updates show commands with output, file edits and the streamed reply', () => {
-  const { items } = parseActivity('antigravity', log(
+  const { items: all } = parseActivity('antigravity', log(
     { event: 'init', conversation_id: 'c1', init: { tools: ['run_command'] } },
     { event: 'step_update', step_update: { conversation_id: 'c1', step_index: 0, state: 'DONE', step_type: 'user_input' } },
     { event: 'step_update', step_update: { conversation_id: 'c1', step_index: 1, state: 'DONE', step_type: 'agent_response', usage: { thinking_tokens: 12 } } },
@@ -77,7 +79,8 @@ test('antigravity step updates show commands with output, file edits and the str
     { event: 'step_update', step_update: { conversation_id: 'c1', step_index: 4, state: 'DONE', step_type: 'agent_response', text_delta: '' } },
     { event: 'result', result: { status: 'SUCCESS', response: 'Top-level entries.' } },
   ));
-  assert.deepEqual(items.filter((item) => !['session', 'turn'].includes(item.kind)).map((item) => item.kind), ['command', 'edit', 'command', 'message']);
+  const items = all.filter((item) => !['session', 'turn'].includes(item.kind));
+  assert.deepEqual(items.map((item) => item.kind), ['command', 'edit', 'command', 'message']);
   assert.equal(items[0].command, 'ls -1A');
   assert.equal(items[0].status, 'completed');
   assert.equal(items[0].exitCode, 0);
