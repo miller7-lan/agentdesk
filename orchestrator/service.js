@@ -126,9 +126,9 @@ function providerSettings(settings, name, home) {
     existing.mcpServers ||= {};
     // The MCP server enforces per-step write permission; the client list must include the write tools or a
     // member can see the Desktop but never change it. Existing installs are migrated, not only fresh ones.
-    const tools = ['windows_list_locations', 'windows_list_directory', 'windows_stat_file',
-      'windows_search_files', 'windows_grep_files', 'windows_glob_files', 'windows_grep_context', 'windows_read_file_chunk',
-      'windows_write_file', 'windows_edit_file', 'windows_read_files_batch', 'windows_write_files_batch', 'windows_make_directory', 'windows_move_path', 'windows_delete_path'];
+    // Every tool the server knows: which of them a step sees is decided per step by the server's scope (toolsFor).
+    // A shorter list here silently took away local_shell_run (2026-12-03: host-fix could not run anything on the Mac).
+    const tools = require('./mcp').toolNames;
     const server = existing.mcpServers.agentdesk_windows;
     const before = JSON.stringify(server?.enabledTools);
     if (!server) {
