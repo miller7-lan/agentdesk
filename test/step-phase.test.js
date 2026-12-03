@@ -44,3 +44,12 @@ test('a running step says whether it starts, thinks, waits for the model, runs a
   step.guidance = [{ from: 'auto', text: '（主控）…', at: new Date(Date.now() + 60000).toISOString() }];   // after the log's last write
   assert.equal(phase().phase, 'woken');
 });
+
+test('status leaves out the kept copy of steps so a long task still fits one frame', () => {
+  const store = new Store(':memory:');
+  try {
+    const scheduler = new Scheduler({ config: { stateDir: os.tmpdir(), workspaces: {}, adapters: {} }, store, files: {}, adapter: async () => ({ output: '' }) });
+    scheduler.tasks.set('k', { id: 'k', state: 'planning', steps: [], keptSteps: [{ id: 'a', output: 'x'.repeat(1000) }] });
+    assert.equal(scheduler.status('k').keptSteps, undefined);
+  } finally { store.close(); }
+});

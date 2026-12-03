@@ -1255,7 +1255,9 @@ event(task, state, detail) {
   fullStatus(id, after) {
     const task = this.tasks.get(id);
     if (!task) throw new Error('unknown_task');
-    const { steps, prompt, groupPlan, ...summary } = task;
+    // keptSteps is the server's own copy of the work kept across a re-plan (whole outputs): the app never reads it,
+    // and on task 2a45dd0c (33 steps) it alone was 82 KB and pushed every status past the frame (response_too_large).
+    const { steps, prompt, groupPlan, keptSteps, ...summary } = task;
     return {
       ...summary, route: this.bridgeRoute(task.workspace),
       ...(groupPlan && { plan: {
