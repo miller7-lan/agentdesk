@@ -146,8 +146,18 @@ class GroupLocal {
       await fs.chmod(directory, 0o700).catch(() => {});
       try {
         // The copy must be the project the group planned on (its snapshot), or nothing is done in it.
-        const { head, version } = await this.h.projectSnapshot(directory, signal);
-        if (head !== body.base || (body.snapshotVersion !== undefined && version !== body.snapshotVersion)) throw new Error('plan_workspace_changed');
+        // A start snapshot (GROUP-SSH-BRANCHES §3.1) is its own commit beside the branch, made by the app from the
+        // project as it was: the copy is put on that commit (ignored files such as node_modules stay). Comparing
+        // the project's HEAD with it could never match (2026-12-03: every writer of 607235fe got plan_workspace_changed).
+        const start = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(String(body.base)) && body.snapshotVersion === 'start:' + body.base;
+        if (start) {
+          if ((await this.h.git(directory, ['cat-file', '-e', body.base + '^{commit}'], signal)).code !== 0) throw new Error('local_copy_unavailable:start_snapshot_missing');
+          await git(['checkout', '-q', '-f', '--detach', body.base]);
+          await git(['clean', '-fdq']);
+        } else {
+          const { head, version } = await this.h.projectSnapshot(directory, signal);
+          if (head !== body.base || (body.snapshotVersion !== undefined && version !== body.snapshotVersion)) throw new Error('plan_workspace_changed');
+        }
         await git(['add', '-A']);
         await git(['-c', 'user.name=AgentDesk', '-c', 'user.email=agentdesk@example.invalid', 'commit', '-q', '--no-verify', '--no-gpg-sign', '--allow-empty', '-m', 'AgentDesk snapshot']);
         const pristine = (await git(['rev-parse', 'HEAD'])).stdout.trim();

@@ -193,6 +193,28 @@ test('Bridge: any command in the live project, the writer\'s local copy, its dif
   assert.equal(fs.existsSync(copy), false);
 });
 
+test('Bridge: a writer\'s local copy is put on the task\'s start snapshot, a commit beside the branch', async (t) => {
+  const { root, copies, call } = project(t);
+  // The app's start snapshot: the project as it was (with its untracked file), committed off the branch.
+  const index = path.join(root, '.git', 'start-index');
+  const env = { ...process.env, GIT_INDEX_FILE: index };
+  const run = (...args) => require('node:child_process').execFileSync('git', args, { cwd: root, env, encoding: 'utf8' }).trim();
+  run('read-tree', 'HEAD');
+  run('add', '-A');
+  const tree = run('write-tree');
+  const start = run('-c', 'user.name=t', '-c', 'user.email=t@x', 'commit-tree', tree, '-p', 'HEAD', '-m', 'start');
+  run('update-ref', 'refs/agentdesk/start/t1', start);
+  fs.rmSync(index, { force: true });
+  fs.writeFileSync(path.join(root, 'a.txt'), 'changed later\n');            // the project moved on since
+  const synced = await call('command.execute', { operation: 'copy_sync', stepId: 'impl', base: start, snapshotVersion: 'start:' + start });
+  assert.equal(synced.created, true);
+  const copy = path.join(copies, 't1', 'impl');
+  assert.equal(readText(path.join(copy, 'a.txt')), 'one\n', 'the snapshot, not the later change');
+  assert.equal(readText(path.join(copy, 'u.txt')), 'untracked\n', 'files that were untracked at the start come along');
+  assert.ok(fs.existsSync(path.join(copy, 'node_modules', 'dep', 'index.js')), 'ignored files stay');
+  await assert.rejects(call('command.execute', { operation: 'copy_sync', stepId: 'other', base: 'f'.repeat(40), snapshotVersion: 'start:' + 'f'.repeat(40) }), /start_snapshot_missing/);
+});
+
 test('Bridge: environment fix with its previous content kept, undo, N2 refusals, and outside-project backups (R1)', async (t) => {
   const { base, root, ops, call } = project(t);
   const signal = new AbortController().signal;
