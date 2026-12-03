@@ -760,3 +760,24 @@ test('a failed step goes straight to the next model, which continues from its wo
   assert.equal(step.role, 'codex');
   assert.equal(step.handoverFrom.error.includes('cli_exit_1'), true);
 });
+
+test('a planned step the lead calls accept-2 runs like any other step, and the step after it too', { timeout: 10000 }, async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const ran = [];
+  const scheduler = schedulerFor(dir, mirror, async ({ name, prompt }) => {
+    const id = /check the result/.test(prompt) ? 'accept-2' : /publish it/.test(prompt) ? 'push-2' : /look around/.test(prompt) ? 'look' : null;
+    if (id) ran.push(id);
+    return { output: 'done' };
+  }, { acceptance: { mode: 'off' } });
+  t.after(() => scheduler.store.close());
+  const task = scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'look' });
+  task.base = head;
+  task.planRaw = JSON.stringify([
+    { id: 'look', capability: 'scout', prompt: 'look around', dependsOn: [] },
+    { id: 'accept-2', capability: 'scout', prompt: 'check the result', dependsOn: ['look'] },
+    { id: 'push-2', capability: 'scout', prompt: 'publish it', dependsOn: ['accept-2'] },
+  ]);
+  await scheduler.run(task, new AbortController().signal);
+  assert.equal(task.state, 'completed', String(task.detail));
+  assert.deepEqual(ran, ['look', 'accept-2', 'push-2']);
+});

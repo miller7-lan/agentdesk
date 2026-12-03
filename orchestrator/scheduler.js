@@ -3659,8 +3659,10 @@ event(task, state, detail) {
       dependsOn: (step.dependsOn || []).map((id) => renamed.get(id) || id) }))];
   }
 
+  // The lead's own acceptance rounds (finalize adds them with usesBrief). A planned step the lead happened to call
+  // accept-2 is an ordinary step (2026-12-03: it was skipped, so push-2 after it never became ready: dependency_failed).
   isAcceptStep(step) {
-    return /^accept-\d+$/.test(step.id);
+    return /^accept-\d+$/.test(step.id) && step.usesBrief === true && step.capability === 'accept';
   }
 
   acceptanceRequired(task) {
