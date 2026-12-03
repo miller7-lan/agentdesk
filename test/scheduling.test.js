@@ -364,6 +364,38 @@ test('a CLI print timeout continues the same session and records the continuatio
   delete scheduler.config.cliTimeoutMs;
 });
 
+// 2026-12-03: fix-final ran commands only in its local copy, was cut off by the print deadline and waited for a person.
+test('a print timeout after commands only in the local copy continues; after a command in the live project it waits for a person', async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const store = new Store(':memory:');
+  t.after(() => store.close());
+  const config = { stateDir: dir, quota: false, acceptance: { mode: 'off' }, adapters: adapters('codex', 'claude', 'grok'),
+    workspaces: { mac: { repository: mirror } } };
+  for (const [where, expected] of [[true, 'completed'], [false, 'failed']]) {
+    let scheduler;
+    let calls = 0;
+    const adapter = async ({ onSession }) => {
+      calls += 1;
+      onSession('session-1');
+      if (calls === 1) {
+        scheduler.noteLocalAct({ taskId: id, stepId: 'edit', localCopy: where }, { operation: 'shell' });
+        throw new Error('cli_print_timeout: print timeout after 10m0s with the turn still in progress; the response is partial');
+      }
+      return { output: 'done' };
+    };
+    scheduler = new Scheduler({ config, store, files: { endpoint: {} }, adapter });
+    const id = randomUUID();
+    await fs.mkdir(path.join(dir, 'logs', id), { recursive: true });
+    const step = { id: 'edit', role: 'codex', capability: 'implement', write: true, localTools: 'commands', state: 'queued', attempts: 0, dependsOn: [], prompt: 'edit' };
+    const task = { id, workspace: 'mac', owner: 'local', mode: 'normal', base: head, snapshot: { base: head }, steps: [step] };
+    scheduler.tasks.set(id, task);
+    await scheduler.runStep(task, step, mirror, path.join(dir, 'worktrees', id), new AbortController().signal).catch(() => {});
+    assert.equal(step.state, expected, where ? 'copy only' : 'live project');
+    if (!where) assert.equal(step.error, 'local_operation_unknown');
+    else assert.equal(step.continuations, 1);
+  }
+});
+
 test('an unresolved bridge write failure keeps the step from claiming completion', async (t) => {
   const { dir, head, mirror } = await repository(t);
   const store = new Store(':memory:');

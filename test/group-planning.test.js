@@ -534,3 +534,39 @@ test('the earlier try told to the lead says where it failed: VPS2 errors and pla
   // A step that failed is the member's problem, not a VPS2 system error.
   assert.equal(attempt('spawn git ENOENT', [{ id: 's', role: 'codex', state: 'failed', error: 'x' }]).where, undefined);
 });
+
+test('restart queues again a step that acted on the computer only in its own local copy; anything else stays for verification', async (t) => {
+  const { scheduler, task, head } = setup(t, []);
+  task.state = 'running';
+  task.snapshot = { base: head };
+  task.steps = [
+    { id: 'copy', role: 'codex', capability: 'implement', write: true, localTools: 'commands', state: 'running', localActs: ['copy'], dependsOn: [] },
+    { id: 'nothing', role: 'grok', capability: 'implement', write: true, localTools: 'commands', state: 'running', localActs: [], dependsOn: [] },
+  ];
+  scheduler.store.put('tasks', task.id, task);
+  let restored = new Scheduler({ config: scheduler.config, store: scheduler.store, files: scheduler.files }).tasks.get(task.id);
+  assert.equal(restored.state, 'queued');
+  assert.deepEqual(restored.steps.map((step) => step.state), ['queued', 'queued']);
+
+  task.state = 'running';
+  task.steps = [{ id: 'live', role: 'codex', capability: 'implement', write: true, localTools: 'commands', state: 'running', localActs: ['copy', 'live'], dependsOn: [] }];
+  scheduler.store.put('tasks', task.id, task);
+  restored = new Scheduler({ config: scheduler.config, store: scheduler.store, files: scheduler.files }).tasks.get(task.id);
+  assert.equal(restored.state, 'needs_review');
+  assert.equal(restored.steps[0].error, 'local_operation_unknown');
+});
+
+test('noteLocalAct: a command in the copy, in the live project, and changes; reads are not noted', (t) => {
+  const { scheduler, task } = setup(t, []);
+  task.steps = [{ id: 's', role: 'codex', capability: 'implement', state: 'running', localActs: [] }];
+  scheduler.tasks.set(task.id, task);
+  const scope = { taskId: task.id, stepId: 's', localCopy: true };
+  scheduler.noteLocalAct(scope, { operation: 'read' });
+  scheduler.noteLocalAct(scope, { operation: 'desktop', tool: 'desktop_screenshot' });
+  scheduler.noteLocalAct(scope, { operation: 'shell' });
+  scheduler.noteLocalAct(scope, { operation: 'shell' });
+  assert.deepEqual(task.steps[0].localActs, ['copy']);
+  scheduler.noteLocalAct({ ...scope, localCopy: false }, { operation: 'shell' });
+  scheduler.noteLocalAct(scope, { operation: 'write' });
+  assert.deepEqual(task.steps[0].localActs, ['copy', 'live', 'change']);
+});

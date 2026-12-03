@@ -191,3 +191,66 @@ test('a step starts as soon as its own dependencies are done, not after the whol
   assert.ok(order.indexOf('start:next') < order.indexOf('end:slow'), order.join(','));
   assert.equal(task.detail, 'merge_ready', task.detail);
 });
+
+test('a member that reports partial stops the steps that build on it; a partial step nothing waits on stays done', { skip: process.platform === 'win32' }, async (t) => {
+  const partial = (text) => text + '\n```agentdesk-report\n{"goal":"写","result":"partial","summary":"只做了一半","changes":[],"needsYou":""}\n```';
+  const { task } = await setup(t, chained, async ({ cwd, prompt, readonly }) => {
+    if (readonly) return { output: 'done' };
+    if (/CORE:/.test(prompt)) { fs.writeFileSync(path.join(cwd, 'core.txt'), 'half\n'); return { output: partial('核心写了一半') }; }
+    return { output: 'done' };
+  });
+  const core = task.steps.find((step) => step.id === 'core');
+  assert.notEqual(core.state, 'completed');
+  assert.match(String(core.error || task.lastStepFailure?.[0]?.error || ''), /member_reported_partial: 只做了一半/);
+  assert.ok(!core.handovers, 'not handed over to another model');
+  assert.notEqual(task.steps.find((step) => step.id === 'ui').state, 'completed');
+
+  const { task: alone } = await setup(t, twoWriters, async ({ cwd, prompt }) => {
+    if (/TITLE:/.test(prompt)) { fs.writeFileSync(path.join(cwd, 'title.txt'), 'x\n'); return { output: partial('写了一半') }; }
+    fs.writeFileSync(path.join(cwd, 'footer.txt'), 'f\n');
+    return { output: 'done' };
+  });
+  const title = alone.steps.find((step) => step.id === 'title');
+  assert.equal(title.state, 'completed');
+  assert.equal(title.report.result, 'partial');
+});
+
+test('a writer two hops down the chain still starts from the first writer\'s work', { skip: process.platform === 'win32' }, async (t) => {
+  const three = { summary: '三步', steps: [
+    { id: 'a', capability: 'implement', role: 'codex', prompt: 'A: write a.txt', dependsOn: [] },
+    { id: 'b', capability: 'implement', role: 'grok', prompt: 'B: write b.txt', dependsOn: ['a'] },
+    { id: 'c', capability: 'implement', role: 'codex', prompt: 'C: read both', dependsOn: ['b'] },
+  ] };
+  let seen = null;
+  const { task } = await setup(t, three, async ({ cwd, prompt }) => {
+    if (/A:/.test(prompt)) fs.writeFileSync(path.join(cwd, 'a.txt'), 'a\n');
+    else if (/B:/.test(prompt)) fs.writeFileSync(path.join(cwd, 'b.txt'), 'b\n');
+    else { seen = ['a.txt', 'b.txt'].filter((name) => fs.existsSync(path.join(cwd, name))); fs.writeFileSync(path.join(cwd, 'c.txt'), 'c\n'); }
+    return { output: 'done' };
+  });
+  assert.deepEqual(seen, ['a.txt', 'b.txt']);
+  const c = task.steps.find((step) => step.id === 'c');
+  assert.deepEqual(c.builtOn, ['b']);
+  assert.deepEqual([...c.paths].sort(), ['a.txt', 'b.txt', 'c.txt']);
+});
+
+test('earlier writers whose patches clash: the next writer fails with upstream_patch_failed and does not run', { skip: process.platform === 'win32' }, async (t) => {
+  const clash = { summary: '两人改同一行', steps: [
+    { id: 'x', capability: 'implement', role: 'codex', prompt: 'X: title x', dependsOn: [] },
+    { id: 'y', capability: 'implement', role: 'grok', prompt: 'Y: title y', dependsOn: [] },
+    { id: 'z', capability: 'implement', role: 'codex', prompt: 'Z: build on both', dependsOn: ['x', 'y'] },
+  ] };
+  let zRan = false;
+  const { task } = await setup(t, clash, async ({ cwd, prompt, readonly }) => {
+    if (readonly) return { output: 'done' };
+    if (/X:/.test(prompt)) fs.writeFileSync(path.join(cwd, 'app.txt'), 'title: x\nbody\n');
+    else if (/Y:/.test(prompt)) fs.writeFileSync(path.join(cwd, 'app.txt'), 'title: y\nbody\n');
+    else zRan = true;
+    return { output: 'done' };
+  });
+  const z = task.steps.find((step) => step.id === 'z');
+  assert.equal(zRan, false, 'the member never ran on a tree missing an earlier writer\'s work');
+  assert.notEqual(z.state, 'completed');
+  assert.match(String(z.error || task.lastStepFailure?.map((item) => item.error).join(' ') || ''), /upstream_patch_failed:/);
+  assert.ok(!z.handovers, 'a clash is not handed to another model');
+});

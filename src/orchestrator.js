@@ -693,7 +693,7 @@ window.__groupReady = (async () => {
     if (switched) return `${memberName(switched[2])} 卡住了，先换模型重试：${switched[3] === 'default' ? '默认模型' : switched[3]} → ${switched[4]}。`;
     const stalled = /^([\w-]+):stalled:(\w+):(\d+)$/.exec(detail || '');
     if (stalled) return `${memberName(stalled[2])} 超过 ${stalled[3]} 分钟没有任何输出，已自动停止；先换模型重试，再不行交给组长。`;
-    if (/:stopped_by_person$/.test(detail || '')) return '你停止了这一步，交给组长重新安排。';
+    if (/:stopped_by_person$/.test(detail || '')) return '你停止了这一步，等你决定交给谁接手，或者不再做。';
     if (/:steered$/.test(detail || '')) return '你在成员的单聊里给了指导，它正按你的话继续。';
     if (/:revised_out$/.test(detail || '')) return '有一步按你的新方向停下了。';
     if (/^mirror_synced:/.test(detail || '')) return '你本机有 VPS2 还没有的提交，已经自动同步过去（只传缺的部分），不用手动推送。';

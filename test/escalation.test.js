@@ -831,3 +831,39 @@ test('a planned acceptance that says pass lets the step after it run', { timeout
   await scheduler.run(task, new AbortController().signal);
   assert.deepEqual(ran, ['accept-3', 'push-3']);
 });
+
+// 2026-12-03: push-2 was stopped by the person and the automatic handover started it again on the next model.
+test('a step the person stops waits for the person; it is not handed to the next model', { timeout: 10000 }, async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const started = Promise.withResolvers();
+  const calls = [];
+  const scheduler = schedulerFor(dir, mirror, async ({ name, prompt, signal }) => {
+    calls.push(name);
+    if (/look around/.test(prompt)) await waitForStop(signal, started);
+    return { output: 'done' };
+  }, { acceptance: { mode: 'off' }, handoverLimit: 3 });
+  t.after(() => scheduler.store.close());
+  const task = failingScoutTask(scheduler, head, [{ id: 'after', capability: 'scout', prompt: 'then this', dependsOn: ['look'] }]);
+  const run = scheduler.run(task, new AbortController().signal);
+  await started.promise;
+  scheduler.stopStep(task, 'look');
+  await run;
+  const look = task.steps.find((step) => step.id === 'look');
+  assert.equal(look.state, 'waiting_choice');
+  assert.match(look.choice.error, /stopped_by_person/);
+  assert.ok(!look.handovers, 'not handed over');
+  assert.equal(calls.length, 1, calls.join(','));
+  assert.equal(task.state, 'awaiting_approval');
+  assert.equal(task.steps.find((step) => step.id === 'after').state, 'queued');
+
+  // A step between members (queued, nothing running it) is stopped the same way.
+  const other = failingScoutTask(scheduler, head);
+  scheduler.running.set(other.id, new AbortController());
+  other.steps = [{ id: 'look', role: 'gemini', capability: 'scout', prompt: 'look around', dependsOn: [], state: 'queued', attempts: 1,
+    history: [{ role: 'codex', model: 'm' }] }];
+  other.state = 'running';
+  scheduler.stopStep(other, 'look');
+  assert.equal(other.steps[0].state, 'waiting_choice');
+  assert.deepEqual(other.steps[0].choice.tried, ['codex/m']);
+  assert.throws(() => scheduler.stopStep(other, 'look'), /step_not_running/);
+});

@@ -13,7 +13,7 @@ const { Scheduler } = require('../orchestrator/scheduler');
 const LINE = 'stdout ' + JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c', step_index: 34, state: 'ACTIVE',
   step_type: 'tool', tool_name: 'run_command', tool_info: { name: 'run_command', parameters: { CommandLine: 'node -e "hang()"' } } } }) + '\n';
 
-function setup(t, busy) {
+function setup(t, busy, line = LINE) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'stuck-'));
   const store = new Store(':memory:');
   const scheduler = new Scheduler({ config: { stateDir: dir, workspaces: {}, adapters: { antigravity: { bin: 'agy', env: {} } } },
@@ -26,7 +26,7 @@ function setup(t, busy) {
   scheduler.tasks.set(task.id, task);
   fs.mkdirSync(path.join(dir, 'logs', task.id), { recursive: true });
   const log = path.join(dir, 'logs', task.id, step.id + '.log');
-  fs.writeFileSync(log, LINE);
+  fs.writeFileSync(log, line);
   const old = (Date.now() - 10 * 60_000) / 1000;
   fs.utimesSync(log, old, old);
   (scheduler.stepPids = new Map()).set('task-1:impl', child.pid);
@@ -58,4 +58,39 @@ test('a busy command is left alone, and a step is woken at most three times', as
   assert.equal(controller.signal.aborted, false);
   step.autoWakes = 3;
   assert.equal(scheduler.wakeStuckCommand(task, step, controller, now + 120_000), false);
+});
+
+// A command on the person's Mac runs there (a dmg build for minutes): the CLI here is idle and its log quiet meanwhile.
+const REMOTE = 'stdout ' + JSON.stringify({ event: 'step_update', step_update: { conversation_id: 'c', step_index: 9, state: 'ACTIVE',
+  step_type: 'tool', tool_name: 'call_mcp_tool', tool_info: { name: 'call_mcp_tool', parameters: { ServerName: 'agentdesk_windows',
+    ToolName: 'local_shell_run', Arguments: JSON.stringify({ script: 'npm run dist:mac', timeout_ms: 900000 }) } } } }) + '\n';
+
+test('a command running on the person\'s computer is not woken for idle CPU here, and not stalled before the Bridge\'s limit', async (t) => {
+  const { scheduler, task, step, controller } = setup(t, false, REMOTE);
+  const now = Date.now();
+  scheduler.wakeStuckCommand(task, step, controller, now);
+  await settle(300);
+  assert.equal(scheduler.wakeStuckCommand(task, step, controller, now + 60_000), false);
+  assert.equal(controller.signal.aborted, false);
+
+  // The log was last written 10 minutes ago: past the 10-minute stall time, inside the 17 minutes a Mac command may take.
+  scheduler.stepControllers = new Map([['task-1:impl', controller]]);
+  scheduler.config.stuckCommandMs = 0;
+  scheduler.watchStalls();
+  assert.equal(controller.signal.aborted, false);
+  const log = path.join(scheduler.config.stateDir, 'logs', 'task-1', 'impl.log');
+  const older = (Date.now() - 18 * 60_000) / 1000;
+  fs.utimesSync(log, older, older);
+  step.startedAt = new Date(Date.now() - 20 * 60_000).toISOString();
+  scheduler.watchStalls();
+  assert.match(String(controller.signal.reason?.message), /^cli_stalled/);
+});
+
+test('a command running here with no result is still stalled at the member\'s stall time', (t) => {
+  const { scheduler, task, step, controller } = setup(t, false);
+  scheduler.stepControllers = new Map([['task-1:impl', controller]]);
+  scheduler.config.stuckCommandMs = 0;
+  step.startedAt = new Date(Date.now() - 20 * 60_000).toISOString();
+  scheduler.watchStalls();
+  assert.match(String(controller.signal.reason?.message), /^cli_stalled/);
 });

@@ -324,6 +324,7 @@ function start(config) {
         const scope = capabilities.get(frame.capability);
         if (!scope) throw new Error('mcp_permission_denied');
         scope.recordMcp?.();
+        scheduler.noteLocalAct?.(scope, frame);
         const route = scheduler.bridgeRoute(scope.workspace);
         let value;
         if (frame.operation === 'desktop' || frame.operation === 'desktop_image') {
