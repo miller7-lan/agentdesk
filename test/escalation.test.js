@@ -809,3 +809,25 @@ test('a planned acceptance that says rework stops the steps after it', { timeout
   assert.match(accept.error, /^verdict_stops_plan: accept-2 rework — not on the branch yet/);
   assert.equal(task.steps.find((step) => step.id === 'push-2').state === 'completed', false);
 });
+
+test('a planned acceptance that says pass lets the step after it run', { timeout: 10000 }, async (t) => {
+  const { dir, head, mirror } = await repository(t);
+  const ran = [];
+  const scheduler = schedulerFor(dir, mirror, async ({ name, prompt }) => {
+    if (/publish it/.test(prompt)) ran.push('push-3');
+    if (name === 'claude' && /check the result/.test(prompt)) {
+      ran.push('accept-3');
+      return { output: '```json\n' + JSON.stringify({ verdict: 'pass', summary: 'all checked', findings: [] }) + '\n```' };
+    }
+    return { output: 'done' };
+  }, { acceptance: { mode: 'off' } });
+  t.after(() => scheduler.store.close());
+  const task = scheduler.submit(randomUUID(), { workspace: 'mac', prompt: 'ship' });
+  task.base = head;
+  task.planRaw = JSON.stringify([
+    { id: 'accept-3', role: 'claude', capability: 'accept', prompt: 'check the result', dependsOn: [] },
+    { id: 'push-3', capability: 'scout', prompt: 'publish it', dependsOn: ['accept-3'] },
+  ]);
+  await scheduler.run(task, new AbortController().signal);
+  assert.deepEqual(ran, ['accept-3', 'push-3']);
+});

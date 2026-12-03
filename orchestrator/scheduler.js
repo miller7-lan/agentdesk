@@ -4030,7 +4030,7 @@ event(task, state, detail) {
         // A review's rework goes on to the fix step the plan has for it; an acceptance nothing waits on keeps its
         // rework rounds (finalize).
         if (verdict && !this.isAcceptStep(step) && task.steps.some((item) => item.dependsOn?.includes(step.id)) &&
-            ((step.capability === 'accept' && verdict.verdict !== 'accept') || (step.capability === 'review' && verdict.verdict === 'blocked'))) {
+            ((step.capability === 'accept' && !['accept', 'pass'].includes(verdict.verdict)) || (step.capability === 'review' && verdict.verdict === 'blocked'))) {
           throw new Error('verdict_stops_plan: ' + step.id + ' ' + verdict.verdict + (verdict.summary ? ' — ' + clip(verdict.summary, 600) : ''));
         }
         if (readonlyStep) {
