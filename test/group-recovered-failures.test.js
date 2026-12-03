@@ -64,7 +64,7 @@ test('0.8.19: GitTree nodes — hand-overs come from the latest step, reassignme
   const { f, label } = fixture();
   const hands = f.events.filter((event) => event.kind === 'handoff').map((event) => [label.get(event.reference), event.targetActor]);
   // Codex ran out of quota: the line goes from its reassignment to Grok, which starts on its own lane.
-  assert.ok(hands.some(([from, to]) => /^改派 → grok/.test(from) && to === 'grok'), JSON.stringify(hands));
+  assert.ok(hands.some(([from, to]) => /^codex 额度用尽 · 改派 → grok/.test(from) && to === 'grok'), JSON.stringify(hands));
   assert.ok(f.events.some((event) => event.lane === 'ai:grok' && event.kind === 'start' && /接手执行 · 改代码 · 清理/.test(event.label)));
   // Before each acceptance the line comes from the step just before (复核, then 返工), not from 扫描 at the top.
   const toLead = hands.filter(([, to]) => to === 'lead').map(([from]) => from);

@@ -82,7 +82,7 @@
       else if ((m = /^test_failed:(\d+)$/.exec(detail))) add({ at, kind: 'test', role: 'local', label: '测试失败 #' + m[1], fail: true });
       else if ((m = /^reassign_started:([\w-]+):(\d+)\/(\d+)$/.exec(detail))) add({ at, kind: 'retry', role: 'claude', label: `组长诊断 ${m[2]}/${m[3]}`, sub: m[1] });
       else if (detail === 'triage_started') add({ at, kind: 'retry', role: 'claude', label: '交给组长诊断' });
-      else if ((m = /:reassigned(?:_by_lead)?:(\w+)(?:\/[^>]*)?->(\w+)/.exec(detail))) add({ at, kind: 'switch', role: m[2], label: '改派 → ' + memberName(m[2]), sub: memberName(m[1]) + ' 让出' });
+      else if ((m = /:reassigned(?:_by_lead)?:(\w+)(?:\/[^>]*)?->(\w+)(?::(\w+))?/.exec(detail))) add({ at, kind: 'switch', role: m[2], label: ({ quota: memberName(m[1]) + ' 额度用尽 · ', auth: memberName(m[1]) + ' 登录失效 · ', busy: memberName(m[1]) + ' 正忙 · ' }[m[3]] || '') + '改派 → ' + memberName(m[2]), sub: memberName(m[1]) + ' 让出' });
       else if ((m = /^acceptance_verdict:(\w+)$/.exec(detail))) add({ at, kind: 'checkpoint', role: 'claude', label: ['accept', 'pass'].includes(m[1]) ? '验收通过' : m[1] === 'accept_with_risk' ? '带风险通过' : '验收要求返工', fail: !['accept', 'pass', 'accept_with_risk'].includes(m[1]) });
       else if (detail === 'patch_started') add({ at, kind: 'merge', role: 'local', label: '应用到本机' });
       else if (step && detail === step.id + ':computer_offline') add({ at, kind: 'wait', role: who, label: '电脑离线 · 暂停', sub: (what || '步骤') + ' 等电脑连上', step: step.id });
@@ -350,7 +350,14 @@
       return after && allSteps.some((other) => other.id === after) ? [after] : [];
     };
 
-    // Plan milestones stay in the lead's lane and always start the graph.
+    // Plan milestones stay in the lead's lane and always start the graph. When the plan came out later than the
+    // lead started, the start gets its own node, so what the person said meanwhile (an answer, a correction) sits
+    // between the two in time order instead of before all of the lead's work (screenshot 2026-12-03 08.42.00).
+    const firstPlanning = events.find((event) => String(event.detail || '') === 'planning_started');
+    const startedAt = firstPlanning ? time(firstPlanning.time) : 0;
+    if (startedAt && planAt > startedAt + 1000 && (plan || ['planning', 'awaiting_details', 'awaiting_approval'].includes(task.state))) {
+      add({ role: 'claude', kind: 'start', label: '组长开始规划', at: startedAt, model: task.leadModel || '最新 Opus', state: 'completed' });
+    }
     if (plan || ['planning', 'awaiting_details', 'awaiting_approval'].includes(task.state)) {
       add({ role: 'claude', kind: 'checkpoint', label: '组长规划', at: planAt, model: task.leadModel || '最新 Opus',
         detail: plan ? '第 ' + (plan.revision || task.plan?.approved || 1) + ' 版方案' : '制定方案',
@@ -463,7 +470,10 @@
         role = reassigned[1]; model = call?.model || plannedById.get(step.id)?.model || '';
         // Handed to another member (quota, busy): 交接, not 重试 — the step goes on elsewhere with its progress.
         kind = reassigned[3] === 'auth' ? 'error' : 'handoff';
-        label = '改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
+        // The reason is in the title, not only in the details (screenshot 2026-12-03 09.07.01: 「改派 → Antigravity」
+        // did not say that Codex had run out of quota).
+        const why = { quota: '额度用尽', auth: '登录失效', busy: '正忙' }[reassigned[3]];
+        label = (memberName?.(reassigned[1]) || reassigned[1]) + ' ' + why + ' · 改派 → ' + (memberName?.(reassigned[2]) || reassigned[2]);
         summary = { quota: '原成员额度用尽', auth: '原成员登录或授权失败', busy: '原成员正忙' }[reassigned[3]];
         const handoff = (step.handoffs || []).find((item) => item.from === reassigned[1] && item.to === reassigned[2]);
         const handedFiles = handoff && (handoff.files?.length || handoff.fileCount || 0);

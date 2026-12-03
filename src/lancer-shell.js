@@ -26,6 +26,9 @@
   const ICON = { you: 'you', lead: 'claude', claude: 'claude', codex: 'codex', grok: 'grok', antigravity: 'gemini', gemini: 'gemini', local: 'you' };
   // lanes.js node kinds → Lancer glyphs. A kind missing here was drawn as a plain commit dot, so 改派 (handoff), 换模型
   // (switch) and the lead's passing acceptance (done) never showed as what they were.
+  const NOT_STARTED = new Set(['queued', 'pending', 'proposed']);
+  // Steps that have not started have no time yet: they go after everything that has, in plan order, with no clock.
+  const NOT_YET = 4e15;
   const KIND = { checkpoint: 'checkpoint', start: 'start', commit: 'commit', review: 'review', rework: 'rework', merge: 'merge', error: 'error', retry: 'retry',
     wait: 'wait', test: 'test', done: 'done', handoff: 'handoff', switch: 'switch', artifact: 'artifact', fork: 'fork' };
   const CODE = /^[a-z][a-z0-9_]*(?::[\w./-]+)*$/;
@@ -43,7 +46,7 @@
   const short = (text, n) => { const value = String(text || '').replace(/\s+/g, ' ').trim(); return value.length > n ? value.slice(0, n) + '…' : value; };
   const dispatchStepKey = (item) => item.taskId + ':' + item.stepId;
   const actorOf = (role) => (role === 'claude' ? 'lead' : role || 'lead');
-  const clockText = (at) => (at > 1e12 ? new Date(at).toTimeString().slice(0, 8) : '');
+  const clockText = (at) => (at > 1e12 && at < NOT_YET ? new Date(at).toTimeString().slice(0, 8) : '');
   // Members' reports are Markdown written on VPS2: links point into VPS2's working trees (file:///var/lib/agentdesk-
   // orchestrator/worktrees/<task>/<step>/path#L9) and bold markers show as asterisks here. Keep the words and the path
   // inside the project.
@@ -168,7 +171,7 @@
       if (task.prompt) details[task.id + ':start'] = [{ id: task.id + ':ask-detail', kind: 'think', label: '你的需求', duration: '', detail: typed(task.prompt) }];
       let lastEvent = task.id + ':start', lastPlan = lastEvent;
       const byStep = new Map(), lastFailure = new Map(), lastAttempt = new Map(), lastStart = new Set();
-      const ordered = [...model.nodes, ...(model.checks || [])].map((node, row) => ({ node, row, at: time(node.at) }));
+      const ordered = [...model.nodes, ...(model.checks || [])].map((node, row) => ({ node, row, at: NOT_STARTED.has(node.state) ? NOT_YET + row : time(node.at) }));
       ordered.sort((a, b) => (a.at || Infinity) - (b.at || Infinity) || a.row - b.row);
       for (const { node, row, at: stamp } of ordered) {
         if (node.label === '组长答复' && !node.stepId) continue; // The full answer below supplies its event and message.
@@ -192,10 +195,12 @@
         }
         const summary = [node.meta, short(words(node.summary), 220)].filter(Boolean).join(' · ');
         const retryTarget = node.kind === 'retry' && lastFailure.get(stepKey);
+        // Not started yet (排队/待定): drawn faded, with no line to it (2026-12-03 08.37.08).
+        const pending = NOT_STARTED.has(node.state);
         add({ id, kind: KIND[node.kind] || 'commit', actor, label: [node.label, words(node.detail)].filter(Boolean).join(' · '), summary: summary || node.state || '',
           running: node.state === 'running', fail: Boolean(node.fail), unverified: node.state === 'replaced', hash: stepKey || '', at,
           evidenceModel: node.model || undefined, evidenceTimestamp: clockText(at) || undefined,
-          ...(origin && { reference: origin.id }), ...(retryTarget && { retryTarget }), ...(node.switchTo && { switchTo: node.switchTo }) });
+          ...(pending && { pending: true }), ...(origin && !pending && { reference: origin.id }), ...(retryTarget && { retryTarget }), ...(node.switchTo && { switchTo: node.switchTo }) });
         const lane = stat(actor);
         if (node.stepId && actor !== 'you') lane.steps += 1;
         if (node.state === 'running') lane.running = true;
@@ -303,8 +308,10 @@
       for (const item of dispatchItems) {
         const id = dispatchStepKey(item), snap = item.snap || {};
         const event = events.find((entry) => dispatchEventIds.has(entry.id) && entry.id.startsWith(item.taskId + ':') && entry.hash === item.stepId);
-        const at = event?.time || 0;
-        const timestampLabel = clocks.get(event?.id) || clockText(time(item.at));
+        const at = event?.time ?? (NOT_STARTED.has(snap.state) ? 1e6 : 0);
+        // Each dispatch at its own step's time: a step that has not started yet says so instead of showing the
+        // task's creation time (all briefs read 08:02:29, screenshot 2026-12-03 08.23.11).
+        const timestampLabel = NOT_STARTED.has(snap.state) ? '未开始' : clocks.get(event?.id) || clockText(time(snap.startedAt)) || clockText(time(item.at));
         if (snap.brief) messages[lane].push({ id: id + ':assigned', kind: 'assistant', actor: 'lead', time: at - 0.2, timestampLabel, text: '**组长派遣**\n\n' + window.AgentDeskLanes.reworkBrief(snap.brief) });
         for (const [i, guide] of (snap.guidance || []).entries()) {
           messages[lane].push({ id: id + ':guidance:' + i, kind: 'user', time: at - 0.1, timestampLabel: clockText(time(guide.at || guide.time)) || timestampLabel, text: guide.text });

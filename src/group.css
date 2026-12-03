@@ -1210,3 +1210,23 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 @media (prefers-reduced-motion: reduce) {
   #lancerShell .lancer-process .nd[data-running="true"]::after { animation: none; background: none; border: 1.5px solid var(--lc); }
 }
+
+/* 未开始 on the 多任务线 tree: queued steps are faded and colourless, with no line to them (lancer-shell.js pending). */
+#lancerShell .lancer-process .nd[data-pending="true"] > * { opacity: .38; filter: grayscale(.85); }
+#lancerShell .lancer-process .nd[data-pending="true"]::before {
+  content: ''; position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px;
+  border-radius: 50%; border: 1px dashed color-mix(in srgb, var(--lc) 55%, transparent); pointer-events: none;
+}
+
+/* A node that appears or starts pops in with a glow (orchestrator.js markBorn). */
+#lancerShell .lancer-process .nd[data-born] > * { animation: lane-node-born .75s cubic-bezier(.2, 1.5, .4, 1); }
+#lancerShell .lancer-process .nd[data-born] { z-index: 6; }
+@keyframes lane-node-born {
+  0% { transform: scale(.2); opacity: 0; filter: drop-shadow(0 0 0 transparent); }
+  55% { transform: scale(1.35); opacity: 1; filter: drop-shadow(0 0 8px var(--lc)); }
+  100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+}
+
+/* 未开始 rows in the conversation: faded, so queued steps never read as done (bundle-patches.mjs data-pending). */
+#lancerShell .lancer-process .process-stage__head[data-pending="true"] { opacity: .5; }
+#lancerShell .lancer-process .process-stage__head[data-pending="true"] .process-stage__title { font-style: italic; }

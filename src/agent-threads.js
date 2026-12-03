@@ -279,7 +279,7 @@ window.__agentThreadsReady = (async () => {
         brief: step.brief, output: step.output, error: step.error, files: step.paths?.length || 0,
         verdict: step.verdict?.summary, taskState: task.state, detail: String(task.detail || '').split(':')[0],
         replacedByStep: replacement?.id, replacedByModel: replacement ? modelName(replacement.model) : '',
-        guidance: step.guidance || [], outcome: taskOutcome(task), report: step.report || null,
+        guidance: step.guidance || [], outcome: taskOutcome(task), report: step.report || null, startedAt: step.startedAt || null,
       };
       if (JSON.stringify(snap) !== JSON.stringify(item.snap)) {
         item.snap = snap;

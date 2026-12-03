@@ -62,6 +62,17 @@ export const PATCHES = [
   // 进行中 (0.10.x): the tree drew a running member's node like any finished one (screenshot 2026-12-03 08.19.04);
   // only the conversation head knew it was running. The node gets data-running, which group.css rings with a spin.
   ['"data-tree-anchor":w.id,"data-delivery-state"', '"data-running":w.running&&!w.fail?"true":void 0,"data-tree-anchor":w.id,"data-delivery-state"'],
+  // 未开始 (0.10.x): a member's rail ran down to its queued steps as if they were done, and they looked like any
+  // other node (screenshot 2026-12-03 08.37.08). The rail stops at the last started node; queued nodes (pending,
+  // set by lancer-shell.js, which also gives them no reference line) get data-pending, faded in group.css.
+  ['let G=Math.min(A.time,v.at(-1).time)', 'let G=Math.min(A.time,(v.filter(x=>!x.pending).at(-1)??b).time)'],
+  ['"data-unverified":w.unverified||void 0,title:w.artifacts', '"data-unverified":w.unverified||void 0,"data-pending":w.pending?"true":void 0,title:w.artifacts'],
+  // 未开始 in the conversation (2026-12-03 09.08.13): a queued step's row looked finished and a queued acceptance read
+  // 「审查通过」(its kind's name). It reads 「未开始 · …」 with 「排队中」, the hollow pending glyph, and data-pending (group.css).
+  ['"data-running":!!(e.running&&!e.fail&&e.kind!=="error"),"data-ev":e.id,', '"data-running":!!(e.running&&!e.fail&&e.kind!=="error"),"data-pending":e.pending?"true":void 0,"data-ev":e.id,'],
+  ['children:a?(0,J.jsx)(Pa,{event:e,confirmed:t.time>=e.time+(e.waitDuration??0)}):(0,J.jsx)("span",{className:"gg pending-glyph"})', 'children:a&&!e.pending?(0,J.jsx)(Pa,{event:e,confirmed:t.time>=e.time+(e.waitDuration??0)}):(0,J.jsx)("span",{className:"gg pending-glyph"})'],
+  ['className:"ti process-stage__title",children:a?B:', 'className:"ti process-stage__title",children:e.pending?`未开始 · ${e.label}`:a?B:'],
+  ['(0,J.jsx)("span",{className:"mt",children:a?e.artifactPath', '(0,J.jsx)("span",{className:"mt",children:e.pending?"排队中":a?e.artifactPath'],
 ];
 
 export function patchBundle(file) {

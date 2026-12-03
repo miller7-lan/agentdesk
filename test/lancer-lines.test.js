@@ -148,6 +148,19 @@ test('a dispatch keeps its live log when the group list refresh brings steps wit
   assert.ok(!live(other), 'a conversation of another model does not take it');
 });
 
+test('queued steps are marked pending and get no line on the tree (2026-12-03 08.37.08)', () => {
+  const { toFixture, groupModel } = load();
+  const task = { id: 'qc', prompt: '改造', state: 'running', steps: [
+    { id: 'import', role: 'codex', capability: 'implement', state: 'completed' },
+    { id: 'core', role: 'codex', capability: 'implement', state: 'queued', dependsOn: ['import'] },
+  ] };
+  const f = toFixture({ projectName: 'p', tasks: [task], memberName: (id) => id, groupModel });
+  const core = f.events.find((e) => e.id === 'qc:core');
+  assert.equal(core.pending, true);
+  assert.equal(core.reference, undefined);
+  assert.ok(!f.events.find((e) => e.id === 'qc:import').pending);
+});
+
 test('0.9.3: a task line shows its newest real request; 继续 keeps the title; long tasks get room in the tree', () => {
   const { toFixture } = load();
   const tasks = [

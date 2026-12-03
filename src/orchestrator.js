@@ -1960,7 +1960,7 @@ window.__groupReady = (async () => {
       describe: textOf,
       groupModel: (task) => window.AgentDeskLanes.groupModel(task, laneHelpers),
       selected: group.selected,
-      sessionKey: dispatch ? 'dispatch:' + dispatch.id : 'group:' + group.id,
+      sessionKey: (lancerSession = dispatch ? 'dispatch:' + dispatch.id : 'group:' + group.id),
       nav: lancerNav({ project: projectIdOf(group.id), group: group.id, chat: dispatch?.id }),
       activities: Object.fromEntries(dispatch ? dispatch.items.filter((item) => item.activity && item.snap?.state !== 'switched')
         .map((item) => [item.taskId + ':' + item.stepId, item.activity])
@@ -1985,6 +1985,61 @@ window.__groupReady = (async () => {
     });
   }
 
+
+  // A click on a tree node scrolls the conversation to that node's row and joins them with a lasting guide line
+  // (light.js), as the earlier group view did; clicking the same node again clears it. The Lancer surface only
+  // highlighted the row, so the connection was lost (2026-12-03).
+  function lancerGuide(id) {
+    const node = `#lancerShell .nd[data-event-id="${CSS.escape(id)}"]`;
+    const row = `#lancerShell [data-scroll-target="${CSS.escape(id)}"]`;
+    const light = window.AgentDeskLight;
+    if (light?.hasGuide?.(node, row)) { light.clearGuides(); return; }
+    // twice: the row may only appear after the task line switched and the surface re-rendered
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const target = document.querySelector(row);
+      const from = document.querySelector(node);
+      if (!target || !from) { light?.clearGuides?.(); return; }
+      target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      setTimeout(() => {
+        const colour = getComputedStyle(from).getPropertyValue('--lc').trim() || light?.colour?.('lead');
+        light?.arrive?.(document.querySelector(node) || from);
+        light?.guide?.(node, row, colour);
+      }, 380);
+    }));
+  }
+
+  // A node that appears, or a queued node whose step starts, pops in once (2026-12-03: the plan's steps are all on
+  // the tree from the start as queued nodes, so Lancer never saw a new node and nothing moved when work began).
+  // The nodes already there when a conversation opens do not animate.
+  let lancerSession = '';
+  const bornSeen = new Map();   // session key -> ids of started nodes already shown
+  let bornQueued = false;
+  function markBorn() {
+    bornQueued = false;
+    const nodes = document.querySelectorAll('#lancerShell .process-tree-space .nd[data-event-id]:not([data-pending])');
+    if (!lancerSession || !nodes.length) return;
+    const first = !bornSeen.has(lancerSession);
+    const seen = bornSeen.get(lancerSession) || new Set();
+    bornSeen.set(lancerSession, seen);
+    // a node shown as queued again (a step sent back) pops in again when it restarts
+    for (const node of document.querySelectorAll('#lancerShell .process-tree-space .nd[data-event-id][data-pending]')) seen.delete(node.dataset.eventId);
+    for (const node of nodes) {
+      const id = node.dataset.eventId;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (first || matchMedia('(prefers-reduced-motion: reduce)').matches) continue;
+      node.setAttribute('data-born', '');
+      setTimeout(() => node.removeAttribute('data-born'), 1200);
+    }
+  }
+  new MutationObserver(() => { if (!bornQueued) { bornQueued = true; requestAnimationFrame(markBorn); } })
+    .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-pending', 'data-event-id'] });
+
+  // Lancer handles a node click itself (it calls onSelectEvent only in its one-row layout), so listen here.
+  document.addEventListener('click', (event) => {
+    const node = event.target.closest?.('#lancerShell .process-tree-space .nd[data-event-id]');
+    if (node) lancerGuide(node.dataset.eventId);
+  });
 
   function render() {
     drawRoutes();
