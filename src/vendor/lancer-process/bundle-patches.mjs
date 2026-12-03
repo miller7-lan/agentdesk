@@ -59,6 +59,9 @@ export const PATCHES = [
     'case"switch":return A.actor?(0,yA.jsx)("span",{className:"gw",children:(0,yA.jsx)(nn,{actor:A.switchTo??A.actor})}):(0,yA.jsx)("span",{className:"gw gw-swap",children:(0,yA.jsx)("svg",{viewBox:"0 0 14 14",width:"14",height:"14",children:(0,yA.jsx)("path",{d:"M2.5 5 H11 M8.5 2.5 L11 5 L8.5 7.5 M11.5 9 H3 M5.5 6.5 L3 9 L5.5 11.5",fill:"none",stroke:"var(--lc, currentColor)",strokeWidth:"1.5",strokeLinecap:"round",strokeLinejoin:"round"})})})'],
   // The legend draws every glyph as if Grok made it (actor:"grok"); 模型切换 shows a member, so it gets none there.
   ['(Pa,{event:{kind:e==="test-fail"?"test":e,actor:"grok",', '(Pa,{event:{kind:e==="test-fail"?"test":e,actor:e==="switch"?"":"grok",'],
+  // 进行中 (0.10.x): the tree drew a running member's node like any finished one (screenshot 2026-12-03 08.19.04);
+  // only the conversation head knew it was running. The node gets data-running, which group.css rings with a spin.
+  ['"data-tree-anchor":w.id,"data-delivery-state"', '"data-running":w.running&&!w.fail?"true":void 0,"data-tree-anchor":w.id,"data-delivery-state"'],
 ];
 
 export function patchBundle(file) {
