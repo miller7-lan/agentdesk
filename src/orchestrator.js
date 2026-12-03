@@ -758,6 +758,29 @@ window.__groupReady = (async () => {
     return seconds < 60 ? seconds + ' 秒' : seconds < 3600 ? Math.round(seconds / 60) + ' 分钟' : (seconds / 3600).toFixed(1) + ' 小时';
   };
   const whyNot = { auth: '需要登录', quota: '额度不够', cooling: '冷却中', busy: '正忙', unconfigured: '未配置' };
+  // What a running step is waiting on, from the server's phase (scheduler.stepPhase), so a slow model, a hung command
+  // and a CLI that is still starting read differently (2026-12-03: 「看不出是指令延迟还是 AI 启动」).
+  // Plain text: callers escape it.
+  function phaseText(step) {
+    const since = step.phaseSince ? ago(step.phaseSince) : '';
+    const secs = step.phaseSince ? (Date.now() - Date.parse(step.phaseSince)) / 1000 : 0;
+    const what = step.current?.text ? '「' + String(step.current.text).slice(0, 80) + '」' : '';
+    switch (step.phase) {
+      case 'starting': return `AI 启动中${since ? '（' + since + '，还没有输出）' : ''}`;
+      case 'thinking': return `在思考${since ? '（' + since + '）' : ''}`;
+      case 'replying': return '在写回复';
+      case 'waiting_model': return `等模型响应${since ? '（' + since + '）' : ''}${secs > 60 ? '，模型响应慢' : ''}`;
+      case 'command': return `命令运行中 ${what}${since ? '（' + since + '' : '（'}${step.busy === true ? '，进程在工作' : step.busy === false ? '，进程空闲' : ''}）` +
+        (step.busy === false && secs > 60 ? '，可能卡住：3 分钟没结果主控会结束它并唤醒 AI' : '');
+      case 'tool': return `调用工具 ${what}${since ? '（' + since + '）' : ''}`;
+      case 'background': return `命令转到后台，AI 在等它结束${since ? '（' + since + '）' : ''}`;
+      case 'retrying': return `模型连接出错，重试第 ${(step.current?.attempt ?? '?')}/${(step.current?.max ?? '?')} 次${step.current?.reason ? '（' + String(step.current.reason).slice(0, 60) + '）' : ''}`;
+      case 'woken': return `命令卡住，已被主控唤醒（${since}前），正在接着做`;
+      case 'finishing': return '收尾中';
+      default: return '';
+    }
+  }
+  window.AgentDeskPhaseText = phaseText;
   function liveLine(task) {
     const live = task.live;
     if (!live || task.redacted) return '';
@@ -767,7 +790,8 @@ window.__groupReady = (async () => {
       if (step.state === 'running') {
         const quiet = step.lastOutputAt ? (Date.now() - Date.parse(step.lastOutputAt)) / 60000 : null;
         const stalled = quiet !== null ? quiet >= STALL_MINUTES : step.startedAt && (Date.now() - Date.parse(step.startedAt)) / 60000 >= STALL_MINUTES;
-        lines.push(`<li class="${stalled ? 'stalled' : ''}"><b>${esc(who)}</b> 正在执行${step.startedAt ? '，已 ' + ago(step.startedAt) : ''}；${step.lastOutputAt ? '最后一次输出在 ' + ago(step.lastOutputAt) + '前' : '还没有任何输出'}${stalled ? '。<em>超过 ' + STALL_MINUTES + ' 分钟没有动静，可能卡住了</em>；10 分钟没有任何输出时主控会自动停掉它，先换模型重试，再不行交给组长' : ''}
+        const phase = phaseText(step);
+        lines.push(`<li class="${stalled ? 'stalled' : ''}"><b>${esc(who)}</b> 正在执行${step.startedAt ? '，已 ' + ago(step.startedAt) : ''}；${phase ? esc(phase) + '；' : ''}${step.lastOutputAt ? '最后一次输出在 ' + ago(step.lastOutputAt) + '前' : '还没有任何输出'}${stalled ? '。<em>超过 ' + STALL_MINUTES + ' 分钟没有动静，可能卡住了</em>；10 分钟没有任何输出时主控会自动停掉它，先换模型重试，再不行交给组长' : ''}
           <button type="button" class="task-text-link" data-stop-step="${esc(task.id)}" data-step="${esc(step.id)}" title="停掉这一步，交给组长换成员或换模型重新安排；任务本身继续">停止这一步</button></li>`);
       } else if (step.state === 'waiting_member') {
         const holder = step.holder;
@@ -890,7 +914,8 @@ window.__groupReady = (async () => {
     const running = active ? (task.live?.steps || []).filter((step) => step.state === 'running') : [];
     if (running.length) return running.map((step) => {
       const plan = task.steps?.find((item) => item.id === step.id);
-      return `${who(step.role)} 正在${capName(plan || step)}` + (step.startedAt ? `（已 ${ago(step.startedAt)}` + (step.lastOutputAt ? `，最近输出 ${ago(step.lastOutputAt)}前）` : '）') : '');
+      const phase = phaseText(step);
+      return `${who(step.role)} 正在${capName(plan || step)}` + (step.startedAt ? `（已 ${ago(step.startedAt)}）` : '') + (phase ? ' · ' + phase : step.lastOutputAt ? ` · 最近输出 ${ago(step.lastOutputAt)}前` : '');
     }).join('；');
     if (detail === 'waiting_computer') return '暂停中：要在你电脑上做的操作没法执行，等你的电脑连上就接着刚才的对话做，不会重新开始';
     if (/^executor_waiting:/.test(detail)) return textOf(detail);

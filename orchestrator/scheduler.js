@@ -18,7 +18,7 @@ const { quotaStatus } = require('./quotas');
 const { teamAdapter } = require('./team');
 const { cleanup, retention, historyCandidates, referencedIds, archiveHistory, auditLine } = require('./cleanup');
 const { taskPatch, taskOutput, MAX_PATCH } = require('./task-output');
-const { stepActivity, commandProgress, parseActivity } = require('./activity');
+const { stepActivity, commandProgress, parseActivity, grokUpdates, grokSessionFiles } = require('./activity');
 const { buildHandoff, readLogTail } = require('./step-handoff');
 const { hostResources } = require('./host-resources');
 const { buildAcceptanceBrief, buildTriageBrief, buildLeadBrief, compactProject, clip } = require('./summary');
@@ -1286,9 +1286,8 @@ event(task, state, detail) {
     for (const step of task.steps || []) {
       // A step is marked running before it gets its member's CLI; until then it is waiting for that member.
       if (step.state === 'running' && holds(step)) {
-        let lastOutputAt;
-        try { lastOutputAt = fs.statSync(path.join(this.config.stateDir, 'logs', task.id, step.id + '.log')).mtime.toISOString(); } catch { /* no output yet */ }
-        steps.push({ id: step.id, role: step.role, state: 'running', startedAt: step.startedAt, lastOutputAt });
+        const phase = this.stepPhase(task, step);
+        steps.push({ id: step.id, role: step.role, state: 'running', startedAt: step.startedAt, lastOutputAt: phase.lastOutputAt, ...phase.live });
       } else if (['queued', 'running'].includes(step.state) && (this.cliBusy.get(step.role) || 0) >= (this.config.cliConcurrency?.[step.role] ?? 1)) {
         const holder = (this.cliHolders?.get(step.role) || [])[0];
         const other = holder && this.tasks.get(holder.taskId);
@@ -1303,6 +1302,78 @@ event(task, state, detail) {
       .map((role) => [role, { reason: this.router.unavailableReason(role, waitingFor),
         until: this.router.status().blocked[role]?.until }])) : undefined;
     return { at: new Date(this.now()).toISOString(), steps, ...(waitingFor && { waitingFor, reasons, notBefore: task.notBefore ? new Date(task.notBefore).toISOString() : undefined }) };
+  }
+
+  // What a running step is doing now, so the person can tell a slow model from a hung command (2026-12-03: 「看不出是
+  // 指令延迟还是 AI 启动」): starting (no output yet), thinking, replying, waiting for the model after a tool, running a
+  // command or tool (with whether its processes use CPU), waiting for a background command, retrying a failed model
+  // call, or just woken by the lead. Since when, from the moment this changed. Cached per log size, so a status read
+  // every few seconds does not parse the log again.
+  stepPhase(task, step) {
+    const fs = require('node:fs');
+    const key = task.id + ':' + step.id;
+    const cache = this.phaseCache ||= new Map();
+    let file = path.join(this.config.stateDir, 'logs', task.id, step.id + '.log');
+    if (step.role === 'grok') file = grokSessionFiles(this.config.stateDir, task, step).at(-1) || file;
+    let stat;
+    try { stat = fs.statSync(file); } catch { /* no output yet */ }
+    const sig = stat ? stat.size + ':' + stat.mtimeMs : 'none';
+    const previous = cache.get(key);
+    let entry = previous;
+    if (!previous || previous.sig !== sig) {
+      let last; let stderr = '';
+      if (stat) {
+        try {
+          const length = Math.min(stat.size, 512 * 1024);
+          const buffer = Buffer.alloc(length);
+          const fd = fs.openSync(file, 'r');
+          try { fs.readSync(fd, buffer, 0, length, stat.size - length); } finally { fs.closeSync(fd); }
+          let text = buffer.toString('utf8');
+          if (stat.size > length) text = text.slice(text.indexOf('\n') + 1);
+          const items = step.role === 'grok' && file.endsWith('updates.jsonl') ? grokUpdates(text).items : parseActivity(step.role, text).items;
+          last = [...items].reverse().find((item) => !['session', 'plan'].includes(item.kind));
+          stderr = text.split('\n').reverse().find((line) => line.startsWith('stderr ')) || '';
+          // only stderr after the last stdout line tells the current state
+          const tail = text.slice(text.lastIndexOf('\nstdout ') + 1);
+          if (!tail.includes(stderr)) stderr = '';
+        } catch { /* unreadable: no phase */ }
+      }
+      let phase = 'starting'; let current;
+      if (last) {
+        if (/waiting up to .* for \d+ background task/i.test(stderr) || (last.kind === 'background' && last.status === 'running')) phase = 'background';
+        else if (last.kind === 'retry') { phase = 'retrying'; current = { attempt: last.attempt, max: last.max, reason: clip(last.reason || '', 120) }; }
+        else if (['command', 'tool', 'search', 'edit'].includes(last.kind) && last.status === 'running') {
+          phase = last.kind === 'command' ? 'command' : 'tool';
+          current = { text: clip(String(last.command || last.text || [last.tool || last.name, last.input].filter(Boolean).join(' ') ||
+            (last.files || []).map((item) => item.path).join(', ')), 160) };
+        } else if (last.kind === 'thinking') phase = 'thinking';
+        else if (last.kind === 'message') phase = 'replying';
+        else if (last.kind === 'turn') phase = 'finishing';
+        else phase = 'waiting_model';
+      }
+      const changed = !previous || previous.phase !== phase || JSON.stringify(previous.current) !== JSON.stringify(current);
+      entry = { sig, phase, current, since: changed ? this.now() : previous.since, cpu: previous?.cpu, cpuAt: previous?.cpuAt,
+        lastOutputAt: stat ? new Date(stat.mtimeMs).toISOString() : undefined };
+      cache.set(key, entry);
+    }
+    // Whether the step's processes are working: CPU time over the last reads (null when it cannot be told).
+    const pid = this.stepPids?.get(key);
+    const cpu = pid ? processTreeCpu(pid) : null;
+    let busy;
+    if (cpu !== null && entry.cpu !== undefined && entry.cpu !== null && this.now() - entry.cpuAt >= 2000) {
+      busy = (cpu - entry.cpu) / ((this.now() - entry.cpuAt) / 1000) > 0.05;
+      entry.busy = busy;
+    }
+    if (cpu !== null && (entry.cpuAt === undefined || this.now() - entry.cpuAt >= 2000)) { entry.cpu = cpu; entry.cpuAt = this.now(); }
+    const woken = [...(step.guidance || [])].reverse().find((item) => item.from === 'auto');
+    const wokenAt = woken ? Date.parse(woken.at) : NaN;
+    const live = { phase: Number.isFinite(wokenAt) && wokenAt > (stat?.mtimeMs || 0) ? 'woken' : entry.phase,
+      phaseSince: new Date(Number.isFinite(wokenAt) && wokenAt > (stat?.mtimeMs || 0) ? wokenAt : entry.since).toISOString(),
+      ...(entry.current && { current: entry.current }),
+      ...(typeof entry.busy === 'boolean' && { busy: entry.busy }),
+      ...(step.autoWakes && { autoWakes: step.autoWakes }) };
+    if (!entry.since || Date.parse(step.startedAt || '') > entry.since) live.phaseSince = step.startedAt;
+    return { lastOutputAt: entry.lastOutputAt, live };
   }
 
   updatePlan(task, { operation, revision, reply }) {
@@ -2589,6 +2660,7 @@ event(task, state, detail) {
       this.stepControllers?.delete(stepKey);
       this.stepPids?.delete(stepKey);
       this.cpuSamples?.delete(stepKey);
+      this.phaseCache?.delete(stepKey);
       release();
       if (call) {
         call.endedAt = new Date(this.now()).toISOString();

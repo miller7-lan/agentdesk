@@ -280,6 +280,8 @@ window.__agentThreadsReady = (async () => {
         verdict: step.verdict?.summary, taskState: task.state, detail: String(task.detail || '').split(':')[0],
         replacedByStep: replacement?.id, replacedByModel: replacement ? modelName(replacement.model) : '',
         guidance: step.guidance || [], outcome: taskOutcome(task), report: step.report || null, startedAt: step.startedAt || null,
+        // what the step is waiting on right now (scheduler.stepPhase), for the line above the composer
+        live: (task.live?.steps || []).find((entry) => entry.id === step.id && entry.state === 'running') || null,
       };
       if (JSON.stringify(snap) !== JSON.stringify(item.snap)) {
         item.snap = snap;
@@ -606,8 +608,11 @@ window.__agentThreadsReady = (async () => {
     $('#sendBtn').disabled = dispatched && !target;
     $('.composer[data-direct]')?.classList.toggle('composer-locked', dispatched && !target);
     if (dispatched) {
+      const running = target && [...s.items].reverse().find((it) => it.t === 'dispatch-step' && it.snap?.live);
+      const phase = running && window.AgentDeskPhaseText ? window.AgentDeskPhaseText(running.snap.live) : '';
       $('#threadBannerText').textContent = target
-        ? `组长在群聊派给 ${P.names[s.provider]} 的工作。可以在下面给它指导方向，它会按你的话接着做，完成后结果回到群聊。`
+        ? (phase ? `${P.names[s.provider]}：${phase}。可以在下面给它指导方向。`
+          : `组长在群聊派给 ${P.names[s.provider]} 的工作。可以在下面给它指导方向，它会按你的话接着做，完成后结果回到群聊。`)
         : `组长在群聊派给 ${P.names[s.provider]} 的工作已结束，总结在最后一条记录下面。`;
       $('#threadBannerNew').textContent = `新建 ${P.names[s.provider]} 单聊`;
       $('#input').placeholder = target ? `告诉 ${P.names[s.provider]} 该往哪个方向做（它会停下当前这一轮，带着你的话继续）…`
