@@ -18,7 +18,7 @@ const { quotaStatus } = require('./quotas');
 const { teamAdapter } = require('./team');
 const { cleanup, retention, historyCandidates, referencedIds, archiveHistory, auditLine } = require('./cleanup');
 const { taskPatch, taskOutput, MAX_PATCH } = require('./task-output');
-const { stepActivity, commandProgress } = require('./activity');
+const { stepActivity, commandProgress, parseActivity } = require('./activity');
 const { buildHandoff, readLogTail } = require('./step-handoff');
 const { hostResources } = require('./host-resources');
 const { buildAcceptanceBrief, buildTriageBrief, buildLeadBrief, compactProject, clip } = require('./summary');
@@ -68,6 +68,8 @@ const MEMBER_REPORT = '\nEnd your reply with a report block for the person, writ
   '```agentdesk-report\n{"goal":"what this step was for, one sentence","result":"done|partial|failed","summary":"the outcome in one or two sentences, with the key numbers",' +
   '"changes":["each file or folder you changed, created or deleted, and what happened to it"],"needsYou":"what the person must do now, or empty"}\n```\n' +
   'Use ~ for the home folder. No step ids, tool names or internal codes in it.';
+// Members' commands have no time limit of their own; one that never exits holds the step (2026-12-03).
+const COMMAND_RULE = '\nRun any command that might not exit by itself (a server, a socket or network check, a watcher, anything waiting for input) with a time limit such as `timeout 120 …`, or in the background with its output to a log file. A command that shows no result for 3 minutes while idle is ended by the lead.';
 const REPORT_BLOCK = /```agentdesk-report[ \t]*\r?\n([\s\S]*?)```/g;
 // The last report block in a reply, checked field by field; the reply without the block. A missing or broken block
 // leaves the reply as it was and no report.
@@ -387,6 +389,38 @@ function leadChainOf(self, task) {
     for (const entry of self.orderEntries(task, capability)) roles.add(entry.role);
   }
   return [...roles];
+}
+
+// CPU seconds used so far by a process and all its descendants (Linux /proc), or null where that cannot be read.
+// The CLI runs in a sandbox that starts its own session, so the tree is followed by parent, not by process group.
+function processTreeCpu(root) {
+  const fs = require('node:fs');
+  let entries;
+  try { entries = fs.readdirSync('/proc'); } catch { return null; }
+  const children = new Map();
+  const ticks = new Map();
+  for (const name of entries) {
+    if (!/^\d+$/.test(name)) continue;
+    let stat;
+    try { stat = fs.readFileSync('/proc/' + name + '/stat', 'utf8'); } catch { continue; }
+    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const pid = Number(name);
+    const parent = Number(fields[1]);
+    ticks.set(pid, Number(fields[11]) + Number(fields[12]));
+    if (!children.has(parent)) children.set(parent, []);
+    children.get(parent).push(pid);
+  }
+  if (!ticks.has(root)) return null;
+  let total = 0;
+  const queue = [root];
+  for (const seen = new Set(); queue.length;) {
+    const pid = queue.pop();
+    if (seen.has(pid)) continue;
+    seen.add(pid);
+    total += ticks.get(pid) || 0;
+    queue.push(...(children.get(pid) || []));
+  }
+  return total / 100;   // USER_HZ
 }
 
 // The completed writers a writer step builds on: every writer it depends on, directly or through other steps,
@@ -1796,6 +1830,7 @@ event(task, state, detail) {
       const task = this.tasks.get(taskId);
       const step = task?.steps?.find((item) => item.id === stepId);
       if (!step || step.state !== 'running' || controller.signal.aborted) continue;
+      if (this.wakeStuckCommand(task, step, controller, now)) continue;
       const limit = this.config.adapters[step.role]?.stallTimeoutMs ?? this.config.stallTimeoutMs ?? 600_000;
       if (!limit) continue;
       let last = Date.parse(step.startedAt || '') || now;
@@ -1804,6 +1839,49 @@ event(task, state, detail) {
       this.save(task, task.state, `${stepId}:stalled:${step.role}:${Math.round(limit / 60000)}`);
       controller.abort(new Error(`cli_stalled: ${Math.round(limit / 60000)} 分钟没有任何输出`));
     }
+  }
+
+  // A command that gives no result for stuckCommandMs (3 minutes) while its processes sit idle is ended by the
+  // lead, and the member is woken in the same session to try another way (2026-12-03: Antigravity's node -e check
+  // waited 12 minutes on a socket that never connected). Busy commands (a build, a download) use CPU and are left
+  // alone; after three wakes the step is left to the stall limit and the lead.
+  wakeStuckCommand(task, step, controller, now) {
+    const limit = this.config.stuckCommandMs ?? 180_000;
+    if (!limit || (step.autoWakes || 0) >= 3) return false;
+    const key = task.id + ':' + step.id;
+    const fs = require('node:fs');
+    const logFile = path.join(this.config.stateDir, 'logs', task.id, step.id + '.log');
+    let mtime;
+    try { mtime = fs.statSync(logFile).mtimeMs; } catch { return false; }
+    const samples = this.cpuSamples ||= new Map();
+    const pid = this.stepPids?.get(key);
+    const cpu = pid ? processTreeCpu(pid) : null;
+    const previous = samples.get(key);
+    samples.set(key, { cpu, at: now, mtime });
+    if (now - mtime < limit || cpu === null || !previous || previous.mtime !== mtime || previous.cpu === null) return false;
+    // under half a second of CPU over the last minute or more: waiting, not working
+    if (now - previous.at < 50_000 || cpu - previous.cpu > 0.5) return false;
+    let last;
+    try {
+      const size = fs.statSync(logFile).size;
+      const length = Math.min(size, 512 * 1024);
+      const buffer = Buffer.alloc(length);
+      const fd = fs.openSync(logFile, 'r');
+      try { fs.readSync(fd, buffer, 0, length, size - length); } finally { fs.closeSync(fd); }
+      const text = buffer.toString('utf8');
+      last = parseActivity(step.role, size > length ? text.slice(text.indexOf('\n') + 1) : text).items.at(-1);
+    } catch { return false; }
+    if (!last || !['command', 'tool'].includes(last.kind) || last.status !== 'running') return false;
+    const what = clip(String(last.command || last.name || ''), 160);
+    const minutes = Math.round((now - mtime) / 60000);
+    step.autoWakes = (step.autoWakes || 0) + 1;
+    step.guidance = [...(step.guidance || []), { from: 'auto', at: new Date(now).toISOString(),
+      text: `（主控）上一条命令 \`${what}\` 已经 ${minutes} 分钟没有结果，进程也没有在运行，已被主控结束。它可能不会自己退出（起了服务器、在等输入或网络）。` +
+        '请判断原因，换一种方式；可能不退出的命令用 `timeout 120 …` 限时运行，长任务放到后台并写日志。然后继续完成这一步。' }].slice(-10);
+    samples.delete(key);
+    this.save(task, task.state, `${step.id}:auto_woken:${step.autoWakes}`);
+    controller.abort(new Error('steered'));
+    return true;
   }
 
   // After a stall: the same member with one of its other models, the default first, never one that already
@@ -2442,6 +2520,7 @@ event(task, state, detail) {
         readPaths: mount ? [mount.home] : [],
         // the project's live folder on the mount is hidden while the step works on the snapshot
         hidePaths: mount && task.snapshot && mount.project ? [mount.project] : [],
+        onSpawn: (pid) => { (this.stepPids ||= new Map()).set(task.id + ':' + step.id, pid); },
         onSession: (id) => {
           task.projectSessions ||= [];
           if (!task.projectSessions.some(entry => entry.role === step.role && entry.id === id)) task.projectSessions.push({ role: step.role, id });
@@ -2466,6 +2545,8 @@ event(task, state, detail) {
     } finally {
       mcp?.capabilities.delete(capability);
       this.stepControllers?.delete(stepKey);
+      this.stepPids?.delete(stepKey);
+      this.cpuSamples?.delete(stepKey);
       release();
       if (call) {
         call.endedAt = new Date(this.now()).toISOString();
@@ -3754,6 +3835,7 @@ event(task, state, detail) {
           prompt += `\nThis working tree already holds the uncommitted changes of ${step.builtOn.join(', ')}; build on them and do not redo them.`;
         }
         if (task.start && step.write) prompt += WRITER_BRIEF;
+        if (!LEAD_CAPABILITIES.has(step.capability)) prompt += COMMAND_RULE;
         if (!['plan', 'accept', 'triage', 'review'].includes(step.capability) && !step.usesBrief) prompt += MEMBER_REPORT;
         if (task.start && step.capability === 'review') prompt += REVIEW_BRIEF;
         if (step.usesBrief) {
@@ -3782,7 +3864,7 @@ event(task, state, detail) {
             '. Verify this against the current Worktree, then start with the listed files and unresolved failure.';
         }
         if (step.guidance?.length) prompt += '\n\nThe person gave this guidance in your conversation while you worked; follow it, it takes priority over the plan where they conflict:\n' +
-          step.guidance.map((item) => '- ' + item.text).join('\n');
+          step.guidance.map((item) => '- ' + (item.from === 'auto' ? '[from the lead, automatic] ' : '') + item.text).join('\n');
         if (step.capability === 'review') prompt += '\n\n' + REVIEW_INSTRUCTION;
         else if (step.capability === 'accept') prompt += '\n\n' + ACCEPTANCE_INSTRUCTION;
         else if (step.capability === 'triage') prompt += '\n\n' + TRIAGE_INSTRUCTION;

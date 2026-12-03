@@ -314,7 +314,14 @@
         const timestampLabel = NOT_STARTED.has(snap.state) ? '未开始' : clocks.get(event?.id) || clockText(time(snap.startedAt)) || clockText(time(item.at));
         if (snap.brief) messages[lane].push({ id: id + ':assigned', kind: 'assistant', actor: 'lead', time: at - 0.2, timestampLabel, text: '**组长派遣**\n\n' + window.AgentDeskLanes.reworkBrief(snap.brief) });
         for (const [i, guide] of (snap.guidance || []).entries()) {
-          messages[lane].push({ id: id + ':guidance:' + i, kind: 'user', time: at - 0.1, timestampLabel: clockText(time(guide.at || guide.time)) || timestampLabel, text: guide.text });
+          // At the time it was said (after the member's earlier work, not before its brief). The lead's automatic wake
+          // (a command that hung) reads as the lead's, not as the person's guidance.
+          const said = time(guide.at || guide.time);
+          const row = { id: id + ':guidance:' + i, time: Number.isFinite(said) && said > at ? said : at - 0.1,
+            timestampLabel: clockText(said) || timestampLabel };
+          messages[lane].push(guide.from === 'auto'
+            ? { ...row, kind: 'assistant', actor: 'lead', text: '**主控自动唤醒**\n\n' + String(guide.text).replace(/^（主控）/, '') }
+            : { ...row, kind: 'user', text: guide.text });
         }
         if (snap.state === 'switched') {
           messages[lane].push({ id: id + ':switched', kind: 'assistant', actor: dispatch.provider, time: at + 0.1, timestampLabel,

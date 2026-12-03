@@ -507,7 +507,9 @@ window.__agentThreadsReady = (async () => {
     const patches = snap.write && snap.detail === 'patches_ready' && !it.applied;
     const running = snap.state === 'running' && !taskEnded;
     const work = chatWork(it.activity, it.taskId + ':' + it.stepId, s, running, { taskId: it.taskId, stepId: it.stepId });
-    const guidance = (snap.guidance || []).map((item) => `<div class="msg-user"><span class="steer-tag">你的指导</span>${esc(item.text)}</div>`).join('');
+    const guidance = (snap.guidance || []).map((item) => item.from === 'auto'
+      ? `<div class="msg-user"><span class="steer-tag">主控自动唤醒</span>${esc(String(item.text).replace(/^（主控）/, ''))}</div>`
+      : `<div class="msg-user"><span class="steer-tag">你的指导</span>${esc(item.text)}</div>`).join('');
     // Laid out like the person's own single chats: the lead's assignment and the person's guidance are messages on
     // the right, the member's thinking, commands, files and replies flow below on the left, nothing folded. When
     // the step ends, a note says its result went back to the group.

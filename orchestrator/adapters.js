@@ -197,7 +197,7 @@ function errorDetail(text) {
     || '').replace(/\s+/g, ' ').slice(0, 300);
 }
 
-async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printTimeoutMs, signal, log, onSession, session, model, effort, mcp, attachmentDirectory, gitView, readPaths = [], hidePaths = [], history }) {
+async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printTimeoutMs, signal, log, onSession, onSpawn, session, model, effort, mcp, attachmentDirectory, gitView, readPaths = [], hidePaths = [], history }) {
   if (effort !== undefined && !effortsFor(name, config, model).includes(effort)) effort = undefined;   // never pass an unknown level
   if (signal.aborted) throw signal.reason;
   const provider = config.template
@@ -322,6 +322,7 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
   const child = spawn(launch.command, launch.args, {
     cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'],
   });
+  if (child.pid) try { onSpawn?.(child.pid); } catch {}
   const stream = createWriteStream(log, { flags: 'a', mode: 0o600 });
   stream.on('error', () => {});
   const secrets = Object.entries(config.env).filter(([key, value]) => /KEY|TOKEN|SECRET/i.test(key) && value)
