@@ -29,7 +29,6 @@ window.__agentThreadsReady = (async () => {
   // chats), so the model is part of the id.
   const modelKey = (model) => model ? '@' + String(model).replace(/[^\w.-]/g, '_') : '';
   const threadId = (group, role, model) => 'A:' + group + ':' + role + modelKey(model);
-  const taskThreadId = (group, role, taskId, model) => threadId(group, role, model) + ':' + taskId;
   const modelName = (model) => model ? (window.AgentDeskLanes?.modelShort?.(model) || model) : '';
   const projectOf = (group) => G.projectOf ? G.projectOf(group) : group;
   const threads = () => D.sessions.filter((s) => s.agentThread);
@@ -54,33 +53,12 @@ window.__agentThreadsReady = (async () => {
     return s;
   }
 
-  let migrated = false;
   for (const saved of (Array.isArray(store.get('agentThreads', [])) ? store.get('agentThreads', []) : []).slice(0, MAX_THREADS)) {
     if (!saved || typeof saved.project !== 'string' || !ROLES.has(saved.provider) || !A.proj(saved.project) ||
         D.sessions.some((s) => s.id === saved.id) || !Array.isArray(saved.items) || !ROLES.has(saved.provider)) continue;   // old lead threads are dropped
     const items = saved.items.filter((it) => it && ['user', 'provider-task', 'dispatch-step'].includes(it.t) &&
       !P.ownsTask({ id: it.taskId || it.task?.id }));
     if (!items.length) continue;
-    // Older versions kept one conversation per member for the whole group. Split those records by task, so a
-    // conversation still matches the work it belongs to after the upgrade.
-    if (/^A:[^:]+:[^:]+$/.test(saved.id)) {
-      const group = saved.group || saved.project;
-      const byTask = new Map();
-      for (const it of items) {
-        if (it.t !== 'dispatch-step' || !it.taskId) continue;
-        if (!byTask.has(it.taskId)) byTask.set(it.taskId, []);
-        byTask.get(it.taskId).push(it);
-      }
-      for (const [taskId, taskItems] of byTask) {
-        const id = taskThreadId(group, saved.provider, taskId);
-        let s = D.sessions.find((session) => session.id === id);
-        if (!s) s = newThread(id, group, saved.provider, { id: taskId, createdAt: new Date(taskItems[0].at || Date.now()).toISOString() }, null, taskItems);
-        else for (const it of taskItems) {
-          if (!s.items.some((other) => other.t === 'dispatch-step' && other.taskId === it.taskId && other.stepId === it.stepId)) s.items.push(it);
-        }
-      }
-      if (byTask.size) { migrated = true; continue; }
-    }
     D.sessions.push({ ...saved, group: saved.group || saved.project, agentThread: true, live: true, diffs: [], term: [], busy: false, items });
   }
 
@@ -89,7 +67,17 @@ window.__agentThreadsReady = (async () => {
       ({ id, project, group, provider, model, title, shortTitle, order, openedAt, taskId, status, time,
         items: items.slice(-80).map(({ preview, log, activity, ...item }) => item) })));
   }
-  if (migrated) persist();
+  // Up to 0.11.1 every start split the saved conversations by task (a migration from before 2026-11-19 whose id
+  // pattern also matched today's per-member-and-model ids) and later merged them back, so the conversation that
+  // was open before a restart could be one that no longer exists: open the one holding its task instead.
+  {
+    const active = A.state.active;
+    if (typeof active === 'string' && active.startsWith('A:') && !D.sessions.some((session) => session.id === active)) {
+      const taskId = /:([0-9a-f-]{36})$/i.exec(active)?.[1];
+      const holder = taskId && threads().find((session) => session.items.some((it) => it.taskId === taskId));
+      if (holder) A.state.active = holder.id;
+    }
+  }
 
   // Steps of one task worked by the same member that do not depend on each other are parallel branches:
   // each gets its own conversation so their logs never mix.
