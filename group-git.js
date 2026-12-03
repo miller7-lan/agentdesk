@@ -11,6 +11,8 @@
 //                  changes nothing. On another branch now: the commit is added to the task's branch without checkout.
 //   undoMerge      back to the save point when nothing came after; otherwise one revert commit. What the folder holds
 //                  at that moment is kept first under refs/agentdesk/before-undo/<task>.
+//   pruneOld       (§3.5) a task's marks 30 days after its start snapshot: start/result/merged/pre/index/before-undo
+//                  refs and the save tag. Commits already on a branch stay; refs/agentdesk/synced/* is kept.
 const { execFile } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -422,4 +424,40 @@ async function undoMerge(root, { taskId, title = '', branch }) {
   return { ok: true, mode: 'revert', commit, branch, keptAt: keep };
 }
 
-module.exports = { startSnapshot, bundleStart, markSynced, mergeBack, undoMerge, inspectResult, linkEscapes, secretKind, SECRET, MAX_NEW_FILE, git, SHA };
+// Every per-task ref AgentDesk keeps in the person's repository (the save point is a tag).
+const TASK_REFS = ['refs/agentdesk/start/', 'refs/agentdesk/result/', 'refs/agentdesk/merged/', 'refs/agentdesk/pre/',
+  'refs/agentdesk/index/', 'refs/agentdesk/before-undo/', 'refs/tags/agentdesk/save/'];
+const KEEP_DAYS = 30;
+
+// Deletes the marks of tasks whose start snapshot is older than `days` (by its commit time), and marks left without a
+// start snapshot once they are that old themselves. Returns the task ids cleared. Only refs change: no checkout,
+// no branch, no working-folder file is touched.
+async function pruneOld(root, { days = KEEP_DAYS, now = Date.now() } = {}) {
+  const top = await topLevel(root);
+  const cutoff = (now - days * 86400_000) / 1000;
+  const out = await git(top, ['for-each-ref', '--format=%(refname) %(objectname) %(*committerdate:unix) %(committerdate:unix)', ...TASK_REFS]);
+  const byTask = new Map();
+  for (const line of out.split('\n').filter(Boolean)) {
+    const [ref, object, tagged, own] = line.split(' ');
+    const prefix = TASK_REFS.find((item) => ref.startsWith(item));
+    const id = prefix && ref.slice(prefix.length);
+    if (!id || !TASK.test(id)) continue;
+    const entry = byTask.get(id) || { refs: [], start: null, oldest: Infinity };
+    const time = Number(tagged || own) || Infinity;
+    entry.refs.push({ ref, object });
+    if (prefix === 'refs/agentdesk/start/') entry.start = time;
+    entry.oldest = Math.min(entry.oldest, time);
+    byTask.set(id, entry);
+  }
+  const cleared = [];
+  const lines = [];
+  for (const [id, entry] of byTask) {
+    if (!((entry.start ?? entry.oldest) < cutoff)) continue;
+    cleared.push(id);
+    for (const { ref, object } of entry.refs) lines.push(`delete ${ref} ${object}`);
+  }
+  if (lines.length) await git(top, ['update-ref', '--stdin'], { input: lines.join('\n') + '\n' });
+  return cleared;
+}
+
+module.exports = { pruneOld, startSnapshot, bundleStart, markSynced, mergeBack, undoMerge, inspectResult, linkEscapes, secretKind, SECRET, MAX_NEW_FILE, git, SHA };

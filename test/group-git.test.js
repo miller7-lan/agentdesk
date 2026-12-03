@@ -237,3 +237,24 @@ test('「用 AI 的版本覆盖」: conflicted files take the AI version, other 
   assert.equal(read(root, 'b.txt'), 'person b\n');
   assert.equal(run(root, 'show', forced.savePoint + ':a.txt'), 'one\nPERSON\nthree');
 });
+
+test('pruneOld drops a task’s marks 30 days after its start snapshot; newer tasks, branches and synced stay', async (t) => {
+  const root = project();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const old = await G.startSnapshot(root, 'old-task');
+  await G.startSnapshot(root, 'new-task');
+  run(root, 'update-ref', 'refs/agentdesk/merged/old-task', old.commit);
+  run(root, 'tag', 'agentdesk/save/old-task', old.commit);
+  run(root, 'update-ref', 'refs/agentdesk/synced/w', old.commit);
+  const later = Date.now() + 31 * 86400_000;
+  // Same commit time for both snapshots: the start refs alone decide, so make the new task's snapshot newer.
+  const fresh = execFileSync('git', ['commit-tree', 'HEAD^{tree}', '-m', 'start new'], { cwd: root, env: { ...ENV, GIT_COMMITTER_DATE: new Date(later).toISOString() }, encoding: 'utf8' }).trim();
+  run(root, 'update-ref', 'refs/agentdesk/start/new-task', fresh);
+  const head = run(root, 'rev-parse', 'HEAD');
+
+  assert.deepEqual(await G.pruneOld(root, { now: Date.now() }), [], 'nothing is 30 days old yet');
+  assert.deepEqual(await G.pruneOld(root, { now: later }), ['old-task']);
+  const refs = run(root, 'for-each-ref', '--format=%(refname)', 'refs/agentdesk/', 'refs/tags/').split('\n').sort();
+  assert.deepEqual(refs, ['refs/agentdesk/start/new-task', 'refs/agentdesk/synced/w']);
+  assert.equal(run(root, 'rev-parse', 'HEAD'), head, 'the branch is untouched');
+});

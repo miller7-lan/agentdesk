@@ -2272,6 +2272,9 @@ ipcMain.handle('group:start', async (event, { projectId, taskId, workspace } = {
     if (commit !== snap.commit) throw new Error('group_put_mismatch');
     await gg.markSynced(root, taskId, workspace);
     logger?.audit('group_start', { taskId, status: 'ok', skipped: snap.skipped.length });
+    // Marks of tasks started more than 30 days ago (GROUP-SSH-BRANCHES §3.5); never holds up the task.
+    gg.pruneOld(root).then((cleared) => { if (cleared.length) logger?.audit('group_prune', { cleared: cleared.length }); },
+      (error) => logger?.audit('group_prune', { status: 'failed', error: String(error.code || error.message).slice(0, 80) }));
     return { ok: true, commit, branch: snap.branch, detached: snap.detached, busy: snap.busy, root: snap.root,
       skipped: snap.skipped.slice(0, 30).map(({ path: file, reason }) => ({ path: file, reason })) };
   } catch (error) {
