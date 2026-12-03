@@ -33,6 +33,9 @@ const providers = {
     output: (event) => event.type === 'result' && event.result,
     usage: (event) => event.type === 'result' && { ...event.usage, cost_usd: event.total_cost_usd },
     failure: (event) => event.type === 'result' && event.is_error && String(event.result || event.subtype || 'error'),
+    // The final answer. Claude Code -p keeps running after it while a shell command it moved to the background
+    // (a Bash call past its 120 s limit) is still going, so the step would hang until that command ends.
+    done: (event) => event.type === 'result',
   },
   grok: {
     args: (prompt, readonly, session, _model, freshSession) => [
@@ -316,6 +319,8 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
   let usage = null;
   let failure = null;
   let tail = '';                // last lines of both streams, used to tell quota and login errors apart
+  let finishTimer;              // started by the final answer: leftover background commands must not hold the step
+  const FINISHED = Symbol('finished');
   function terminate(reason) {
     if (stopped) return;
     stopped = reason;
@@ -362,14 +367,17 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
         if (typeof diagnostic === 'string') tail = (tail + redact(diagnostic) + '\n').slice(-4000);
         const failed = provider.failure?.(event);
         if (failed) failure = redact(failed);
+        if (provider.done?.(event) && !finishTimer) finishTimer = setTimeout(() => terminate(FINISHED), DONE_GRACE_MS);
       } catch {}
     });
   }
   child.stdin.on('error', () => {});
   child.stdin.end(provider.promptArg ? undefined : prompt);
   try {
-    const [code] = await once(child, 'close');
-    if (stopped) throw stopped;
+    const [exitCode] = await once(child, 'close');
+    if (stopped && stopped !== FINISHED) throw stopped;
+    // Ended by us after the final answer: the exit code is the signal's, the answer itself decides.
+    const code = stopped === FINISHED ? 0 : exitCode;
     if (code !== 0 || failure) {
       const kind = failure?.startsWith('cli_tool_permission_required') ? failure : classifyFailure((failure || '') + '\n' + tail);
       const retryAfterMs = kind === 'cli_quota_exhausted' ? resetDelay((failure || '') + '\n' + tail) : null;
@@ -383,6 +391,7 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
   } finally {
     clearTimeout(timer);
     clearTimeout(killTimer);
+    clearTimeout(finishTimer);
     if (child.pid) {
       try { process.kill(-child.pid, 'SIGKILL'); } catch {}
       // 'close' only means the pipes closed. A CLI that keeps locks in its session folder (Grok) holds them
@@ -393,6 +402,9 @@ async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printT
     stream.end();
   }
 }
+
+// How long a CLI may keep running after its final answer (to flush its session files) before its group is ended.
+const DONE_GRACE_MS = 5000;
 
 async function groupGone(pid, waitMs = 5000) {
   const until = Date.now() + waitMs;
