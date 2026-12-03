@@ -1285,3 +1285,8 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 @keyframes vt-blink { 50% { opacity: .35; } }
 /* the bubble around a transcript is the transcript itself */
 #lancerShell .tx-md:has(> .vt) { padding: 0; background: none; }
+
+/* 2026-12-03：同一行和节点之间只留一条线，用流动虚线。点节点画出的引导线在时，过程组件自己的实线连线藏起来；
+   引导线不在时，那条连线也画成同样的虚线。 */
+.process-flight-canvas path { stroke-width: 1.6; stroke-dasharray: 7 6; animation: link-flow .9s linear infinite; }
+body:has(.light-links g.guide:not([style*="display: none"])) .process-flight-canvas path { display: none; }
