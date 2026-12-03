@@ -639,6 +639,80 @@ function incidentStatus(original, env = process.env) {
   process.stdout.write(JSON.stringify({ state, retry: current?.retry || null, at: current?.at || null }) + '\n');
 }
 
+// 派遣单聊「终端」(2026-12-03): `step <task> <step>` opens the official CLI of a group step the person took over, in
+// this terminal: the orchestrator checks that the task belongs to this key's device and the step is taken over, and
+// says what to run (the step's own CLI, folder, sandbox, login and conversation). Ending the terminal does not hand
+// the step back; the person does that in the app.
+// The step's working folder trusted in Codex's config.toml while its takeover terminal runs; the returned function
+// takes the entry out again (only one this added). Codex itself may rewrite the file meanwhile: best effort.
+function trustCodexFolder(home, folder) {
+  const file = path.join(home, '.codex', 'config.toml');
+  const header = `[projects.${JSON.stringify(folder)}]`;
+  const block = `\n${header}\ntrust_level = "trusted"\n`;
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8'); } catch {}
+  if (text.includes(header)) return () => {};
+  try { fs.appendFileSync(file, block, { mode: 0o600 }); } catch { return () => {}; }
+  return () => {
+    try { const now = fs.readFileSync(file, 'utf8'); if (now.includes(block)) fs.writeFileSync(file, now.replace(block, ''), { mode: 0o600 }); } catch {}
+  };
+}
+const takeoverPidFile = (taskId, stepId) => path.join(STATE, 'takeovers', taskId + '~' + stepId + '.pid');
+const TAKEOVER_ERRORS = {
+  takeover_starting: '成员还没停下，请稍后重试', step_not_running: '这一步现在没有在运行，不能接管',
+  takeover_no_session: '成员的会话还没建立，等几秒再试', task_access_denied: '这不是这台电脑发起的群聊任务',
+  takeover_not_supported: '这个成员暂不支持接管', takeover_launch_unknown: '主控重启过，这一步要等它重新跑起来才能接管',
+  unknown_task: '找不到这个群聊任务', unknown_step: '找不到这一步',
+};
+async function stepTakeover(original, env = process.env) {
+  const [, taskId, stepId, ...rest] = original.trim().split(/ +/);
+  const device = env.AGENTDESK_DEVICE;
+  if (rest.length || !DEVICE.test(device || '') || !/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) {
+    throw Error('step_request_invalid');
+  }
+  const ask = () => require('./mcp').request(path.join(STATE, 'admin.sock'),
+    { task_id: taskId, kind: 'task.status', body: { operation: 'takeover_launch', stepId, device } }, 15000);
+  let launch;
+  // The step's CLI run is still ending right after 「接管」: wait for it (at most about 30 s).
+  for (let attempt = 0; ; attempt += 1) {
+    try { launch = await ask(); break; } catch (error) {
+      if (error.message !== 'takeover_starting' || attempt >= 30) throw Error(TAKEOVER_ERRORS[error.message] || error.message);
+      if (attempt === 0) process.stdout.write('\x1b[2mAgentDesk：正在等成员停下…\x1b[0m\r\n');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  if (!launch || typeof launch.command !== 'string' || !Array.isArray(launch.args)) throw Error('takeover_launch_invalid');
+  const untrust = launch.codexTrust ? trustCodexFolder(launch.env.HOME, launch.codexTrust) : () => {};
+  const child = spawn(launch.command, launch.args, { cwd: launch.cwd, env: launch.env, stdio: 'inherit' });
+  child.on('exit', untrust);
+  // The orchestrator ends this terminal's CLI before the step runs on (scheduler.endTakeoverTerminal): two processes
+  // in one conversation would split it (2026-12-03: Codex forked a new session without the person's turn).
+  const pidFile = takeoverPidFile(taskId, stepId);
+  try { fs.mkdirSync(path.dirname(pidFile), { recursive: true, mode: 0o700 }); fs.writeFileSync(pidFile, String(child.pid), { mode: 0o600 }); } catch {}
+  child.on('exit', () => { try { if (fs.readFileSync(pidFile, 'utf8') === String(child.pid)) fs.unlinkSync(pidFile); } catch {} });
+  for (const name of ['SIGHUP', 'SIGTERM']) process.on(name, () => { try { child.kill(name); } catch {} });
+  for (const name of ['SIGINT', 'SIGQUIT', 'SIGTSTP']) process.on(name, () => {});
+  await new Promise((resolve) => {
+    child.on('error', (error) => { process.stderr.write(`AgentDesk：启动失败（${error.code || error.message}）\r\n`); resolve(); });
+    child.on('exit', resolve);
+  });
+  process.exit(child.exitCode ?? 0);
+}
+
+// 「交还给主控」: the taken-over step runs on in the same conversation.
+async function stepHandback(original, env = process.env) {
+  const [, taskId, stepId, ...rest] = original.trim().split(/ +/);
+  const device = env.AGENTDESK_DEVICE;
+  if (rest.length || !DEVICE.test(device || '') || !/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) {
+    throw Error('step_request_invalid');
+  }
+  try {
+    await require('./mcp').request(path.join(STATE, 'admin.sock'),
+      { task_id: taskId, kind: 'task.status', body: { operation: 'takeover_handback', stepId, device } }, 15000);
+  } catch (error) { throw Error(TAKEOVER_ERRORS[error.message] || error.message); }
+  process.stdout.write(JSON.stringify({ ok: true }) + '\n');
+}
+
 async function main() {
   const original = String(process.env.SSH_ORIGINAL_COMMAND || '');
   if (original.startsWith('mount ')) { await mountCommand(original); return; }
@@ -649,6 +723,8 @@ async function main() {
   // Group chat in the sandbox: the start snapshot in, the result out (group-transfer.js).
   if (/^group-(put|get|verify) /.test(original)) { await require('./group-transfer').main({ original, device: process.env.AGENTDESK_DEVICE, state: STATE }); return; }
   if (original.startsWith('stop ')) { await stop(original, process.env); return; }
+  if (original.startsWith('step ')) { await stepTakeover(original, process.env); return; }
+  if (original.startsWith('step-handback ')) { await stepHandback(original, process.env); return; }
   if (/^handoff-(status|resend) /.test(original)) {
     const [op,provider,chatId,projectId,...rest] = original.split(' ');
     const device=process.env.AGENTDESK_DEVICE;
@@ -813,4 +889,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { incidentRecord, untrustedText, startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
+module.exports = { trustCodexFolder, incidentRecord, untrustedText, startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };

@@ -279,7 +279,7 @@ window.__agentThreadsReady = (async () => {
         brief: step.brief, output: step.output, error: step.error, files: step.paths?.length || 0,
         verdict: step.verdict?.summary, taskState: task.state, detail: String(task.detail || '').split(':')[0],
         replacedByStep: replacement?.id, replacedByModel: replacement ? modelName(replacement.model) : '',
-        guidance: step.guidance || [], outcome: taskOutcome(task), report: step.report || null, startedAt: step.startedAt || null,
+        guidance: step.guidance || [], outcome: taskOutcome(task), takeover: step.takeover || null, report: step.report || null, startedAt: step.startedAt || null,
         // what the step is waiting on right now (scheduler.stepPhase), for the line above the composer
         live: (task.live?.steps || []).find((entry) => entry.id === step.id && entry.state === 'running') || null,
       };
@@ -490,6 +490,11 @@ window.__agentThreadsReady = (async () => {
     return html + live;
   }
 
+  const TAKEOVER_ERRORS = {
+    step_not_running: '这一步现在没有在运行', takeover_no_session: '成员的会话还没建立，等几秒再试',
+    takeover_not_supported: '这个成员暂不支持接管', step_not_taken_over: '这一步已经不在接管中',
+  };
+  const TAKEOVER = new Set(['claude', 'codex', 'grok', 'antigravity']);
   function itemHtml(it, index) {
     if (it.t !== 'dispatch-step') return null;
     const s = D.sessions.find((session) => session.id === A.state.active);
@@ -503,13 +508,16 @@ window.__agentThreadsReady = (async () => {
     const effectiveState = taskEnded && ['queued', 'running'].includes(snap.state)
       ? (snap.taskState === 'cancelled' ? 'cancelled' : snap.taskState === 'failed' ? 'failed' : 'completed')
       : snap.state;
-    const state = (taskEnded && snap.state === 'running' && snap.taskState === 'failed') ? '已中断' : (stepStates[effectiveState] || effectiveState || '排队');
+    const takenOver = Boolean(snap.takeover) && snap.state === 'running' && !taskEnded;
+    const state = takenOver ? '你在接管' : (taskEnded && snap.state === 'running' && snap.taskState === 'failed') ? '已中断' : (stepStates[effectiveState] || effectiveState || '排队');
     // A failed step that was handed to another model keeps its failure visible in the old conversation too.
     const failedRecord = effectiveState === 'failed' || (snap.state === 'replaced' && Boolean(snap.error || snap.output));
     const patches = snap.write && snap.detail === 'patches_ready' && !it.applied;
     const running = snap.state === 'running' && !taskEnded;
     const work = chatWork(it.activity, it.taskId + ':' + it.stepId, s, running, { taskId: it.taskId, stepId: it.stepId });
-    const guidance = (snap.guidance || []).map((item) => item.from === 'auto'
+    const guidance = (snap.guidance || []).map((item) => item.kind === 'handback' || /^The person took this step over/.test(String(item.text))
+      ? `<div class="msg-user"><span class="steer-tag">接管交还</span>你在终端里接管过这一步，已交还；成员在同一个会话里接着做完。${item.note ? esc(' 你的说明：' + item.note) : ''}</div>`
+      : item.from === 'auto'
       ? `<div class="msg-user"><span class="steer-tag">主控自动唤醒</span>${esc(String(item.text).replace(/^（主控）/, ''))}</div>`
       : `<div class="msg-user"><span class="steer-tag">你的指导</span>${esc(item.text)}</div>`).join('');
     // Laid out like the person's own single chats: the lead's assignment and the person's guidance are messages on
@@ -539,6 +547,9 @@ window.__agentThreadsReady = (async () => {
       ${handedBack ? `<div class="dispatch-back" data-state="${esc(snap.state)}">${esc(handedBack)}</div>` : ''}
       ${s && it === s.items.findLast((other) => other.t === 'dispatch-step') ? closingSummary(s) : ''}
       <div class="task-actions dispatch-actions">
+        ${running && TAKEOVER.has(s?.provider) ? `<button class="btn${takenOver ? ' primary' : ''}" type="button" data-dispatch-action="takeover" data-dispatch-index="${index}"
+          title="${takenOver ? '回到这一步的终端' : '暂停成员这一轮，在它自己的界面里接着这个会话做；做完交还给主控继续'}">${takenOver ? '打开终端' : '终端'}</button>` : ''}
+        ${takenOver ? `<button class="btn" type="button" data-dispatch-action="handback" data-dispatch-index="${index}">交还给主控继续</button>` : ''}
         <button class="btn" type="button" data-dispatch-action="log" data-dispatch-index="${index}">原始日志</button>
         ${patches ? `<button class="btn" type="button" data-dispatch-action="diff" data-dispatch-index="${index}">查看补丁</button>` : ''}
         ${patches && it.preview !== undefined ? `<button class="btn primary" type="button" data-dispatch-action="apply" data-dispatch-index="${index}">确认并应用到本机</button>` : ''}
@@ -565,6 +576,30 @@ window.__agentThreadsReady = (async () => {
     if (!s?.agentThread || item?.t !== 'dispatch-step') return;
     const action = button.dataset.dispatchAction;
     if (action === 'group') { G.showTask(s.group || s.project, item.taskId); return; }
+    // 派遣单聊「终端」: one click opens the member's own CLI on the step's conversation; VPS2 takes the step over as the
+    // terminal connects (agentdesk-cli.js `step`), and 交还 hands it back over the same SSH entry.
+    const target = { sessionId: s.id, provider: s.provider, taskId: item.taskId, stepId: item.stepId };
+    if (action === 'takeover') {
+      if (!window.AgentDeskNativeCli?.openStep) { A.toast('这个版本没有原生 CLI 终端'); return; }
+      if (!item.snap?.takeover) { item.snap = { ...item.snap, takeover: { state: 'stopping' } }; persist(); }
+      window.AgentDeskNativeCli.openStep(target);
+      A.renderAll();
+      return;
+    }
+    if (action === 'handback') {
+      button.disabled = true;
+      try {
+        await window.AgentDeskNativeCli.handback(target);
+        item.snap = { ...item.snap, takeover: null };
+        persist();
+        A.toast('已交还，成员在同一个会话里接着做这一步');
+        A.renderAll();
+      } catch (error) {
+        button.disabled = false;
+        A.toast('没能交还：' + (TAKEOVER_ERRORS[error.message] || error.message));
+      }
+      return;
+    }
     button.disabled = true;
     try {
       if (action === 'log') {
@@ -672,6 +707,6 @@ window.__agentThreadsReady = (async () => {
     persist();
   }
 
-  window.__agentThreads = { threadsOf, removeGroup, open, persist, onOpen: (s) => { if (s?.agentThread) s.openedAt = Date.now(); sync(); refreshActivity(); } };
+  window.__agentThreads = { refresh: () => sync(), threadsOf, removeGroup, open, persist, onOpen: (s) => { if (s?.agentThread) s.openedAt = Date.now(); sync(); refreshActivity(); } };
   A.renderSidebar();
 })();

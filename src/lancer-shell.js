@@ -326,6 +326,10 @@
           const said = time(guide.at || guide.time);
           const row = { id: id + ':guidance:' + i, time: Number.isFinite(said) && said > at ? said : at - 0.1,
             timestampLabel: clockText(said) || timestampLabel };
+          if (guide.kind === 'handback' || /^The person took this step over/.test(String(guide.text))) {
+            messages[lane].push({ ...row, kind: 'assistant', actor: 'lead', text: '**接管交还**\n\n你在终端里接管过这一步，已交还；成员在同一个会话里接着做完。' + (guide.note ? '\n\n你的说明：' + guide.note : '') });
+            continue;
+          }
           messages[lane].push(guide.from === 'auto'
             ? { ...row, kind: 'assistant', actor: 'lead', text: '**主控自动唤醒**\n\n' + String(guide.text).replace(/^（主控）/, '') }
             : { ...row, kind: 'user', text: guide.text });

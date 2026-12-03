@@ -98,6 +98,24 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     return { ...result, route, choice };
   }
 
+  // 派遣单聊「终端」: a group step the person took over (VPS2: agentdesk-cli.js `step`). No mount, no uploads; the key
+  // is provider:step:<task>~<step>, so status/input/resize/close work as for a chat.
+  async function openStep({ provider, taskId, stepId, cols = 120, rows = 32 }) {
+    if (!PROVIDERS.has(provider) || !/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) throw new Error('cli_request_invalid');
+    if (!pty) throw new Error('这台电脑缺少终端组件（node-pty），请安装完整版 AgentDesk。');
+    const key = provider + ':step:' + taskId + '~' + stepId;
+    const current = sessions.get(key);
+    if (current && ['connecting', 'ready', 'reconnecting'].includes(current.state)) return { ...view(key), replay: Buffer.concat(current.buffer) };
+    await publicKey();
+    const entry = current && !current.closing ? current : { buffer: [], size: 0 };
+    Object.assign(entry, { mode: 'write', state: 'connecting', output: '', attempt: 0, closing: false, projectId: 'step',
+      request: ['step', taskId, stepId], cols, rows });
+    sessions.set(key, entry);
+    setState(key, entry, 'connecting');
+    connect(key, entry);
+    return { ...view(key), replay: null };
+  }
+
   async function open({ provider, chatId, projectId, name, mode = 'write', cols = 120, rows = 32 }) {
     if (!PROVIDERS.has(provider) || !ID.test(chatId || '') || !ID.test(projectId || '')) throw new Error('cli_request_invalid');
     if (!['write', 'read'].includes(mode)) throw new Error('cli_mode_invalid');
@@ -454,6 +472,22 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           return JSON.parse((await run(SSH,call.args,{env:{...process.env,...call.env},timeout:20000,maxBuffer:4096,windowsHide:true})).stdout);
         }
         case 'handoff': return handoff(fields);
+        case 'step-handback': {
+          const { taskId, stepId } = fields;
+          if (!/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) throw Error('cli_request_invalid');
+          // One retry: a dropped connection (the VPS1 route) is not a refusal. VPS2's own words come back as the error.
+          for (let attempt = 1; ; attempt += 1) {
+            const call = invocation(['step-handback', taskId, stepId], false);
+            try {
+              return JSON.parse((await run(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true })).stdout);
+            } catch (error) {
+              const said = String(error.stderr || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop() || '';
+              if (/^AgentDesk：/.test(said)) throw Error(said.replace(/^AgentDesk：/, ''));
+              if (attempt >= 2) throw Error(said || '连不上 VPS2');
+              await new Promise((resolve) => setTimeout(resolve, 1500));
+            }
+          }
+        }
         case 'incident': {
           const { reason, chatId, projectId } = fields;
           if (!['cli_start_failed', 'handoff_unacked', 'handoff_target_failed'].includes(reason) || ![chatId, projectId].every((value) => typeof value === 'string' && ID.test(value))) throw Error('incident_invalid');
@@ -466,7 +500,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           const call = invocation([op, chatId, ...(op === 'incident-resolved' ? [outcome] : [])], false);
           return JSON.parse((await run(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true })).stdout);
         }
-        case 'open': return open(fields);
+        case 'open': return fields.taskId ? openStep(fields) : open(fields);
         case 'input': live(key).term.write(String(fields.data ?? '')); return true;
         case 'resize': {
           const cols = Math.max(10, Math.min(1000, Number(fields.cols) | 0));
@@ -489,7 +523,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           if (entry) { entry.closing = true; clearTimeout(entry.timer); try { entry.term?.kill(); } catch {} }
           sessions.delete(key);
           releaseMount(key);
-          const [provider, , chatId] = key.split(':');
+          const [provider, kind, chatId] = key.split(':');
+          // A takeover terminal ends with its connection; there is no chat CLI to stop on VPS2.
+          if (kind === 'step') { emit(key, { type: 'state', ...view(key) }); return { stopped: true }; }
           // The connection is gone either way (the CLI ends with it on VPS2); whether VPS2 confirmed it is reported.
           const stopped = await stopRemote(provider, chatId).then(() => true, () => false);
           emit(key, { type: 'state', ...view(key) });

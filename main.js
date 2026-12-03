@@ -1731,7 +1731,7 @@ function pcBridgeBackend() {
   });
   return pcBridge;
 }
-const TUI_OPS = new Set(['handoff-status','handoff-resend','handoff', 'status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key', 'incident', 'incident-status', 'incident-resolved']);
+const TUI_OPS = new Set(['handoff-status','handoff-resend','handoff', 'step-handback', 'status', 'open', 'input', 'resize', 'upload', 'close', 'forget', 'key', 'incident', 'incident-status', 'incident-resolved']);
 ipcMain.handle('tui:call', async (event, op, fields = {}) => {
   if (!fromMainWindow(event) || !TUI_OPS.has(op) || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
     return { ok: false, error: 'invalid_request' };

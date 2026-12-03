@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-03 20:10（北京时间）· 0.11.0：派遣单聊「终端」接管 + 无项目欢迎页
+
+- 客户端：派遣单聊「终端」按钮（src/agent-threads.js），接管画面复用原生 CLI 终端（src/native-cli.js 的 step 模式；接管中这一条派遣单聊用单聊布局显示终端，src/orchestrator.js syncLancer）；orchestrator/native-cli-ssh.js 新增 openStep / step-handback（走原生 CLI 的 SSH 入口，不经本机桥接：Mac 的桥接副本还是 0.9.0，不会随版本更新）；main.js TUI_OPS 加 step-handback。无项目时的欢迎页（src/app.js、index.html、styles.css、quota-view.js）。
+- VPS2（已部署，备份 *.bak-20261203-takeover）：scheduler.js 接管 / 等待 / 交还（takeover_step、handback_step，admin 路由 takeover_launch、takeover_handback），交还前结束接管终端进程（state/takeovers/<task>~<step>.pid）；adapters.js interactiveLaunch（四个成员用同一 CLI、文件夹、沙箱、登录、会话打开交互界面）；agentdesk-cli.js 新 SSH 子命令 step / step-handback，Codex 接管时临时在 homes/codex/.codex/config.toml 信任该步骤的工作副本，退出时删掉。service.js 与 main 一致。
+- 验证：npm test 803 项（796 通过、7 跳过、0 失败），新增 test/step-takeover.test.js。真机 Mac（/tmp 下的测试副本，只换了改动文件）跑了两轮群聊任务：点「终端」→ Codex 停下、终端打开同一会话 → 在终端里让它改 calc.py → 「交还给主控继续」→ 成员同一会话接着做完、组长验收通过（106d2e50、de684ef7）。第一轮发现交还前终端没关导致 Codex 分叉新会话、交还说明以英文显示，均已修，第二轮确认会话未分叉（01a23bc3 同时含终端里的对话和交还说明）。
+- 未在真机上端到端验证：Codex「信任文件夹」改为写入 config.toml 后不再弹出（单元测试覆盖）；Claude / Grok / Antigravity 的接管（参数由单元测试覆盖）。
+
 ## 2026-12-03 18:10（北京时间）· 服务端：组长收尾不再排给成员（只部署 VPS2，客户端不变）
 
 - 起因：Mac 真机测试 e8ceede7——要求「收尾组长自己在 Mac 上写记录」，组长方案却把它排成实现步骤，调度交给了 codex；而且它排在方案里的验收步骤之后，没人再验收。

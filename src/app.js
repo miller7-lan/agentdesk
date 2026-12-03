@@ -804,7 +804,56 @@
   const L = () => window.__live;
 
   /* ---------- 汇总渲染 ---------- */
+  // No project yet (all deleted, or a first start): a welcome card instead of an empty Codex chat and a workspace
+  // panel with nothing in it (2026-12-03, the person: 项目都删了还显示老界面).
+  const noProjects = () => !!window.desk?.projects && !state.group && !D.projects.some((project) => project.configured);
+  const HOME_MEMBERS = [['claude', '组长', 'Claude · 出方案、验收'], ['codex', 'Codex', '改代码'], ['grok', 'Grok', '查资料、审查'], ['antigravity', 'Antigravity', '读代码、审查']];
+  function renderHome() {
+    const box = $('#homeEmpty');
+    const used = (role) => {
+      const value = window.__quotaView?.used?.(role);
+      return Number.isFinite(value) ? Math.round(value) + '%' : '—';
+    };
+    const faces = HOME_MEMBERS.map(([role]) => avatars.html(role, { size: 40, still: true }));
+    const key = JSON.stringify([HOME_MEMBERS.map(([role]) => used(role)), faces]);
+    if (box.dataset.rendered === key) return;
+    box.dataset.rendered = key;
+    box.innerHTML = `<div class="home-card">
+      <div class="home-icon">${svg('folder')}</div>
+      <h2>还没有项目</h2>
+      <p>选一个本机文件夹做项目，就能在里面开群聊和单聊。</p>
+      <div class="home-ways">
+        <div><b># 群聊</b><span>说一件事，组长出方案、分给成员一起做，最后验收。</span></div>
+        <div><b>单聊</b><span>和一位 AI 直接对话，用它的官方命令行界面。</span></div>
+      </div>
+      <button type="button" class="btn primary home-new" data-home-new>＋ 新建项目</button>
+      <div class="home-members">${HOME_MEMBERS.map(([role, name, duty], index) =>
+        `<div class="home-member" data-hover="quota" data-quota-role="${role}">${faces[index]}
+          <b>${esc(name)}</b><small>${esc(duty)}</small><span class="home-quota">额度 ${used(role)}</span></div>`).join('')}</div>
+    </div>`;
+  }
+  // Avatars are drawn once after start and quota loads later: the card picks both up when they arrive.
+  setInterval(() => { if (!$('#homeEmpty').hidden) renderHome(); }, 3000);
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('[data-home-new]')) return;
+    const button = $('#newGroupProject');
+    if (button && !button.hidden) button.click();
+    else toast($('#groupProjectBindingHint')?.textContent || '主控还没连上，暂时不能新建项目。');
+  });
+
   function renderAll() {
+    const home = noProjects();
+    document.body.classList.toggle('no-projects', home);
+    $('#homeEmpty').hidden = !home;
+    if (home) {
+      renderSidebar();
+      for (const selector of ['#directBreadcrumb', '#conversationHead', '#threadBanner', '#timeline', '[data-direct].composer', '#projectGroup', '#groupBreadcrumb', '#sbMode', '#sbState']) $(selector).hidden = true;
+      $('#directBreadcrumb').hidden = false;
+      $('#directBreadcrumb').textContent = '开始';
+      renderHome();
+      G()?.syncLancer?.();
+      return;
+    }
     const s = sess(state.active);
     const project = proj(state.group || s?.project);
     $('#sbBranch').textContent = project?.branch || '—';

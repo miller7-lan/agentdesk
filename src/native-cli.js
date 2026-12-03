@@ -46,6 +46,8 @@
       <div class="grow"></div>
       <button type="button" class="icon-btn" id="nativeCliUpload" title="上传文件给 CLI（也可以直接拖进来或粘贴图片）"><svg viewBox="0 0 24 24"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg></button>
       <button type="button" class="icon-btn" id="nativeCliHelp" title="帮助：原生 CLI 怎么用"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
+      <button type="button" class="btn" id="nativeCliBack" hidden title="回到这一步的过程记录；终端在后台保持连接">回到过程</button>
+      <button type="button" class="btn primary" id="nativeCliHandback" hidden title="结束接管：成员在同一个会话里接着做这一步">交还给主控继续</button>
       <button type="button" class="btn" id="nativeCliReceipt" hidden>查看交接状态</button>
       <button type="button" class="btn" id="nativeCliHandoff">转交</button>
       <button type="button" class="btn" id="nativeCliRestart" title="重新连接并继续上次的对话">重新连接</button>
@@ -76,6 +78,8 @@
 
   // ---------- state ----------
   let shown = false;              // the open conversation is a CLI chat
+  // 派遣单聊「终端」: the dispatch record whose taken-over step this view shows ({ sessionId, provider, taskId, stepId }).
+  let stepView = null;
   let current = null;             // { key, provider, projectId, chatId, state, mode, cwd, error }
   let wanted = 'write';
   let term = null;
@@ -151,6 +155,10 @@
   };
 
   function conversation() {
+    if (stepView && A.state.active === stepView.sessionId && !A.state.group) {
+      return { provider: stepView.provider, projectId: 'step', name: '', chatId: stepView.taskId + '~' + stepView.stepId,
+        session: A.sess(stepView.sessionId), step: stepView };
+    }
     const s = A.sess(A.state.active);
     if (!s?.live || s.surface !== 'cli' || A.state.group) return null;
     const project = A.proj(s.project);
@@ -374,7 +382,10 @@
     const avatar = window.AgentDeskAvatars?.html(conv.provider, { size: 26, still: true }) || '';
     $('#nativeCliAvatar').innerHTML = avatar;
     $('#nativeCliName').textContent = name;
-    const project = A.proj(conv.session.project);
+    const project = A.proj(conv.session?.project);
+    for (const id of ['nativeCliBack', 'nativeCliHandback']) $('#' + id).hidden = !conv.step;
+    for (const id of ['nativeCliUpload', 'nativeCliHandoff', 'nativeCliTools']) $('#' + id).hidden = Boolean(conv.step);
+    if (conv.step) return renderStep(conv, name);
     // The CLI always runs on VPS2 (the project is at /work/<name> there); commands on this computer go through pc.
     $('#nativeCliWhere').textContent = project?.name ? `在 VPS2 运行 · /work/${project.name}` : '在 VPS2 运行';
     $('#nativeCliWhere').title = project?.configured ? `项目「${project.name}」登记在这台电脑上；CLI 本身在 VPS2 运行，用 pc 命令在你的电脑上执行。` : 'CLI 在 VPS2 运行。';
@@ -427,6 +438,71 @@
     if (state === 'ready') requestAnimationFrame(() => { refit(); if (document.activeElement?.closest?.('#nativeCli') == null) term?.focus(); });
   }
 
+  // A taken-over group step: the member's own CLI and conversation; 交还 hands it back, 回到过程 keeps it connected.
+  function renderStep(conv, name) {
+    $('#nativeCliName').textContent = '接管 · ' + name;
+    $('#nativeCliWhere').textContent = `群聊任务 #${conv.step.taskId.slice(0, 8)} 的这一步 · 在 VPS2 运行`;
+    $('#nativeCliWhere').title = '成员的这一步已暂停，你在它的同一个会话里接着做；做完点「交还给主控继续」，成员会接着把这一步做完。';
+    const state = current?.state || 'closed';
+    const [dot, label] = STATES[state] || STATES.closed;
+    $('#nativeCliState').className = 'native-cli-state ' + dot;
+    $('#nativeCliState span:last-child').textContent = state === 'exited' ? '已退出' : label;
+    $('#nativeCliRestart').hidden = !['disconnected', 'exited', 'failed'].includes(state);
+    $('#nativeCliStop').hidden = true;
+    $('#nativeCliReceipt').hidden = true;
+    const card = {
+      closed: [`接管 ${name}`, '成员的这一步会暂停，你在它的官方界面里接着这个会话做。做完点上方「交还给主控继续」。', '打开终端'],
+      failed: ['没能打开终端', explain(current?.error), '重试'],
+      disconnected: ['连接中断', `${explain(current?.error) || '和 VPS2 的连接断开了。'}重新连接后接着同一个会话。`, '重新连接'],
+      exited: [`${name} 已退出`, '这一步仍在你手里。可以重新打开继续，或点「交还给主控继续」。', '重新打开'],
+      not_enabled: ['这台电脑还没开通原生 CLI', '接管终端用的是原生 CLI 的钥匙，请先开通。', ''],
+    }[state];
+    const cover = $('#nativeCliCover');
+    cover.classList.remove('repairing');
+    cover.hidden = !card || opening.has(conv.chatId);
+    if (card) {
+      $('#nativeCliCardAvatar').innerHTML = window.AgentDeskAvatars?.html(conv.provider, { size: 56, still: true }) || '';
+      $('#nativeCliCardTitle').textContent = card[0];
+      $('#nativeCliCardText').textContent = card[1] || '';
+      $('#nativeCliStart').textContent = card[2];
+      $('#nativeCliStart').hidden = !card[2];
+    }
+    if (state === 'ready') requestAnimationFrame(() => { refit(); if (document.activeElement?.closest?.('#nativeCli') == null) term?.focus(); });
+  }
+
+  function openStep({ sessionId, provider, taskId, stepId }) {
+    if (!CLI_NAMES[provider]) return;
+    stepView = { sessionId, provider, taskId, stepId };
+    autoStarted.delete(taskId + '~' + stepId);   // clicking 「终端」 opens it again even after it was ended
+    lastKey = undefined;
+    if (A.state.active !== sessionId) A.openSession(sessionId);
+  }
+
+  // Taking over and handing back both go over the native CLI's own SSH entry on VPS2 (agentdesk-cli.js `step` and
+  // `step-handback`), which knows this computer by its key: not through the local bridge, whose copy may be older.
+  async function handback(target) {
+    // The terminal first: its CLI must not stay in the conversation the step goes on with (VPS2 ends it too).
+    const key = target.provider + ':step:' + target.taskId + '~' + target.stepId;
+    await call('close', { key }).catch(() => {});
+    await call('step-handback', { taskId: target.taskId, stepId: target.stepId });
+    if (stepView?.taskId === target.taskId && stepView?.stepId === target.stepId) { stepView = null; current = null; lastKey = undefined; }
+    window.__agentThreads?.refresh?.();
+    A.renderAll();
+  }
+  $('#nativeCliHandback').addEventListener('click', async () => {
+    const conv = conversation();
+    if (!conv?.step) return;
+    const button = $('#nativeCliHandback');
+    button.disabled = true;
+    try {
+      await handback(conv.step);
+      A.toast('已交还，成员在同一个会话里接着做这一步');
+    } catch (error) {
+      A.toast('没能交还：' + explain(error));
+    } finally { button.disabled = false; }
+  });
+  $('#nativeCliBack').addEventListener('click', () => { stepView = null; A.renderAll(); });
+
   // ---------- actions ----------
   async function attach() {
     const conv = conversation();
@@ -444,7 +520,7 @@
         if (status.replay?.length) term.write(status.replay instanceof Uint8Array ? status.replay : new Uint8Array(status.replay));
       }
       render();
-      if (status.state === 'ready') { nudge(); watchReceipt(conv); }
+      if (status.state === 'ready') { nudge(); if (!conv.step) watchReceipt(conv); }
       // Opening a CLI chat starts its CLI (continuing its conversation), once per run: one the person ended stays ended.
       else if (['closed', 'disconnected'].includes(status.state) && !autoStarted.has(targetId) && !opening.has(targetId)) {
         start();
@@ -477,7 +553,8 @@
     current = { ...(current || {}), chatId: targetId, provider: conv.provider, projectId: conv.projectId, state: 'connecting', mode: wanted, error: null };
     render();
     try {
-      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: targetId, mode: wanted, cols: term.cols, rows: term.rows });
+      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: targetId, mode: wanted, cols: term.cols, rows: term.rows,
+        ...(conv.step && { taskId: conv.step.taskId, stepId: conv.step.stepId }) });
       if (conversation()?.chatId !== targetId) return;
       current = { ...current, ...value };
       if (value.replay?.length) term.write(value.replay instanceof Uint8Array ? value.replay : new Uint8Array(value.replay));
@@ -487,8 +564,8 @@
     } finally { opening.delete(targetId); }
     if (conversation()?.chatId !== targetId) return;
     render();
-    if (current.state === 'ready') { term.focus(); nudge(); watchReceipt(conv); flushUploads(); }
-    else if (current.state === 'failed') openFailed(conv);
+    if (current.state === 'ready') { term.focus(); nudge(); if (!conv.step) { watchReceipt(conv); flushUploads(); } }
+    else if (current.state === 'failed' && !conv.step) openFailed(conv);
     // open can return while the connection is still being made; the files then go up on the 'ready' event.
     else if (!['connecting', 'reconnecting'].includes(current.state) && waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
   }
@@ -747,9 +824,10 @@
       current = { ...current, ...event };
       if (event.state === 'exited' && was === 'ready') term?.write('\r\n\x1b[2m[CLI 已退出]\x1b[0m\r\n');
       render();
-      if (event.state === 'ready') { watchReceipt(conversation()); flushUploads(); }
+      const stepConv = Boolean(conversation()?.step);
+      if (event.state === 'ready' && !stepConv) { watchReceipt(conversation()); flushUploads(); }
       // A failed start (also right after a first line of output), or a connection that never came back.
-      if (event.state === 'failed' || (event.state === 'disconnected' && was !== 'ready')) openFailed(conversation());
+      if (!stepConv && (event.state === 'failed' || (event.state === 'disconnected' && was !== 'ready'))) openFailed(conversation());
       if (event.state !== 'ready' && was === 'ready' && document.hidden) {
         window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
       }
@@ -783,5 +861,5 @@
   new MutationObserver(() => { if (term) term.options.theme = theme(); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-skin', 'style'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (term) term.options.theme = theme(); });
-  window.AgentDeskNativeCli = { create, remove, start, restore };
+  window.AgentDeskNativeCli = { create, remove, start, restore, openStep, handback, stepOpen: (sessionId) => stepView?.sessionId === sessionId };
 })();

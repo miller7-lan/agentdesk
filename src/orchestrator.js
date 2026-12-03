@@ -1940,8 +1940,11 @@ window.__groupReady = (async () => {
 
   function syncLancer() {
     const shell = window.AgentDeskLancer;
-    const chat = !state.group && state.active && A.sess(state.active);
-    const dispatch = chat?.agentThread ? chat : null;
+    // With no project at all the welcome card is shown and the menu stays on the (empty) project list.
+    const home = document.body.classList.contains('no-projects');
+    const chat = !home && !state.group && state.active && A.sess(state.active);
+    // A dispatch the person took over shows its terminal: the single-chat layout (classic centre), not Lancer's lane.
+    const dispatch = chat?.agentThread && !window.AgentDeskNativeCli?.stepOpen?.(chat.id) ? chat : null;
     const group = state.group ? currentGroup() : dispatch ? groups.get(dispatch.group || dispatch.project) : null;
     if (!shell) return;
     if (!group) {

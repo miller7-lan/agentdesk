@@ -197,6 +197,50 @@ function errorDetail(text) {
     || '').replace(/\s+/g, ' ').slice(0, 300);
 }
 
+// The person takes over a group step (派遣单聊「终端」, 2026-12-03): the same CLI, folder, sandbox, login and
+// conversation as the step, in the CLI's own interactive screen instead of a print run. The step's AgentDesk tools
+// (MCP) are not offered: their scope ends with the step's run. Returns what to spawn; the caller gives it a terminal.
+function interactiveLaunch({ name, config, cwd, session, readonly, model, effort, gitView, readPaths = [], hidePaths = [], attachmentDirectory, history }) {
+  if (!session) throw new Error('takeover_no_session');
+  if (effort !== undefined && !effortsFor(name, config, model).includes(effort)) effort = undefined;
+  const template = config.template && (name === 'antigravity' ? antigravityDefaults(config.template) : config.template);
+  const env = { ...config.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' };
+  let args;
+  if (template) {
+    args = [...fill(template.resumeArgs, { session }), ...fill(readonly ? template.readonlyArgs : template.writeArgs, {}),
+      ...fill(model ? template.modelArgs : [], { model }),
+      ...(effort ? fill(template.effortArgs, {}).map((arg) => arg.replace('{effort}', effort)) : [])];
+  } else if (name === 'codex') {
+    args = ['--search', '-c', 'sandbox_mode=' + JSON.stringify(readonly ? 'read-only' : 'workspace-write'),
+      ...(readonly ? [] : ['-c', 'sandbox_workspace_write.network_access=true']),
+      ...(model ? ['-c', 'model=' + JSON.stringify(model)] : []),
+      ...(effort ? ['-c', 'model_reasoning_effort=' + JSON.stringify(effort)] : []), 'resume', session];
+  } else if (name === 'claude') {
+    args = ['--resume', session, '--permission-mode', readonly ? 'plan' : 'acceptEdits', ...(model ? ['--model', model] : [])];
+    for (const folder of [...readPaths, ...(attachmentDirectory ? [attachmentDirectory] : [])]) args.push('--add-dir', folder);
+    if (effort) env.CLAUDE_CODE_EFFORT_LEVEL = effort;
+  } else if (name === 'grok') {
+    args = ['--no-auto-update', '--resume', session, ...(readonly ? [] : ['--permission-mode', 'acceptEdits']),
+      ...(model ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
+  } else throw new Error(name + '_takeover_not_supported');
+  if (gitView) { env.GIT_WORK_TREE = cwd; env.GIT_OPTIONAL_LOCKS = '0'; }
+  const sandboxed = Boolean(config.sandbox) && name !== 'codex';
+  const launch = sandboxed
+    ? sandboxCommand(config.bin, args, { bin: config.sandbox.bin, cwd, home: env.HOME, gitView, writable: !readonly,
+      hide: [config.sandbox.stateDir], hideDefaults: config.sandbox.hideDefaults, sockets: [],
+      extraReadOnly: [...(attachmentDirectory ? [attachmentDirectory] : []), ...readPaths], mask: hidePaths })
+    : { command: config.bin, args };
+  if (sandboxed && env.HOME && config.sandbox.stateDir) {
+    const key = typeof history === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(history) ? history : 'default';
+    const root = path.join(config.sandbox.stateDir, 'cli-history', 'adapter-' + key, name);
+    try { cliHistory.adopt(name, env.HOME, root, session); } catch {}
+    launch.args.splice(launch.args.indexOf('--chdir'), 0, ...cliHistory.bwrapArgs(cliHistory.binds(name, env.HOME, root)));
+  }
+  // Codex asks in its own screen whether to trust a new folder, and reads the answer only from its config file (not
+  // from -c): the step's working folder is AgentDesk's own copy, so agentdesk-cli.js trusts it there while it runs.
+  return { command: launch.command, args: launch.args, cwd, env, ...(name === 'codex' && env.HOME && { codexTrust: cwd }) };
+}
+
 async function runAdapter({ name, config, cwd, prompt, readonly, timeout, printTimeoutMs, signal, log, onSession, onSpawn, session, model, effort, mcp, attachmentDirectory, gitView, readPaths = [], hidePaths = [], history }) {
   if (effort !== undefined && !effortsFor(name, config, model).includes(effort)) effort = undefined;   // never pass an unknown level
   if (signal.aborted) throw signal.reason;
@@ -448,4 +492,4 @@ async function groupGone(pid, waitMs = 5000) {
   return false;
 }
 
-module.exports = { claudeMcpAllow, EFFORTS, effortsFor, providers, runAdapter, templateProvider, normalizeUsage, addUsage, classifyFailure, resetDelay, formatDuration };
+module.exports = { interactiveLaunch,  claudeMcpAllow, EFFORTS, effortsFor, providers, runAdapter, templateProvider, normalizeUsage, addUsage, classifyFailure, resetDelay, formatDuration };

@@ -5,7 +5,7 @@ const path = require('node:path');
 const { randomBytes, randomUUID, createHash } = require('node:crypto');
 const { transient: transientSnapshotErrors } = require('./snapshot-recovery');
 const { messageId, encode } = require('./transport');
-const { runAdapter, addUsage, EFFORTS, effortsFor } = require('./adapters');
+const { runAdapter, interactiveLaunch, addUsage, EFFORTS, effortsFor } = require('./adapters');
 const { GROUP_PERMISSION_NOTE } = require('./permission-prompt');
 const { Router, CAPABILITIES, ROLES, LEAD_ROLE, LEAD_CAPABILITIES, usedPercent } = require('./routing');
 const { git, worktree, patchFor, sandboxGit } = require('./git');
@@ -347,6 +347,7 @@ function publicTask(task) {
       id: step.id, role: step.role, capability: step.capability, state: step.state,
       attempts: step.attempts, dependsOn: step.dependsOn,
       ...(step.continuations && { continuations: step.continuations }),
+      ...(step.takeover && { takeover: { state: step.takeover.state, at: step.takeover.at } }),
       ...(step.deliveries?.length && { deliveryCount: step.deliveries.length }),
       ...(step.handoffs?.length && { handoffs: step.handoffs.map(({ from, to, reason, at, files }) => ({ from, to, reason, at, fileCount: files?.length || 0 })) }),
       ...(step.verdict && { verdict: { verdict: step.verdict.verdict, summary: step.verdict.summary } }),
@@ -2116,6 +2117,82 @@ event(task, state, detail) {
     return { changed: plans.map(({ step, model, from }) => ({ step: step.id, from, to: model })), status: this.status(task.id) };
   }
 
+  // 派遣单聊「终端」(2026-12-03): the person takes a running step over. Its CLI run stops (the process group is gone
+  // before the step waits), the step stays running but waits, and the person continues the same conversation in the
+  // CLI's own screen (agentdesk-cli.js `step`, which asks takeoverLaunch). Handing it back runs the step on in that
+  // conversation with a note; nothing of the person's work in between is lost (same session, same working folder).
+  takeoverStep(task, stepId, device) {
+    const step = (task.steps || []).find((item) => item.id === stepId);
+    if (!step) throw new Error('unknown_step');
+    if (step.takeover) return this.status(task.id);   // already stopping or taken over: opening the terminal again
+    const controller = this.stepControllers?.get(task.id + ':' + stepId);
+    if (!controller || step.state !== 'running') throw new Error('step_not_running');
+    if (!step.session) throw new Error('takeover_no_session');
+    if (!['claude', 'codex', 'grok', 'antigravity'].includes(step.role)) throw new Error('takeover_not_supported');
+    step.takeover = { state: 'stopping', at: new Date(this.now()).toISOString(), ...(device && { device }) };
+    this.save(task, task.state, `${stepId}:taken_over`);
+    controller.abort(new Error('taken_over'));
+    return this.status(task.id);
+  }
+
+  awaitHandback(task, step, signal) {
+    step.takeover = { ...(step.takeover || { at: new Date(this.now()).toISOString() }), state: 'active' };
+    this.save(task, task.state, `${step.id}:takeover_active`);
+    const key = task.id + ':' + step.id;
+    return new Promise((resolve, reject) => {
+      const abort = () => { (this.handbacks ||= new Map()).delete(key); reject(signal.reason); };
+      if (signal.aborted) { abort(); return; }
+      signal.addEventListener('abort', abort, { once: true });
+      (this.handbacks ||= new Map()).set(key, () => { signal.removeEventListener('abort', abort); resolve(); });
+    });
+  }
+
+  handbackStep(task, stepId, text) {
+    const step = (task.steps || []).find((item) => item.id === stepId);
+    if (!step) throw new Error('unknown_step');
+    const resume = this.handbacks?.get(task.id + ':' + stepId);
+    if (!step.takeover || !resume) throw new Error('step_not_taken_over');
+    if (text !== undefined && (typeof text !== 'string' || text.length > 2000)) throw new Error('invalid_guidance');
+    // kind/note: the app shows this as 「接管交还」 in the person's words, not as their guidance in the member's.
+    step.guidance = [...(step.guidance || []), { from: 'person', kind: 'handback', ...(text?.trim() && { note: text.trim() }), at: new Date(this.now()).toISOString(),
+      text: 'The person took this step over and worked in this same conversation in your CLI\u2019s own terminal; they have ' +
+        'now handed it back. Check what happened in the conversation and in the working folder since your last turn, keep ' +
+        'what they did, then finish the step and report.' + (text?.trim() ? ' Their note: ' + text.trim() : '') }].slice(-10);
+    delete step.takeover;
+    this.handbacks.delete(task.id + ':' + stepId);
+    this.save(task, task.state, `${stepId}:handed_back`);
+    // The terminal's CLI must be gone before the step's own run resumes the same conversation.
+    this.endTakeoverTerminal(task.id, stepId).then(resume, resume);
+    return this.status(task.id);
+  }
+
+  // agentdesk-cli.js `step` writes its CLI's pid to state/takeovers/<task>~<step>.pid (both run as the service user).
+  async endTakeoverTerminal(taskId, stepId) {
+    const file = path.join(this.config.stateDir, 'takeovers', taskId + '~' + stepId + '.pid');
+    let pid;
+    try { pid = Number(await readFile(file, 'utf8')); } catch { return; }
+    await unlink(file).catch(() => {});
+    if (!Number.isInteger(pid) || pid < 2) return;
+    const alive = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    try { process.kill(pid, 'SIGHUP'); } catch { return; }
+    for (let waited = 0; alive() && waited < 8000; waited += 200) {
+      if (waited === 4000) try { process.kill(pid, 'SIGKILL'); } catch {}
+      await delay(200);
+    }
+  }
+
+  // What agentdesk-cli.js spawns in the person's terminal: only for the device that owns the task, only while the
+  // step is taken over and its CLI run has ended.
+  takeoverLaunch(task, stepId, device) {
+    const step = (task.steps || []).find((item) => item.id === stepId);
+    if (!step) throw new Error('unknown_step');
+    if (!device || task.owner !== device) throw new Error('task_access_denied');
+    if (step.takeover?.state !== 'active') throw new Error(step.takeover ? 'takeover_starting' : 'step_not_taken_over');
+    const saved = this.stepLaunches?.get(task.id + ':' + stepId);
+    if (!saved) throw new Error('takeover_launch_unknown');
+    return interactiveLaunch({ ...saved, session: step.session });
+  }
+
   // The person stops one step (it looks stuck or wrong); the lead then reassigns it.
   // A stopped step waits for the person's choice (another member, or leave it): it is not handed to the next model
   // at once (2026-12-03: push-2 was stopped and the handover started it again on the next model). A step between
@@ -2713,19 +2790,27 @@ event(task, state, detail) {
       calls.push(call);
       this.save(task, task.state, task.detail, false);
       this.recordCall(call.provider);
+      const gitView = config.sandbox && step.role !== 'codex' ? await sandboxGit(this.config.workspaces[task.workspace].repository,
+        folder, path.join(this.config.stateDir, 'worktrees', task.id, '.git-views', step.id), stepSignal) : undefined;
+      const effort = step.effort || (step.role === LEAD_ROLE && task.leadEffort &&
+        effortsFor(step.role, this.config.adapters[step.role], step.model).includes(task.leadEffort) ? task.leadEffort : undefined);
+      // A takeover left over from before a restart (its wait is gone): the step simply runs on.
+      if (step.takeover && !this.handbacks?.has(stepKey)) delete step.takeover;
+      // What the person's takeover terminal opens with (takeoverLaunch): this run's CLI, folder, sandbox and history.
+      (this.stepLaunches ||= new Map()).set(stepKey, { name: step.role, config, cwd: folder, readonly: !step.write,
+        model: step.model, effort, gitView, history: 'group-' + task.owner, attachmentDirectory,
+        readPaths: mount ? [mount.home] : [], hidePaths: mount && task.snapshot && mount.project ? [mount.project] : [] });
       const result = await run({
         ...(useTeam && {
           taskId: task.id, stepId: step.id, owner: task.owner, project: task.project,
           repository: this.config.workspaces[task.workspace].repository,
         }),
-        gitView: config.sandbox && step.role !== 'codex' ? await sandboxGit(this.config.workspaces[task.workspace].repository,
-          folder, path.join(this.config.stateDir, 'worktrees', task.id, '.git-views', step.id), stepSignal) : undefined,
+        gitView,
         name: step.role, config, cwd: folder, prompt, readonly: !step.write,
         timeout: budget.outer, printTimeoutMs: budget.print, signal: stepSignal,
         log: path.join(this.config.stateDir, 'logs', task.id, step.id + '.log'),
         session: step.session, model: step.model, history: 'group-' + task.owner,
-        effort: step.effort || (step.role === LEAD_ROLE && task.leadEffort &&
-          effortsFor(step.role, this.config.adapters[step.role], step.model).includes(task.leadEffort) ? task.leadEffort : undefined),
+        effort,
         mcp: mcp && { socket: mcp.socket, capability, ...(task.snapshot && { scope: localTools }) },
         attachmentDirectory,
         readPaths: mount ? [mount.home] : [],
@@ -4240,6 +4325,11 @@ event(task, state, detail) {
           this.save(task, savedState(), step.id + ':local_operation_unknown');
           throw error;
         }
+        // The person took the step over in a terminal: wait until they hand it back, then go on in the same session.
+        if (error.message === 'taken_over') {
+          await this.awaitHandback(task, step, signal);
+          continue;
+        }
         // The CLI stopped at its own print deadline: the conversation is intact, so continue it instead
         // of paying for the step again. The limit keeps a model that never finishes from running forever.
         if (error.message.startsWith('cli_print_timeout') && step.session) {
@@ -5398,6 +5488,23 @@ event(task, state, detail) {
           operation: 'cancel', request_id: run.requestId,
         }, 5000);
       });
+    }
+    // 派遣单聊「终端」 from the app: take a running step over, or hand it back (the step runs on in its conversation).
+    if (['takeover_step', 'handback_step'].includes(body.operation)) {
+      if (!task || !owner) throw new Error('task_access_denied');
+      if (typeof body.stepId !== 'string' || !/^[\w-]{1,64}$/.test(body.stepId)) throw new Error('invalid_step');
+      return body.operation === 'takeover_step' ? this.takeoverStep(task, body.stepId, task.owner)
+        : this.handbackStep(task, body.stepId, body.reply);
+    }
+    // 派遣单聊「终端」: agentdesk-cli.js on behalf of the device its CLI key belongs to (admin socket). Only for that
+    // device's own tasks. takeover_launch takes the step over if it is not yet, and says what to run once it is.
+    if (['takeover_launch', 'takeover_handback'].includes(body.operation) && route === 'admin') {
+      if (!task) throw new Error('unknown_task');
+      if (typeof body.stepId !== 'string' || !/^[\w-]{1,64}$/.test(body.stepId)) throw new Error('invalid_step');
+      if (typeof body.device !== 'string' || !body.device || task.owner !== body.device) throw new Error('task_access_denied');
+      if (body.operation === 'takeover_handback') return this.handbackStep(task, body.stepId, body.reply);
+      if (!task.steps?.find((item) => item.id === body.stepId)?.takeover) this.takeoverStep(task, body.stepId, body.device);
+      return this.takeoverLaunch(task, body.stepId, body.device);
     }
     if (body.operation === 'stop_step') {
       if (!owner) throw new Error('task_access_denied');

@@ -392,5 +392,5 @@
   window.AgentDeskHover?.register('quota', (element) => data && !data.offline ? `<div class="hc-quota">${card(element.dataset.quotaRole)}</div><p class="hc-hint">点击打开额度与分工</p>` : '');
   window.AgentDeskHover?.register('quota-offline', () => '<b>额度读不到</b><p>主控还没连上。连上后这里每分钟自动刷新。</p>');
 
-  window.__quotaView = { open, card: (role) => data && !data.offline ? card(role) : '', snapshot: () => data, async latest() { if (!data || Date.now() - loadedAt > LIVE_MS) await load(); return data; } };
+  window.__quotaView = { open, used: (role) => usedOf(role), card: (role) => data && !data.offline ? card(role) : '', snapshot: () => data, async latest() { if (!data || Date.now() - loadedAt > LIVE_MS) await load(); return data; } };
 })();
