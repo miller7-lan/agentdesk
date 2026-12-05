@@ -83,3 +83,14 @@ test('applySettings writes skin, layout, variables and wallpaper flag', () => {
   assert.equal(doc.documentElement.dataset.wall, undefined);
   assert.equal(doc.documentElement.dataset.skin, 'classic');
 });
+test('开机动画 can be 新版 (always), 原版 (classic) or off', () => {
+  const appearance = require('../src/appearance');
+  assert.equal(appearance.normalizeSettings({ boot: 'classic' }).boot, 'classic');
+  assert.equal(appearance.normalizeSettings({ boot: 'off' }).boot, 'off');
+  assert.equal(appearance.normalizeSettings({ boot: 'always' }).boot, 'always');
+  assert.equal(appearance.normalizeSettings({ boot: 'anime' }).boot, 'always');
+  const fs = require('node:fs'); const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.html'), 'utf8');
+  assert.match(html, /<option value="always">新版<\/option><option value="classic">原版<\/option><option value="off">关闭<\/option>/);
+  assert.match(fs.readFileSync(path.join(__dirname, '..', 'src', 'boot.js'), 'utf8'), /!introBroken && !classicChosen\(\)/);
+});

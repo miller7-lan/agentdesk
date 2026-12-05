@@ -36,7 +36,8 @@
       bright: Math.round(number(src.bright, DEFAULTS.bright, 0.6, 1.3) * 100) / 100,
       wallpaper: src.wallpaper === 'custom' ? 'custom' : 'none',
       wallpaperBlur: Math.round(number(src.wallpaperBlur, DEFAULTS.wallpaperBlur, 0, 30)),
-      boot: src.boot === 'off' ? 'off' : 'always',
+      // always: the anime intro (新版); classic: the original sequence (原版); off: no boot animation.
+      boot: src.boot === 'off' || src.boot === 'classic' ? src.boot : 'always',
     };
   }
 

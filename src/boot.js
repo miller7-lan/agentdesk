@@ -46,6 +46,8 @@
   const INTRO_SRC = 'intro/index.html?embed=1&drive=host&bg=transparent';
   const INTRO_LOAD_TIMEOUT = 3000;
   let introBroken = false;
+  // 外观 › 开机动画: 原版 (classic) always plays the original sequence instead of the anime intro.
+  const classicChosen = () => { try { return JSON.parse(localStorage.getItem('agentdesk.appearance'))?.boot === 'classic'; } catch { return false; } };
 
   function size() {
     const width = innerWidth;
@@ -299,7 +301,7 @@
     root.dataset.bootplay = 'yes';
     root.dataset.boot = 'playing';
     $('bootBuild').textContent = 'V' + (window.desk.system.version || '');
-    if (!motion.matches && !introBroken) {
+    if (!motion.matches && !introBroken && !classicChosen()) {
       startIntro();
       return;
     }

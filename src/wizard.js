@@ -128,7 +128,7 @@
         button('重新检测', runChecks);
         break;
       case 'appearance':
-        paragraph('可选择浅色或深色、Aqua 或经典皮肤，并关闭开机动画。');
+        paragraph('可选择浅色或深色、Aqua 或经典皮肤，开机动画可选新版、原版或关闭。');
         button('打开外观设置', () => $('appearanceBtn').click());
         break;
       case 'complete':
