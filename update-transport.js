@@ -7,7 +7,9 @@
 // download fallback and sha512 checks all stay in electron-updater.
 
 const http = require('node:http');
-const { randomBytes, timingSafeEqual } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { randomBytes, timingSafeEqual, createHash } = require('node:crypto');
 const { latestYaml, feedFileName } = require('./orchestrator/update-manifest');
 
 // Bounded by the control channel: one frame is at most MAX_FRAME (192 KiB, orchestrator/transport.js) and carries
@@ -143,6 +145,103 @@ function createLoopbackFeed({ manifest, read, chunk = READ_CHUNK, parallel = PAR
   };
 }
 
+// Resumable downloads (0.11.4): every chunk read from VPS2 is also kept on this computer, so a download that broke
+// off (a dropped line, the app closed, the computer asleep) continues where it stopped instead of starting over —
+// on Windows and macOS alike, since both read through this feed. The cache sits under the updater's own folder:
+// one folder per file, named by the file's sha512 from the validated manifest, holding the bytes at their offsets
+// and an append-only index with one line per finished chunk ("<index> <sha256 of the chunk>"). A chunk is only
+// listed after its bytes are written, and its hash is checked again when it is served, so a torn write or a damaged
+// file is simply read again from VPS2. electron-updater still checks the whole file's sha512 at the end.
+const cacheKey = (sha512) => createHash('sha256').update(String(sha512)).digest('hex').slice(0, 32);
+
+function chunkCache({ dir, files, read, chunk = READ_CHUNK }) {
+  const entries = new Map(files.map((entry) => [entry.name, entry]));
+  const opened = new Map();
+  const stats = { fromCache: 0, fromServer: 0 };
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  // Folders of files this manifest no longer lists (an older version, a replaced build) are removed.
+  const keep = new Set(files.map((entry) => cacheKey(entry.sha512)));
+  for (const name of fs.readdirSync(dir)) {
+    if (/^[0-9a-f]{32}$/.test(name) && !keep.has(name)) fs.rmSync(path.join(dir, name), { recursive: true, force: true });
+  }
+  function open(entry) {
+    if (opened.has(entry.name)) return opened.get(entry.name);
+    const folder = path.join(dir, cacheKey(entry.sha512));
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    const data = path.join(folder, 'data');
+    const index = path.join(folder, 'chunks');
+    const have = new Map();
+    try {
+      for (const line of fs.readFileSync(index, 'utf8').split('\n')) {
+        const [i, hash] = line.trim().split(' ');
+        if (/^\d+$/.test(i) && /^[0-9a-f]{64}$/.test(hash || '')) have.set(Number(i), hash);
+      }
+    } catch {}
+    const fd = fs.openSync(data, fs.existsSync(data) ? 'r+' : 'w+', 0o600);
+    const state = { fd, index, have, pending: new Map() };
+    opened.set(entry.name, state);
+    return state;
+  }
+  async function piece(entry, state, i) {
+    const start = i * chunk;
+    const length = Math.min(chunk, entry.size - start);
+    const known = state.have.get(i);
+    if (known) {
+      const bytes = Buffer.alloc(length);
+      const got = fs.readSync(state.fd, bytes, 0, length, start);
+      if (got === length && createHash('sha256').update(bytes).digest('hex') === known) { stats.fromCache += length; return bytes; }
+      state.have.delete(i);
+    }
+    // Two requests for the same chunk at once (a range request overlapping the full download) share one read.
+    if (state.pending.has(i)) return state.pending.get(i);
+    const job = (async () => {
+      const bytes = await read(entry.name, start, length);
+      if (!Buffer.isBuffer(bytes) || bytes.length !== length) throw new Error('update_read_short');
+      stats.fromServer += length;
+      try {
+        fs.writeSync(state.fd, bytes, 0, length, start);
+        const hash = createHash('sha256').update(bytes).digest('hex');
+        fs.appendFileSync(state.index, i + ' ' + hash + '\n', { mode: 0o600 });
+        state.have.set(i, hash);
+      } catch {}   // a full disk only costs the resume, not the download
+      return bytes;
+    })();
+    state.pending.set(i, job);
+    try { return await job; } finally { state.pending.delete(i); }
+  }
+  const cached = async (name, offset, length) => {
+    const entry = entries.get(name);
+    if (!entry) return read(name, offset, length);
+    const state = open(entry);
+    const end = Math.min(offset + length, entry.size);
+    const parts = [];
+    for (let i = Math.floor(offset / chunk); i * chunk < end; i++) {
+      const bytes = await piece(entry, state, i);
+      const from = Math.max(offset, i * chunk) - i * chunk;
+      const to = Math.min(end, i * chunk + bytes.length) - i * chunk;
+      parts.push(bytes.subarray(from, to));
+    }
+    return Buffer.concat(parts);
+  };
+  cached.stats = stats;
+  cached.close = () => { for (const state of opened.values()) { try { fs.closeSync(state.fd); } catch {} } opened.clear(); };
+  // How much of each file is already here, for the progress shown before a resumed download starts.
+  cached.progress = (name) => {
+    const entry = entries.get(name);
+    if (!entry) return 0;
+    const state = open(entry);
+    let bytes = 0;
+    for (const i of state.have.keys()) bytes += Math.min(chunk, entry.size - i * chunk);
+    return Math.min(bytes, entry.size);
+  };
+  return cached;
+}
+
+// The cache is no longer needed once the update is installed (or nothing is offered): remove it all.
+function clearChunkCache(dir) {
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
+}
+
 // The feed URL handed to electron-updater: only the address this process generated for itself.
 function loopbackFeedUrl(value) {
   try {
@@ -185,4 +284,4 @@ function controlChannelReader(control, { version, platform, arch, chunk = READ_C
   };
 }
 
-module.exports = { createLoopbackFeed, loopbackFeedUrl, controlChannelReader, parseRange, READ_CHUNK, PARALLEL_READS };
+module.exports = { createLoopbackFeed, loopbackFeedUrl, controlChannelReader, chunkCache, clearChunkCache, parseRange, READ_CHUNK, PARALLEL_READS };

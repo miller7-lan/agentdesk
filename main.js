@@ -2647,18 +2647,33 @@ async function prepareForUpdateQuit() {
 }
 
 function startUpdates() {
-  const { createLoopbackFeed, controlChannelReader } = require('./update-transport');
+  const { createLoopbackFeed, controlChannelReader, chunkCache, clearChunkCache } = require('./update-transport');
   registerUpdateProbes();
+  // Resumable downloads: chunks already fetched stay in update-cache and are not read from VPS2 again. The cache
+  // belongs to one offered version (update-cache/version); once that version (or a newer one) runs, it is removed.
+  const cacheDir = path.join(app.getPath('userData'), 'update-cache');
+  try {
+    const cachedVersion = fs.readFileSync(path.join(cacheDir, 'version'), 'utf8').trim();
+    const newer = (a, b) => { const x = a.split('.').map(Number), y = b.split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
+    if (!newer(cachedVersion, app.getVersion())) clearChunkCache(cacheDir);
+  } catch {}
   const buildInfo = readJsonQuiet(path.join(__dirname, 'build-info.json')) || {};
   updates = createUpdateManager({
     app, buildInfo: { signed: buildInfo.signed === true }, settings: appConfig.value.update || {}, logger,
     transport: {
       manifest: (request) => orchestratorControl({ operation: 'client_update', update: request }),
       async openFeed(manifest) {
-        const read = controlChannelReader(orchestratorControl, { version: manifest.version, platform: manifest.platform, arch: process.arch });
+        const remoteRead = controlChannelReader(orchestratorControl, { version: manifest.version, platform: manifest.platform, arch: process.arch });
+        let read = remoteRead;
+        try {
+          read = chunkCache({ dir: cacheDir, files: [...manifest.files, ...manifest.previousBlockmaps], read: remoteRead });
+          fs.writeFileSync(path.join(cacheDir, 'version'), manifest.version + '\n', { mode: 0o600 });
+          const resumed = manifest.files.reduce((sum, entry) => sum + read.progress(entry.name), 0);
+          if (resumed) logger?.audit('update_download', { status: 'resumed', version: manifest.version, bytes: resumed });
+        } catch { read = remoteRead; }   // no cache (disk, permissions): download as before
         const feed = createLoopbackFeed({ manifest, read });
         const { url, headers } = await feed.listen();
-        return { url, headers, stats: feed.stats, close: () => feed.close() };
+        return { url, headers, stats: feed.stats, close: () => { read.close?.(); return feed.close(); } };
       },
     },
     createUpdater: (options, { manualInstall = false } = {}) => {

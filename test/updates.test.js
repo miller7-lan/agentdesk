@@ -774,3 +774,49 @@ test('0.8.6: the Mac self-update helper script unpacks, checks the signature, ke
   for (const part of ['ditto -x -k', 'codesign --verify --deep', 'xattr -dr com.apple.quarantine', 'open "$app"', 'AgentDesk-backups']) assert.ok(SCRIPT.includes(part), part);
   if (process.platform !== 'win32') assert.equal(require('child_process').spawnSync('bash', ['-n', '-c', SCRIPT]).status, 0);
 });
+
+test('resumable download: chunks already fetched come from the local cache, damaged ones are read again', async () => {
+  const { chunkCache } = require('../update-transport');
+  const fsx = require('node:fs'); const osx = require('node:os'); const pathx = require('node:path');
+  const dir = fsx.mkdtempSync(pathx.join(osx.tmpdir(), 'update-cache-'));
+  const content = Buffer.from(Array.from({ length: 1000 }, (_, i) => i % 251));
+  const entry = { name: 'AgentDesk-9.9.9-setup.exe', size: content.length, sha512: 'a'.repeat(86) + '==' };
+  let served = 0;
+  let failAfter = Infinity;
+  const read = async (name, offset, length) => {
+    if (served >= failAfter) throw new Error('network');
+    served += length;
+    return content.subarray(offset, offset + length);
+  };
+  // First attempt breaks off after 300 bytes (3 chunks of 100).
+  failAfter = 300;
+  let cache = chunkCache({ dir, files: [entry], read, chunk: 100 });
+  const parts = [];
+  await assert.rejects(async () => { for (let o = 0; o < 1000; o += 100) parts.push(await cache(entry.name, o, 100)); }, /network/);
+  assert.equal(parts.length, 3);
+  cache.close();
+  // Second attempt (a new session): the first 300 bytes come from the cache, only 700 from the server.
+  served = 0; failAfter = Infinity;
+  cache = chunkCache({ dir, files: [entry], read, chunk: 100 });
+  assert.equal(cache.progress(entry.name), 300);
+  const whole = await cache(entry.name, 0, 1000);
+  assert.ok(whole.equals(content));
+  assert.equal(served, 700);
+  assert.equal(cache.stats.fromCache, 300);
+  // An unaligned range is cut from whole cached chunks.
+  assert.ok((await cache(entry.name, 150, 120)).equals(content.subarray(150, 270)));
+  cache.close();
+  // A damaged chunk on disk fails its hash and is read again from the server.
+  const folder = fsx.readdirSync(dir).find((name) => /^[0-9a-f]{32}$/.test(name));
+  const fd = fsx.openSync(pathx.join(dir, folder, 'data'), 'r+'); fsx.writeSync(fd, Buffer.from([255]), 0, 1, 5); fsx.closeSync(fd);
+  served = 0;
+  cache = chunkCache({ dir, files: [entry], read, chunk: 100 });
+  assert.ok((await cache(entry.name, 0, 100)).equals(content.subarray(0, 100)));
+  assert.equal(served, 100);
+  cache.close();
+  // A manifest that no longer lists the file (a newer version) removes its cache.
+  cache = chunkCache({ dir, files: [{ ...entry, sha512: 'b'.repeat(86) + '==' }], read, chunk: 100 });
+  assert.equal(fsx.existsSync(pathx.join(dir, folder)), false);
+  cache.close();
+  fsx.rmSync(dir, { recursive: true, force: true });
+});
