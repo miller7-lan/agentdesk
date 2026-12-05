@@ -19,7 +19,29 @@ systemctl restart agentdesk-wechat
 凭据存 `/var/lib/agentdesk-orchestrator/wechat/ilink-account.json`（0600），收信游标和各用户最近的 `context_token` 存 `ilink-state.json`。扫码人自动是管理员（白名单）。日志出现 `-14 session expired` 时服务暂停 1 小时；持续出现就重新登录（`login.js --force`）。出站文件上限按 50MB，入站 100MB；文件用 AES-128-ECB 加密后走微信 CDN。
 
 
-## 1. 用法（引导式）
+## 0.4 再开一个隔离的 ClawBot（给别人用，2026-11-24）
+
+一个 ClawBot 绑定一个扫码的微信号。给别人用时让对方用自己的微信扫码，得到他自己的 ClawBot，背后跑独立实例：配置 `/etc/agentdesk-orchestrator/wechat-<名>.json`（照 `wechat-extra.example.json`：`dataDir` 独立、`ownerIsAdmin: false`、`devices: false`），服务 `agentdesk-wechat@<名>`。登录凭据、任务、文件、编号与主 ClawBot 完全分开；扫码人只是普通成员（只有办公流程，不能选模型、不能操作电脑）。CLI 登录和额度与主 ClawBot 共用。
+
+```sh
+install -m 640 -o root -g agentdesk orchestrator/wechat/wechat-extra.example.json /etc/agentdesk-orchestrator/wechat-2.json
+install -m 644 orchestrator/agentdesk-wechat@.service /etc/systemd/system/ && systemctl daemon-reload
+sudo install -m 755 orchestrator/wechat/wechat-login.sh /usr/local/bin/wechat-login
+wechat-login 2   # 对方扫码；成功后自动重启 agentdesk-wechat@2
+systemctl enable --now agentdesk-wechat@2
+```
+
+## 0.5 管理员和普通成员（2026-11-24）
+
+- **管理员**：扫码登录 ClawBot 的人 + `wechat.json` 的 `admins`。发的消息（命令除外）直接交给所选 CLI，**默认接着当前对话**，`/新` 开新对话；`/1`～`/4`（或 `/模型1～4`）随时在 Claude Opus / GPT（Codex）/ Antigravity / Grok 间切换（换 AI 即开新对话）；`/停` 停止当前回复。交给 AI 的消息先回「📨 已接收，请稍后…」；快捷指令执行成功都回 ✅ 提示。
+- AI 能做办公文件（`out/` 的新文件发回微信），也能经 MCP 工具（`orchestrator/mcp.js` 的 `remote` 范围，`wechat/remote.js`）操作所选电脑：整机文件增删改查（覆盖前 Bridge 备份、删除进废纸篓）、执行命令（Mac 上凭据目录仍被沙箱挡住）、桌面操作、`remote_save_screenshot` 截屏发回、`remote_fetch_file` 取回文件、`remote_push_file` 把成品放到电脑。截屏等都由 CLI 自己调工具，服务不硬编码。
+- 电脑操作走主控 `admin.sock` → 对应 Bridge（`devices.js`）；每轮对话发一次性 capability，只能操作本轮选中的电脑、只能把文件存进本对话目录。
+- 2026-11-24 实测：Codex、Grok 能用全部远程工具（截屏发回、改文件、执行命令）；Antigravity 只能用文件增删改查——它的 `homes/antigravity/.gemini/config/mcp_config.json` 有固定 `enabledTools` 白名单（与主控群聊共用），要放开命令/桌面/截屏需在白名单加 `local_shell_run`、`local_desktop`、`remote_*`（会同时影响群聊里 Antigravity 的 local 步骤）。Claude 当时 5 小时额度剩 2%，未实测。
+- **设备在线提醒**：每分钟查一次各电脑（`devices`，默认只有 Mac）到主控的 SSH/Relay 通道；上线立即提醒、连续 2 次查不到才算离线，提醒所有管理员；服务启动时有离线的也提醒一次。`/设备` 马上现查一次各电脑（不等轮询、不防抖）；`/电脑` 查看并 `/电脑2` 切换要操作的电脑。电脑要「开机即连」：Bridge 用 LaunchAgent（RunAtLoad + KeepAlive）常驻并用 `desktopExecutable`，不依赖打开 AgentDesk（Mac 端提示词见 `docs/WECHAT-MAC-BRIDGE-PROMPT.md`）。
+- **普通成员**：只有办公流程（下面第 1 节）。任务做完后接着发消息 = 继续改上一个任务；`/新` 开新任务。
+- **隔离**：每人自己的任务编号（#1 起）和目录 `wechat/users/<userid 哈希>/{tasks/<编号>,pending,ask}`；查询都按本人过滤，AI 的当前目录只是本人的一个任务目录（沙箱看不到别人的）。旧数据启动时自动迁移。
+
+## 1. 用法（普通成员，引导式）
 
 | 步骤 | 你发 | 机器人 |
 |---|---|---|
@@ -38,10 +60,14 @@ systemctl restart agentdesk-wechat
 
 | 命令 | 作用 |
 |---|---|
-| `/0` | 显示帮助（这张对应表） |
-| `/1` | 查看历史任务（最近 10 个） |
-| `/2` | 取消当前这一步（收集、出方案中、看方案都可以），重新开始 |
-| `/3问题` | 快问快答，例 `/3今天星期几`：便宜模型只读回答，不建任务 |
+| `/help` | 显示详细指令（`/帮助`、`/0` 也行） |
+| `/1`～`/4` | 管理员随时切换 AI：Claude Opus / Codex / Antigravity / Grok（换 AI 即开新对话）；`/模型` 看当前 |
+| `/新` | 开新任务（管理员：新对话） |
+| `/工作` `/管理` | 管理员切换模式：工作模式走普通成员的引导流程（选档→方案→完成）；管理员模式消息直接交给所选 AI。`/模式` 看当前，重启不丢 |
+| `/额度` | 管理员现查各 AI 剩余额度（5 小时和本周、恢复时间；不派活的标 ⚠️）。普通成员看不到任何额度信息：额度不够时只显示「AI 暂时繁忙」，换 AI 的说明也不发给他们 |
+| `/历史` | 查看历史任务（最近 10 个） |
+| `/停` | 取消当前这一步（收集、出方案中、看方案都可以）；管理员：停止当前回复 |
+| `/问问题` | 快问快答，例 `/问今天星期几`：便宜模型只读回答，不建任务 |
 | `/进12` | 接着修改 #12 的成品：发修改要求后「开始」，交给原执行 AI，不再出方案 |
 | `/看12` | 查看 #12 详情（方案、成品、没发出去的文件） |
 | `/停12` | 停止 #12（执行中、排队中或方案阶段） |
@@ -60,7 +86,7 @@ systemctl restart agentdesk-wechat
 - **组长**（默认 Claude Opus，只读）按所选档位出方案：给用户看的方案摘要 + 给执行者的完整简报 + 执行预计分钟数。用户确认前不动手。
 - 执行者只按确认后的最新简报一次做完，不验收、不中途干预。
 - **时间提醒**：方案和提交时显示预计用时（组长估计，没有就用上表）；执行超过预计 1.5 倍时提醒一次。只求让用户心里有数，不求准。
-- **额度**：出方案前查组长，执行前查执行者（`orchestrator/quotas.js`，缓存 60 秒）。看 5 小时窗口，没有的看周额度；**剩余低于 8%** 的不用，都不够时回「🪫 额度不够」和恢复时间，之后 `/重试编号`。读不到额度时不拦。
+- **额度**：出方案前查组长，执行前查执行者，管理员助理每轮查当前 AI（`orchestrator/quotas.js`，读各 CLI 自己的额度接口，不耗模型额度，缓存 60 秒）。**5 小时剩余低于 8%，或本周剩余低于 3%** 的不派活，按顺序自动换下一个够的（组长/中高档：Claude → GPT → Antigravity → Grok；低档：Antigravity → Grok → GPT → Claude；管理员助理按 /1～/4 顺序，换了就记住并开新对话）。每次自动换都马上提醒管理员（同样的切换一小时提醒一次）；普通成员不提。全都不够时普通成员看到「AI 暂时繁忙」，之后 `/重试编号`。读不到额度时不拦。
 - 没确认的方案 3 天后自动取消。
 
 ## 3. 身份、多人与权限
@@ -69,7 +95,7 @@ systemctl restart agentdesk-wechat
 - **群里不处理任务和文件**；所有结果只发到所有者单聊，不会发到群里或别人那里。
 - 发消息带上对方最近一条消息的 `context_token`（存在 `ilink-state.json`，重启后仍可主动发）。
 - **白名单** `allowUsers`：扫码登录 ClawBot 的人自动在内；其他人收到固定回复，日志打印其 userid 以便登记。当前只有管理员本人，模型订阅不对外开放。
-- **限流**（`limits`）：每人每分钟 30 条消息、同时最多 2 个排队/执行中的任务、24 小时 20 个任务、`/3` 快问快答每小时 30 次。全局同时只执行 1 个任务。
+- **限流**（`limits`）：每人每分钟 30 条消息、同时最多 2 个排队/执行中的任务、24 小时 20 个任务、`/问` 快问快答每小时 30 次。全局同时只执行 1 个任务。
 - 微信里**没有** shell、root、本机 Bridge 或主控访问；AI 只在本任务的 bubblewrap 沙箱目录里读写。
 
 ## 4. 文件
@@ -124,7 +150,7 @@ journalctl -u agentdesk-wechat -f      # 应看到 ilink connected
 
 改 `wechat.json` 后 `systemctl restart agentdesk-wechat`。
 
-`wechat.json` 字段：`allowUsers`、`minQuotaPercent`（8）、`limits`、`sendPreview`（true）、`tiers`（覆盖各档 provider/model，见 `runner.js` 的 `DEFAULTS`）、`ask`（`/3` 快问快答用的模型）、`retention.days`（30）、`retention.draftDays`（3）、`deliveryRetry`。
+`wechat.json` 字段：`allowUsers`、`minQuotaPercent`（5 小时门槛 8）、`minWeeklyQuotaPercent`（本周门槛 3）、`limits`、`sendPreview`（true）、`tiers`（覆盖各档 provider/model，见 `runner.js` 的 `DEFAULTS`）、`ask`（`/问` 快问快答用的模型）、`retention.days`（30）、`retention.draftDays`（3）、`deliveryRetry`。
 
 ## 8. 办公工具链
 

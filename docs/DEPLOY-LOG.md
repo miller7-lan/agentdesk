@@ -648,12 +648,37 @@
 - **验证**：`npm test` 612 通过、0 失败；服务 `active`，启动无报错；`ad gc --dry-run` 计划为空、`orphanGuard: no_task_records`；首轮正式清理（10:54Z）`ok: true`，无删除、无错误，`ad doctor` 的 `cleanup` 已显示该结果；`worktrees/` 下 31 个无主目录仍在（留待人工处理）。`missingRepositories` 报 mac/lenovo/win3 三个镜像仓库不存在（只报告，不处理）。
 - **回滚**：`sudo cp -a /opt/agentdesk-orchestrator.bak-20261125-deploy-cleanup/*.js /opt/agentdesk-orchestrator/`，重启主控并手动启动 `agentdesk-home-mount`。
 
+## 2026-11-24 22:56 CST 微信助手：合盖短暂唤醒不再算上线
+- 查因：Mac 合盖后 macOS 会定时短暂唤醒（Power Nap/维护），Bridge 能应答几十秒随即再睡，于是 20:53、22:39、22:45 报上线、随后又报离线；Mac 上 15 分钟一次的 dazzle-probe 在 20:42–22:51 没跑，证明期间在睡眠。
+- devices.js 新增 `deviceOnlineChecks`（默认 3）：连续 3 次（约 3 分钟）查到才算上线；离线仍是连续 2 次查不到。/电脑 现查不受影响。
+- 两个实例已重启 active；备份 devices.js.bak-*-wake。
+## 2026-11-24 22:48 CST 微信助手：关闭 Mac 上线/离线主动提醒
+- 原因：用户合盖/开盖时反复收到上线/离线提醒，打扰。
+- service.js 新增 wechat.json `deviceNotify`（默认 true）；false 时仍轮询、写日志，`/电脑` 仍可查，但不主动推送，启动时也不推离线提示。
+- 主实例 /etc/agentdesk-orchestrator/wechat.json 设 `"deviceNotify": false`（备份 *.bak-*-notify）；@2（联想）不变，仍提醒。
+- 两个实例已重启，active。恢复：删掉该键或改 true 后 `systemctl restart agentdesk-wechat`。
+
+## 2026-11-24 微信办公助手：管理员助理 + 远程电脑 + 设备在线提醒 + 按用户隔离（feat/wechat-admin）
+
+- VPS2：部署 `orchestrator/wechat/*.js`（新增 devices.js、remote.js）到 `/opt/agentdesk-orchestrator/wechat/`；`orchestrator/mcp.js`（新增 `remote` 工具范围，原有范围不变）、`orchestrator/adapters.js`（`mcp.scopeArg` 把范围放进 MCP 服务参数）到 `/opt/agentdesk-orchestrator/`。只重启 `agentdesk-wechat`；主控进程不重启（新 mcp.js 只在新起的 MCP 子进程生效，主控用的范围行为不变）。
+- 数据：`tasks.json` 升级到 v2（每人编号、`users/<哈希>/tasks/<编号>`），原 #1 迁移到管理员目录。备份 `/var/lib/agentdesk-orchestrator/wechat.bak-20261124`。
+- 实测：经 admin.sock 对 Mac 截屏（2940×1912 PNG）、列桌面、在桌面建文件、执行命令均成功；Windows 离线，联想在线。
+- 回滚：恢复 `/opt/agentdesk-orchestrator/{wechat,mcp.js,adapters.js}` 的 `.bak-20261124` 备份和上面的数据备份，重启 `agentdesk-wechat`。
+
 ## 2026-11-24 19:50（北京时间）· 客户端 0.4.11 · Windows 后台常驻 Bridge
 
 - **改动**：新增 `background.js`；Windows 打包版在配置了主控 Bridge（`remote.json` 的 `orchestratorBridge`）时，把自己登记为开机启动（`HKCU\…\Run`，参数 `--background`）。后台启动不开窗口、只连主控并显示托盘图标；关掉窗口不退出（留在托盘、首次弹提示），托盘「退出」才真正退出并断开。再次打开 AgentDesk 会在同一进程里打开窗口。Bridge 没起来时照常开窗口。`config.json` 的 `"bridgeAtLogin": false` 可关闭开机启动。Mac 不受影响（仍是 LaunchAgent 独立 Bridge）。
 - **VPS2**：无改动。
 - **验证**：全部测试通过（新增 `test/background.test.js` 4 项）。Windows 实机（联想）待升级后核对：重启电脑不打开 AgentDesk，微信 `/设备` 显示联想在线。
 - **回滚**：发更高版本撤回；单台电脑可在 `config.json` 设 `"bridgeAtLogin": false` 后重开 AgentDesk 取消开机启动。
+
+## 2026-11-24 19:25（北京时间）· VPS2 · 微信助手电脑在线检测改为真实应答
+
+- **问题**：16:52 Mac 合盖/睡眠时 `/设备` 仍显示「在线 1.8 小时」。旧检测只看主控的 SSH/Relay 通道标记；睡眠的电脑不会断开 TCP，VPS2 sshd（ClientAliveInterval 900 × 3）约 45 分钟才发现，Relay 同理。
+- **改动**：`orchestrator/wechat/devices.js` 的 `probe` 在通道可用后再向 Bridge 发一次只读 `file.read locations`（默认 8 秒超时，`devicePingTimeoutMs` 可调），答不上来算离线；通道不可用时不发。新增 2 项测试。
+- **VPS2**：只替换 `/opt/agentdesk-orchestrator/wechat/devices.js`（原文件备份 `devices.js.bak-20261124-ping`），重启 `agentdesk-wechat` 与 `agentdesk-wechat@2`；主控未重启。
+- **验证**：微信相关测试 58 项全部通过；线上实测 Mac 在线（应答约 235 ms）、联想离线。
+- **回滚**：用备份文件覆盖回去并重启两个微信实例。
 
 ## 2026-11-24 17:15（北京时间）· VPS1 / VPS2 · 第三台 Windows（win3）预配置
 
