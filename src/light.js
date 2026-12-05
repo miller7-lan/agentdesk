@@ -102,7 +102,10 @@
       const rightward = guide ? to.left >= from.right : to.left > from.right;
       const x1 = guide ? (rightward ? from.right : from.left) : (rightward ? from.right : from.left + from.width / 2);
       const y1 = guide ? midY(from) : (rightward ? from.top + from.height / 2 : from.top);
-      const x2 = guide ? (rightward ? to.left : to.right) : (rightward ? to.left + 6 : to.left + to.width / 2);
+      // A small target (a node on the lane tree) is met at the edge of its highlight ring, level with its centre, so
+      // the line clearly points at that node; a wide one (a row) a little inside its left edge, as before.
+      const small = to.width <= 30 && to.height <= 30;
+      const x2 = guide ? (rightward ? to.left : to.right) : (rightward ? (small ? to.left + to.width / 2 - 13 : to.left + 6) : to.left + to.width / 2);
       const y2 = guide ? midY(to) : to.top + to.height / 2;
       const bend = Math.max(40, Math.abs(x2 - x1) * 0.45);
       const d = guide

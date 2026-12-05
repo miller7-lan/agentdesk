@@ -780,7 +780,7 @@ body.lancer-mode .light-links { z-index: 902; }
 .qv-drop:hover { color: var(--danger); }
 .qv-add { width: auto; max-width: 112px; flex: none; margin-left: 6px; height: 26px; padding: 0 6px; border: 1px dashed var(--border); border-radius: 13px; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
 .qv-member.qv-fill { outline: 1px dotted var(--border); outline-offset: -1px; color: var(--muted); font-weight: 500; }
-/* 补齐的候选很长时（所有 Claude 模型）：列表用省略号收尾，「卡住时换」不折行，完整列表在悬停提示里。 */
+/* 补齐的候选很长时：列表用省略号收尾，后面的小字不折行，完整列表在悬停提示里。 */
 .qv-member.qv-fill { max-width: 100%; min-width: 0; }
 .qv-fill-list { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qv-member small { flex: none; white-space: nowrap; }
@@ -1301,3 +1301,29 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
    引导线不在时，那条连线也画成同样的虚线。 */
 .process-flight-canvas path { stroke-width: 1.6; stroke-dasharray: 7 6; animation: link-flow .9s linear infinite; }
 body:has(.light-links g.guide:not([style*="display: none"])) .process-flight-canvas path { display: none; }
+
+/* 「重试」节点和图例：以前内圈是字符「↻」，字形不居中，看着歪；13px 的奇数尺寸又让它落在半像素上。
+   改为 14px，内圈用 CSS 画一段居中的圆弧（缺口朝右上，表示重来），不再依赖字体。 */
+#lancerShell .gy { width: 14px; height: 14px; position: relative; font-size: 0; color: transparent; }
+#lancerShell .gy::after { content: ""; position: absolute; inset: 2px; border: 1.5px solid var(--rd); border-top-color: transparent; border-radius: 50%; transform: rotate(45deg); }
+#lancerShell .trajectory-event-glyph--retry { width: 12px; height: 12px; position: relative; }
+#lancerShell .trajectory-event-glyph--retry::after { content: ""; inset: 2px; border: 1.5px solid #ff5b55; border-top-color: transparent; border-radius: 50%; transform: rotate(45deg); font-size: 0; }
+
+/* 节点外圈（选中高亮 .nd.hl、未开始的虚线圈）：宽高按含边框算，否则 1–1.5px 的边框让圈往右下偏，看着歪。 */
+#lancerShell .lancer-process .nd::before, #lancerShell .lancer-process .nd::after { box-sizing: border-box; }
+
+/* 派遣单聊：成员正在做这一步时，侧栏那一行有一道光沿边框循环流动（颜色是成员自己的颜色）。 */
+@property --adn-run-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
+#lancerShell .adn-record.adn-running { position: relative; }
+#lancerShell .adn-record.adn-running::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  background: conic-gradient(from var(--adn-run-angle), transparent 0 62%, color-mix(in srgb, var(--run) 40%, transparent) 80%, var(--run) 96%, transparent 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  filter: drop-shadow(0 0 2px color-mix(in srgb, var(--run) 55%, transparent));
+  animation: adn-run-orbit 2.4s linear infinite;
+}
+@keyframes adn-run-orbit { to { --adn-run-angle: 1turn; } }
+@media (prefers-reduced-motion: reduce) {
+  #lancerShell .adn-record.adn-running::after { animation: none; background: color-mix(in srgb, var(--run) 60%, transparent); }
+}

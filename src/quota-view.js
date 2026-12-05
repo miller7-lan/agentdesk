@@ -233,20 +233,16 @@
         return `${index ? '<span class="qv-arrow">›</span>' : ''}<span class="qv-member ${takesIt ? 'pick' : picked ? 'backup' : 'skip'}${item.added ? ' added' : ''}">
           ${avatars?.html(role === 'claude' ? 'lead' : role, { size: 18, still: true }) || ''}${names[role]}${model ? `<span class="qv-model">${esc(modelLabel(role, model))}</span>` : ''}<small>${why}</small>${arrows}${drop}</span>`;
       }).join('');
-      // Filled in automatically: the other members that can do this work step in when nobody above can take it;
-      // for the lead's work, Claude's other models are the fallbacks when the lead's model gets stuck.
+      // Filled in automatically: the other members that can do this work step in when nobody above can take it.
+      // (The lead's own model fallbacks are not listed here: the list of every Claude model was long and said little.)
       const inChain = new Set(list.map((item) => item.role));
       const fillRoles = LEAD.includes(key) ? [] : data.team.configured.filter((role) => role !== 'claude' && !inChain.has(role) &&
         (!WRITES.has(key) || (data.writeProviders || []).includes(role)));
-      const listedClaude = new Set(list.filter((item) => item.role === 'claude' && item.model).map((item) => item.model));
-      const fillModels = LEAD.includes(key) ? Object.keys(data.models?.claude?.models || {}).filter((model) => !listedClaude.has(model)) : [];
       let fill = '';
       if (fillRoles.length) {
         const taker = !picked && fillRoles.find((role) => takes(standing(role, key)));
         if (taker) picked = true;
         fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill ${taker ? 'pick' : 'backup'}" title="上面的成员都接不了时，这些成员自动补上，用各自最新的模型：${esc(fillRoles.map((role) => names[role]).join('、'))}"><span class="qv-fill-list">补齐：${fillRoles.map((role) => names[role]).join('、')}</span><small>${taker ? names[taker] + ' 接手' : '后备'}</small></span>`;
-      } else if (fillModels.length) {
-        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill backup" title="组长的模型卡住时，按从新到旧换成这些模型：${fillModels.map((model) => esc(modelLabel('claude', model))).join('、')}"><span class="qv-fill-list">补齐：${fillModels.map((model) => esc(modelLabel('claude', model))).join('、')}</span><small>卡住时换</small></span>`;
       }
       const options = editable ? addable(key) : [];
       const picker = options.length ? `<select class="qv-add" data-qv-add="${key}" aria-label="给${label}补充成员或模型"><option value="">+ 补充</option>${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select>` : '';
