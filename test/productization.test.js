@@ -359,3 +359,17 @@ test('a new project must connect to the orchestrator; no local examples, and old
   assert.match(projects, /async function bindWorkspace\(id, workspace\)[\s\S]*?api\.update\(\{ id, name: project\.name, kind: project\.kind, remoteCwd: project\.remoteCwd \|\| '',\s*orchestratorWorkspace: workspace \}\)/);
   assert.doesNotMatch(projects, /bindWorkspace[\s\S]{0,400}pickLocal: true/);
 });
+
+test('the boot splash stays above every other layer (多任务线 restored at start covered it in 0.10/0.11)', () => {
+  const fs = require('node:fs'); const path = require('node:path');
+  const boot = Number(/\.boot \{[^}]*z-index: (\d+)/.exec(fs.readFileSync(path.join(__dirname, '..', 'src', 'boot.css'), 'utf8'))[1]);
+  const files = [];
+  const walk = (dir) => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+    const p = path.join(dir, e.name);
+    if (e.isDirectory()) walk(p); else if (e.name.endsWith('.css') && e.name !== 'boot.css') files.push(p);
+  } };
+  walk(path.join(__dirname, '..', 'src'));
+  for (const file of files) for (const m of fs.readFileSync(file, 'utf8').matchAll(/z-index:\s*(\d+)/g)) {
+    assert.ok(Number(m[1]) < boot, `${path.relative(path.join(__dirname, '..'), file)} z-index ${m[1]} is not below the boot splash (${boot})`);
+  }
+});

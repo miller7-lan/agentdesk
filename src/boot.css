@@ -1,9 +1,11 @@
 /* Boot sequence: the team converges into the AgentDesk mark.
-   One fixed light look, deliberately independent of the app theme. Times below match the timeline in boot.js. */
+   One fixed light look, deliberately independent of the app theme. Times below match the timeline in boot.js.
+   z-index 2000: above every layer the app restores before the splash ends (多任务线 #lancerShell 900, its statusbar 901,
+   toasts and menus 1000-1001); keep it the highest. */
 #boot { display: none; }
 html[data-bootplay="yes"] #boot { display: block; }
 
-.boot { position: fixed; inset: 0; z-index: 50; overflow: hidden; cursor: default; font-family: var(--font);
+.boot { position: fixed; inset: 0; z-index: 2000; overflow: hidden; cursor: default; font-family: var(--font);
   background: radial-gradient(120% 90% at 50% 42%, #ffffff 0%, #f6f8fb 55%, #eef2f7 100%); color: #13223a;
   transition: opacity .75s cubic-bezier(.4, 0, .2, 1), filter .75s cubic-bezier(.4, 0, .2, 1); }
 .boot.leaving { opacity: 0; filter: blur(10px); pointer-events: none; }
