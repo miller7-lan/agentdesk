@@ -2661,7 +2661,17 @@ function startUpdates() {
   updates = createUpdateManager({
     app, buildInfo: { signed: buildInfo.signed === true }, settings: appConfig.value.update || {}, logger,
     transport: {
-      manifest: (request) => orchestratorControl({ operation: 'client_update', update: request }),
+      // The Bridge can be briefly offline (reconnecting, or still starting right after launch): a check that fails then
+      // would otherwise wait a whole day for the next one. Retry transient failures for up to a minute.
+      async manifest(request) {
+        const started = Date.now();
+        for (let attempt = 1; ; attempt++) {
+          const reply = await orchestratorControl({ operation: 'client_update', update: request });
+          if (reply?.ok || !/bridge_offline|timeout|ETIMEDOUT|ECONN|socket|ENOENT|EPIPE/i.test(String(reply?.error || '')) ||
+            Date.now() - started > 60000) return reply;
+          await new Promise((resolve) => setTimeout(resolve, Math.min(5000, 1000 * attempt)));
+        }
+      },
       async openFeed(manifest) {
         const remoteRead = controlChannelReader(orchestratorControl, { version: manifest.version, platform: manifest.platform, arch: process.arch });
         let read = remoteRead;
@@ -2669,7 +2679,7 @@ function startUpdates() {
           read = chunkCache({ dir: cacheDir, files: [...manifest.files, ...manifest.previousBlockmaps], read: remoteRead });
           fs.writeFileSync(path.join(cacheDir, 'version'), manifest.version + '\n', { mode: 0o600 });
           const resumed = manifest.files.reduce((sum, entry) => sum + read.progress(entry.name), 0);
-          if (resumed) logger?.audit('update_download', { status: 'resumed', version: manifest.version, bytes: resumed });
+          if (resumed) logger?.audit('update_download', { status: 'resumed', version: manifest.version, bytes: String(resumed) });
         } catch { read = remoteRead; }   // no cache (disk, permissions): download as before
         const feed = createLoopbackFeed({ manifest, read });
         const { url, headers } = await feed.listen();

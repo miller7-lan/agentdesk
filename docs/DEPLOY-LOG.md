@@ -2,6 +2,15 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-05 20:50（北京时间）· 0.11.4：更新下载断点续传；VPS2 的 22622 改由独立 sshd 进程负责
+
+- 客户端：update-transport.js 新增 chunkCache：从 VPS2 读到的每一块（128 KiB）同时写进 userData/update-cache/<文件>/data，chunks 记录块号和 sha256；再次下载时已有的块从本机读、读时重新核对，坏块重新向 VPS2 要；同一块的并发请求只读一次；清单里没有的文件目录自动删除；写不进缓存只是不续传。main.js 的 openFeed 套上缓存，记录 update_download resumed（字节数）；update-cache/version 不比当前版本新时启动即清空。
+- VPS2（已生效，备份 /root/backups/sshd-20261205-alt-service/）：22622 从 ssh.socket 移到独立的 ssh-alt.service（`sshd -D -p 22622`，同一套配置）。原因：MaxStartups 按进程计，22 端口每约 12 分钟一次、约 40 秒的连接冲击会连带丢掉 22622 的新连接——Windows 0.11.3 装好后两次直连（11:24、11:36）正好落在冲击时段，退回了 VPS1 备用线路。改后 Windows 12:12 起直连。fail2ban 的 ignoreip 加上自己的设备与 VPS1（备份 jail.local.bak-20261205-ignoreip）。
+- 验证：npm test 833 项（826 通过、7 跳过、0 失败）。Windows 真机（Mac 不在线，用户同意改在 Windows 上验证）：①续传代码直接走 Bridge 控制通道读 0.11.3 安装包，读 60MB 停下→再读只向 VPS2 要剩下 106MB、sha512 一致；改坏缓存中一块→只重读 0.1MB。②打包后的测试副本（%LOCALAPPDATA%\Temp 下复制安装目录，换 main.js、update-transport.js，版本号改 0.11.2，挪开 agentdesk-ui-updater 缓存）自动下载 0.11.3：下到 106MB 时下载自己报 network 失败（与上午 0.11.3 首次下载失败相同，0.11.3 就有）→重开测试副本后续传（审计 update_download resumed），续到 111MB、134MB 又各失败一次。
+- 下载失败的原因（测试副本加了读取记录）：Windows Bridge 两条线路（VPS1 中转、直连）同时掉线约 7 秒（12:47:29–36），每次读取立即得到 bridge_offline；controlChannelReader 只重试 5 次（约 10 秒）就放弃，回环 feed 断开连接，electron-updater 报 network。VPS1 中转日志显示 vps2-orchestrator-windows 今天每隔几分钟重连一次（另查）。修复：临时错误至少重试 5 次且从第一次失败起 2 分钟内一直重试（间隔最长 5 秒），拒绝类错误照旧立即失败；审计 logger 增加 bytes 标签，resumed 记录续传字节数。更新检查（client_update）同样会碰上 Bridge 断线（测试副本 12:42、12:54 两次启动后检查失败，失败后要等一天才再查）：main.js 的 manifest 对临时错误 1 分钟内重试。
+- 修复后的测试副本：12:58:45 检查成功，从缓存的 140560455 字节处续传，12:59:32 下载完成（electron-updater 校验 sha512 通过）。测试副本、update-cache、调试记录已删，挪开的 agentdesk-ui-updater 已放回，原来的 0.11.3 已重新打开。npm test 833 项（826 通过、7 跳过、0 失败）。
+- 另查（未改）：VPS1 中转上 vps2-orchestrator-windows 每隔几分钟重连；我连 Windows 的反向通道（15022）有时旧会话占着端口或不响应，结束 VPS2 上的旧会话后 Windows 自动重连。
+
 ## 2026-12-05 18:00（北京时间）· 0.11.3 RC（0.11.2 打包失败未发布）
 
 - v0.11.2 的发布运行 47506080420：Windows 打包前的测试有一项失败（合并 feat/wechat-admin 带来的 test/wechat-remote.test.js：`fetch`/`screenshot_save` 返回的保存路径在 Windows 上是反斜杠），Mac 打包成功，上传被跳过；VPS2 没有收到 0.11.2。标签按规则保留不动。

@@ -191,8 +191,20 @@ test('client_update_read chunks fit the control channel frame, and a file well o
   await assert.rejects(controlChannelReader(async ({ update }) => ({ ok: true, value: { file: update.file, offset: update.offset + 1, data: 'AA==' } }))('f', 0, 4), /invalid_update_chunk/);
   await assert.rejects(controlChannelReader(async ({ update }) => ({ ok: true, value: { file: update.file, offset: update.offset, data: '' } }))('f', 0, 4), /invalid_update_chunk/);
   let tries = 0;
-  await assert.rejects(controlChannelReader(async () => { tries++; return { ok: false, error: 'bridge_offline' }; }, { attempts: 3, backoff: 1 })('f', 0, 4), /bridge_offline/);
+  await assert.rejects(controlChannelReader(async () => { tries++; return { ok: false, error: 'bridge_offline' }; }, { attempts: 3, backoff: 1, retryFor: 0 })('f', 0, 4), /bridge_offline/);
   assert.equal(tries, 3);
+  // The Bridge reconnecting (several seconds of bridge_offline) outlasts the first attempts: keep trying for retryFor.
+  let offline = 0;
+  const survived = await controlChannelReader(async ({ update }) => (++offline <= 12 ? { ok: false, error: 'bridge_offline' }
+    : { ok: true, value: { file: update.file, offset: update.offset, data: Buffer.alloc(update.length, 1).toString('base64') } }),
+  { backoff: 1, maxBackoff: 2, retryFor: 5000 })('f', 0, 4);
+  assert.equal(survived.length, 4);
+  assert.equal(offline, 13);
+  // ...but not forever.
+  let clock = 0, gaveUp = 0;
+  await assert.rejects(controlChannelReader(async () => { gaveUp++; clock += 1000; return { ok: false, error: 'bridge_offline' }; },
+    { backoff: 1, maxBackoff: 1, retryFor: 10000, now: () => clock })('f', 0, 4), /bridge_offline/);
+  assert.equal(gaveUp, 11);
   // A dropped read is retried; a refused one is not.
   let flaky = 0;
   const recovered = await controlChannelReader(async ({ update }) => (++flaky < 3 ? { ok: false, error: 'ETIMEDOUT' }

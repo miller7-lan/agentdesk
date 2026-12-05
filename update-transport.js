@@ -253,18 +253,23 @@ function loopbackFeedUrl(value) {
 
 // Reads one file range from VPS2 through the control channel, chunk by chunk, checking every reply.
 // A refused request (wrong file, version no longer offered, changed file) fails at once; anything else (a slow or
-// dropped line, the Bridge reconnecting) is retried a few times before the download gives up.
+// dropped line, the Bridge reconnecting) is retried: at least `attempts` times, and for as long as `retryFor` since the
+// first failure. The Bridge can lose both of its lines to VPS2 for several seconds while it reconnects (seen on
+// Windows: about 7 s of bridge_offline); five quick retries gave up inside that gap and the whole download failed.
 const FINAL_READ_ERRORS = /invalid_update|update_version_not_offered|update_file_changed|unsupported_operation|无权操作主控线路/;
 
-function controlChannelReader(control, { version, platform, arch, chunk = READ_CHUNK, attempts = 5, backoff = 1000 } = {}) {
+function controlChannelReader(control, { version, platform, arch, chunk = READ_CHUNK, attempts = 5, backoff = 1000,
+  maxBackoff = 5000, retryFor = 120000, now = Date.now } = {}) {
   const ask = async (request) => {
+    let firstFailure;
     for (let attempt = 1; ; attempt++) {
       let reply;
       try { reply = await control(request); } catch (error) { reply = { ok: false, error: error.message }; }
       if (reply?.ok) return reply;
       const message = reply?.error || 'update_read_failed';
-      if (attempt >= attempts || FINAL_READ_ERRORS.test(message)) throw new Error(message);
-      await new Promise(resolve => setTimeout(resolve, backoff * attempt));
+      firstFailure ??= now();
+      if (FINAL_READ_ERRORS.test(message) || (attempt >= attempts && now() - firstFailure >= retryFor)) throw new Error(message);
+      await new Promise(resolve => setTimeout(resolve, Math.min(maxBackoff, backoff * attempt)));
     }
   };
   return async (name, offset, length) => {
