@@ -679,6 +679,8 @@ button.lane-node { cursor: pointer; }
 
 /* 常驻流线：光线到达后留下，虚线持续从完成总结流向节点，并有光点沿线传导；点击终点节点后消失 */
 .light-links { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; z-index: 40; overflow: visible; }
+/* 多任务线界面（#lancerShell 900、状态栏 901）打开时流线在它上面，不再被毛玻璃挡住；仍低于提示（1000）和开场动画。 */
+body.lancer-mode .light-links { z-index: 902; }
 .light-links path { fill: none; stroke: var(--link); stroke-linecap: round; }
 .light-links .ll-glow { stroke-width: 5; stroke-opacity: .12; }
 .light-links .ll-dash { stroke-width: 1.6; stroke-opacity: .85; stroke-dasharray: 7 6; animation: link-flow .9s linear infinite; }
@@ -778,6 +780,10 @@ button.lane-node { cursor: pointer; }
 .qv-drop:hover { color: var(--danger); }
 .qv-add { width: auto; max-width: 112px; flex: none; margin-left: 6px; height: 26px; padding: 0 6px; border: 1px dashed var(--border); border-radius: 13px; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
 .qv-member.qv-fill { outline: 1px dotted var(--border); outline-offset: -1px; color: var(--muted); font-weight: 500; }
+/* 补齐的候选很长时（所有 Claude 模型）：列表用省略号收尾，「卡住时换」不折行，完整列表在悬停提示里。 */
+.qv-member.qv-fill { max-width: 100%; min-width: 0; }
+.qv-fill-list { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qv-member small { flex: none; white-space: nowrap; }
 /* 失败接手：输入框里的「自动接手」和选择接手模型的弹窗 */
 .group-auto { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; flex: none; }
 .group-auto input { margin: 0; width: 14px; height: 14px; flex: none; }
@@ -1074,6 +1080,9 @@ body.lancer-mode .ctx-menu { z-index: 1001; }
 #lancerShell .adn-wrap:hover .adn-more, #lancerShell .adn-more:focus-visible, #lancerShell .adn-title .adn-more { opacity: 1; }
 #lancerShell .adn-more:hover { background: color-mix(in srgb, var(--text, #111) 8%, transparent); color: var(--text-strong, var(--text)); }
 #lancerShell .adn-delete:hover { color: #dc2626; }
+/* 删除按钮放在这一行的高亮条里面（以前画在高亮条右边外侧），文字给它留出位置。 */
+#lancerShell .adn-wrap > .adn-delete { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); margin: 0; }
+#lancerShell .adn-wrap:has(> .adn-delete) > .adn-row { padding-right: 32px; }
 #lancerShell .adn-title .adn-name { flex: 1; }
 body.lancer-mode #lancerShell .lancer-process .foot { display: none; }
 
@@ -1157,6 +1166,8 @@ body.lancer-mode > .statusbar .faint, body.lancer-mode > .statusbar .muted { col
 #lancerShell .adn-dispatch-composer { width: 100%; }
 #lancerShell .adn-dispatch-composer .thread-banner { margin: 0 0 8px; }
 #lancerShell .adn-dispatch-composer .composer { padding: 0; }
+/* 多任务线的样式表把 .composer textarea 压到 24px：派遣单聊的输入框保持原来的最小高度，占位文字不被切掉。 */
+#lancerShell .adn-dispatch-composer .composer textarea { min-height: 62px; line-height: 1.5; }
 /* 「过程」: a member's work folded under one row in a dispatch record (0.8.19); rows inside open on their own. */
 .tool.work-fold > .tool-body { padding: 6px 8px; display: none; }
 .tool.work-fold.open > .tool-body { display: block; }

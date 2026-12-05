@@ -545,7 +545,8 @@
   }
   $('#sendBtn').addEventListener('click', send);
   const ta = $('#input');
-  function autosize() { ta.style.height = 'auto'; ta.style.height = Math.min(200, ta.scrollHeight) + 'px'; }
+  // Hidden (e.g. the dispatch composer before its chat is shown): scrollHeight is 0, so leave the height to CSS instead of fixing 0px.
+  function autosize() { ta.style.height = 'auto'; if (ta.scrollHeight) ta.style.height = Math.min(200, ta.scrollHeight) + 'px'; else ta.style.height = ''; }
   ta.addEventListener('input', autosize);
   ta.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;

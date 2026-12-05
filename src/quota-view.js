@@ -244,9 +244,9 @@
       if (fillRoles.length) {
         const taker = !picked && fillRoles.find((role) => takes(standing(role, key)));
         if (taker) picked = true;
-        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill ${taker ? 'pick' : 'backup'}" title="上面的成员都接不了时，这些成员自动补上，用各自最新的模型">补齐：${fillRoles.map((role) => names[role]).join('、')}<small>${taker ? names[taker] + ' 接手' : '后备'}</small></span>`;
+        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill ${taker ? 'pick' : 'backup'}" title="上面的成员都接不了时，这些成员自动补上，用各自最新的模型：${esc(fillRoles.map((role) => names[role]).join('、'))}"><span class="qv-fill-list">补齐：${fillRoles.map((role) => names[role]).join('、')}</span><small>${taker ? names[taker] + ' 接手' : '后备'}</small></span>`;
       } else if (fillModels.length) {
-        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill backup" title="组长的模型卡住时，按从新到旧换成这些模型">补齐：${fillModels.map((model) => esc(modelLabel('claude', model))).join('、')}<small>卡住时换</small></span>`;
+        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill backup" title="组长的模型卡住时，按从新到旧换成这些模型：${fillModels.map((model) => esc(modelLabel('claude', model))).join('、')}"><span class="qv-fill-list">补齐：${fillModels.map((model) => esc(modelLabel('claude', model))).join('、')}</span><small>卡住时换</small></span>`;
       }
       const options = editable ? addable(key) : [];
       const picker = options.length ? `<select class="qv-add" data-qv-add="${key}" aria-label="给${label}补充成员或模型"><option value="">+ 补充</option>${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select>` : '';
