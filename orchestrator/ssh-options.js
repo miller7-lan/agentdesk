@@ -116,6 +116,12 @@ function knownName(entry, lookup) {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+// known_hosts 的通配符（* 与 ?）是否匹配 name。
+function globMatch(pattern, name) {
+  const source = pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
+  return new RegExp('^' + source + '$', 'i').test(name);
+}
+
 // 服务器换到 22 以外的端口（如 22622，避开 22 端口的洪水）时，known_hosts 里通常只有 `host` 这条记录，
 // 没有 `[host]:port`。这时让 ssh 按 `host` 校验同一把主机公钥（HostKeyAlias），不必在每台电脑上补记录。
 // 已经有 `[host]:port` 记录（或没有 `host` 记录）时不改变原有行为。
@@ -126,11 +132,14 @@ function hostKeyAlias(knownHosts, host, port, read = (file) => fs.readFileSync(f
   const withPort = `[${host}]:${port}`;
   let plainHost = false;
   for (const line of String(contents).split(/\r?\n/)) {
-    const names = line.trim().split(/\s+/)[0];
-    if (!names || names.startsWith('#') || names.startsWith('@')) continue;
-    const entries = names.split(',');
+    const fields = line.trim().split(/\s+/);
+    if (!fields[0] || fields[0].startsWith('#')) continue;
+    const marker = fields[0].startsWith('@');
+    const entries = (marker ? fields[1] || '' : fields[0]).split(',');
     if (entries.some((entry) => knownName(entry, withPort))) return null;
-    if (entries.some((entry) => knownName(entry, host))) plainHost = true;
+    // 通配符、取反，或带 @cert-authority / @revoked 标记的记录：别名可能改变匹配结果，保持 ssh 原有行为。
+    if (entries.some((entry) => /[*?!]/.test(entry) && [host, withPort].some((name) => globMatch(entry.replace(/^!/, ''), name)))) return null;
+    if (entries.some((entry) => knownName(entry, host))) { if (marker) return null; plainHost = true; }
   }
   return plainHost ? host : null;
 }

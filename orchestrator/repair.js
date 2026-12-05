@@ -457,7 +457,9 @@ class RepairService {
       const unit = index ? `agentdesk-repair-${id}-${index + 1}` : `agentdesk-repair-${id}`;
       const args = unitArgs({ id: index ? `${id}-${index + 1}` : id, device: incident.device, provider: name, bin: this.binaryFor(name),
         args: cliArgs(name, prompt), home: path.join(this.state, 'homes', name), work, controlDir, binDir,
-        proxyPort: proxy.address().port, config: this.config, state: this.state,
+        proxyPort: proxy.address().port, state: this.state,
+        // The second AI gets only what is left of the time limit, so the whole repair keeps to maxSeconds.
+        config: { ...this.config, maxSeconds: Math.max(60, this.config.maxSeconds - Math.floor((Date.now() - started) / 1000)) },
         hidden: hiddenPaths({ state: this.state, device: incident.device, provider: name }) });
       act({ start: name, unit });
       this.unitName = unit;

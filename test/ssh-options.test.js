@@ -239,6 +239,14 @@ test('a non-22 port checks the plain host record when known_hosts has no [host]:
   assert.equal(hostKeyAlias('other', '192.0.2.10', 22622, read), null);
   assert.equal(hostKeyAlias('plain', '192.0.2.10', 22, read), null);        // port 22: unchanged
   assert.equal(hostKeyAlias('missing', '192.0.2.10', 22622, read), null);
+  files.ca = '192.0.2.10 ssh-ed25519 AAAA\n@cert-authority [192.0.2.10]:22622 ssh-ed25519 BBBB\n';
+  files.revoked = '192.0.2.10 ssh-ed25519 AAAA\n@revoked 192.0.2.10 ssh-ed25519 CCCC\n';
+  files.wildHost = '192.0.2.10 ssh-ed25519 AAAA\n[192.0.2.*]:22622 ssh-ed25519 DDDD\n';
+  files.wildOther = '*.example.org ssh-ed25519 EEEE\n192.0.2.10 ssh-ed25519 AAAA\n';
+  assert.equal(hostKeyAlias('ca', '192.0.2.10', 22622, read), null);        // marked records: ssh's own behaviour
+  assert.equal(hostKeyAlias('revoked', '192.0.2.10', 22622, read), null);
+  assert.equal(hostKeyAlias('wildHost', '192.0.2.10', 22622, read), null);  // a pattern that matches this server
+  assert.equal(hostKeyAlias('wildOther', '192.0.2.10', 22622, read), '192.0.2.10'); // other hosts' patterns don't matter
 
   const os = require('node:os'); const fs = require('node:fs'); const path = require('node:path');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ad-alias-'));
