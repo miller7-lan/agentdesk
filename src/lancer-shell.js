@@ -628,7 +628,7 @@
     // Under each group chat, the lead's dispatches: one row per member conversation (read-only), opened in the middle.
     // Folded under one row and only for the open group: they are the lead's read-only records, not chats of their own.
     const records = (g) => (g.dispatched || []).length && g.id === nav.group ? `<details class="adn-records-fold"${navState.recordsOpen ? ' open' : ''}><summary class="adn-row adn-record-sum">派遣记录（${g.dispatched.length}）</summary><div class="adn-records" role="list" aria-label="${esc(g.name)} 的派遣记录">${g.dispatched.map((r) => `
-      <div class="adn-row adn-record${r.id === nav.chat ? ' adn-on' : ''}${r.status === 'running' ? ' adn-running' : ''}" style="--run: var(--member-${r.provider === 'claude' ? 'lead' : esc(r.provider || 'codex')}, #70a7f7)" role="button" tabindex="0" data-act="chat" data-id="${esc(r.id)}" title="${esc(r.title)}（只读记录）" aria-current="${r.id === nav.chat ? 'true' : 'false'}">
+      <div class="adn-row adn-record${r.id === nav.chat ? ' adn-on' : ''}${r.status === 'running' ? ' adn-running' : ''}" data-provider="${esc(r.provider || '')}" role="button" tabindex="0" data-act="chat" data-id="${esc(r.id)}" title="${esc(r.title)}（只读记录）" aria-current="${r.id === nav.chat ? 'true' : 'false'}">
         ${portrait(r.provider, 18)}<span class="adn-dot status-${esc(r.status || 'idle')}"></span><span class="adn-text">${esc(r.title)}</span><span class="adn-badge">派遣</span><span class="adn-time">${esc(r.time || '')}</span></div>`).join('')}</div></details>` : '';
     const groups = p.groups.map((g) => {
       const open = g.id === nav.group;

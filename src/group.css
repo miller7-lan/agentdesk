@@ -1314,7 +1314,13 @@ body:has(.light-links g.guide:not([style*="display: none"])) .process-flight-can
 
 /* 派遣单聊：成员正在做这一步时，侧栏那一行有一道光沿边框循环流动（颜色是成员自己的颜色）。 */
 @property --adn-run-angle { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-#lancerShell .adn-record.adn-running { position: relative; }
+#lancerShell .adn-record.adn-running { position: relative; --run: var(--accent, #70a7f7); }
+/* 成员颜色：行上已有 style="--i:…"（rowIndex 加的），所以按 data-provider 取，不再写第二个 style。 */
+#lancerShell .adn-record[data-provider="claude"] { --run: var(--member-lead, #d97757); }
+#lancerShell .adn-record[data-provider="codex"] { --run: var(--member-codex, #10a37f); }
+#lancerShell .adn-record[data-provider="grok"] { --run: var(--member-grok, #a6b0c0); }
+#lancerShell .adn-record[data-provider="antigravity"] { --run: var(--member-antigravity, #4f8ef7); }
+#lancerShell .adn-record[data-provider="gemini"] { --run: var(--member-gemini, #6c8cf0); }
 #lancerShell .adn-record.adn-running::after {
   content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.5px; pointer-events: none;
   background: conic-gradient(from var(--adn-run-angle), transparent 0 62%, color-mix(in srgb, var(--run) 40%, transparent) 80%, var(--run) 96%, transparent 100%);
@@ -1327,3 +1333,12 @@ body:has(.light-links g.guide:not([style*="display: none"])) .process-flight-can
 @media (prefers-reduced-motion: reduce) {
   #lancerShell .adn-record.adn-running::after { animation: none; background: color-mix(in srgb, var(--run) 60%, transparent); }
 }
+
+/* 多任务线里输入框下的「Enter 发送 · Shift + Enter 换行」：两端不再贴着面板边；派遣单聊已结束、不能发送时不显示。 */
+#lancerShell .composer-hints, #lancerShell .agentdesk-composer-slot .group-compose-foot { padding: 0 14px; box-sizing: border-box; }
+#lancerShell .composer.composer-locked .composer-hints { display: none; }
+
+/* 额度与分工（深色）：「接手」标签的名字以前是深绿字配绿底，几乎看不见；「自定义」不再挤成两行。 */
+:root[data-theme="dark"] .qv-member.pick { color: #8fe9d2; background: rgba(47, 181, 156, .2); box-shadow: inset 0 0 0 1px rgba(47, 181, 156, .45); }
+:root[data-theme="dark"] .qv-member.pick small { color: #6fd6bd; }
+.qv-cap .qv-custom { display: block; width: fit-content; margin: 3px 0 0; white-space: nowrap; }

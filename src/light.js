@@ -100,12 +100,15 @@
       const midY = (rect) => rect.top + rect.height / 2;
       const guide = Boolean(link.guide);
       const rightward = guide ? to.left >= from.right : to.left > from.right;
-      const x1 = guide ? (rightward ? from.right : from.left) : (rightward ? from.right : from.left + from.width / 2);
+      // A node on the lane tree is small: a line meets it at the edge of its highlight ring (radius 13), level with
+      // its centre, so it clearly points at that node instead of poking into it.
+      const isSmall = (rect) => rect.width <= 30 && rect.height <= 30;
+      const ringEdge = (rect, side) => rect.left + rect.width / 2 + side * 13;
+      const fromSide = (side) => isSmall(from) ? ringEdge(from, side) : (side > 0 ? from.right : from.left);
+      const x1 = guide ? fromSide(rightward ? 1 : -1) : (rightward ? from.right : from.left + from.width / 2);
       const y1 = guide ? midY(from) : (rightward ? from.top + from.height / 2 : from.top);
-      // A small target (a node on the lane tree) is met at the edge of its highlight ring, level with its centre, so
-      // the line clearly points at that node; a wide one (a row) a little inside its left edge, as before.
-      const small = to.width <= 30 && to.height <= 30;
-      const x2 = guide ? (rightward ? to.left : to.right) : (rightward ? (small ? to.left + to.width / 2 - 13 : to.left + 6) : to.left + to.width / 2);
+      const x2 = guide ? (isSmall(to) ? ringEdge(to, rightward ? -1 : 1) : (rightward ? to.left : to.right))
+        : (rightward ? (isSmall(to) ? ringEdge(to, -1) : to.left + 6) : to.left + to.width / 2);
       const y2 = guide ? midY(to) : to.top + to.height / 2;
       const bend = Math.max(40, Math.abs(x2 - x1) * 0.45);
       const d = guide
