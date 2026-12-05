@@ -275,26 +275,14 @@ test('a task is charged the quota each CLI used between its start and end', () =
   assert.deepEqual(windows, { codex: { fiveHour: 20, weekly: 30 } });
 });
 
-test('a review goes to a different member than the one who wrote the change', () => {
+test('a review follows the order, even when that member wrote the change', () => {
   const router = new Router({ adapters: adapters('codex', 'claude', 'grok', 'antigravity') });
   const plan = (steps) => parsePlan(JSON.stringify(steps), router.availableRoles(), router).map((step) => step.role);
-  // Codex writes by default; Antigravity, first in line for review, reviews it.
   assert.deepEqual(plan([
     { id: 'edit', capability: 'implement', prompt: 'change', dependsOn: [] },
     { id: 'check', capability: 'review', prompt: 'review', dependsOn: ['edit'] },
   ]), ['codex', 'antigravity']);
-  // Antigravity writes (named by the lead), so the review that would have gone to it goes to Grok Build.
-  assert.deepEqual(plan([
-    { id: 'edit', capability: 'implement', role: 'antigravity', prompt: 'change', dependsOn: [] },
-    { id: 'check', capability: 'review', prompt: 'review', dependsOn: ['edit'] },
-  ]), ['antigravity', 'grok']);
-  // The lead names Codex for a hard change; Antigravity, first in line for review, reviews it.
-  assert.deepEqual(plan([
-    { id: 'edit', capability: 'implement', role: 'codex', prompt: 'hard change', dependsOn: [] },
-    { id: 'check', capability: 'review', prompt: 'review', dependsOn: ['edit'] },
-  ]), ['codex', 'antigravity']);
-  // Nobody else can review: the author's own review is kept rather than none.
-  router.block('grok', 'quota', 60_000);
+  // Antigravity writes (named by the lead) and, first in line for review, also reviews it.
   assert.deepEqual(plan([
     { id: 'edit', capability: 'implement', role: 'antigravity', prompt: 'change', dependsOn: [] },
     { id: 'check', capability: 'review', prompt: 'review', dependsOn: ['edit'] },

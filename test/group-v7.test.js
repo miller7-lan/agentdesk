@@ -30,19 +30,17 @@ test('Q1 anyLead: any member may lead and Claude may do member work; off keeps t
   assert.equal(new Router({ adapters }).status().lead, 'claude');
 });
 
-test('N3 leadChainQuota: above the soft line lead-chain members only lead; others stop only at the hard line', () => {
-  const router = new Router({ adapters: { claude: {}, codex: {}, grok: {} }, groupFeatures: { leadChainQuota: true } });
+test('quota: above the soft line a member only takes the work it is first in; above the hard line nothing', () => {
+  const router = new Router({ adapters: { claude: {}, codex: {}, grok: {} }, groupFeatures: { anyLead: true } });
   router.quota = { claude: 70, codex: 80, grok: 96 };
-  const chain = ['claude'];
-  assert.equal(router.quotaAllows('claude', 'plan', chain), true);
-  assert.equal(router.quotaAllows('claude', 'implement', chain), false);
-  assert.equal(router.quotaAllows('codex', 'review', chain), true, 'codex is not in the lead chain: only the hard line applies');
-  assert.equal(router.quotaAllows('grok', 'review', chain), false, 'above the hard line nobody works');
-  // Switch off: the fixed per-member policy (Codex above 70% keeps only implement).
-  const fixed = new Router({ adapters: { claude: {}, codex: {} } });
-  fixed.quota = { codex: 80 };
-  assert.equal(fixed.quotaAllows('codex', 'review', chain), false);
-  assert.equal(fixed.quotaAllows('codex', 'implement', chain), true);
+  assert.equal(router.quotaAllows('claude', 'plan'), true, 'Claude is first for plan by default');
+  assert.equal(router.quotaAllows('claude', 'implement'), false);
+  assert.equal(router.quotaAllows('codex', 'implement'), true);
+  assert.equal(router.quotaAllows('codex', 'review'), false);
+  assert.equal(router.quotaAllows('codex', 'plan', 'codex'), true, 'the person put Codex first for plan');
+  assert.equal(router.quotaAllows('claude', 'plan', 'codex'), false);
+  assert.equal(router.quotaAllows('grok', 'review', 'grok'), false, 'above the hard line nobody works');
+  assert.deepEqual(router.routes.review, ['antigravity', 'grok', 'codex', 'claude'], 'every member has a place in every kind of work');
 });
 
 function scheduler(features) {
@@ -50,26 +48,25 @@ function scheduler(features) {
   const self = {
     features,
     config: { adapters: { claude: models('claude-opus-5-5'), codex: models('gpt-5.5'), grok: models('grok-4.7') } },
-    router: { routes: { plan: ['claude'], triage: ['claude'], accept: ['claude'], implement: ['codex'] },
+    router: { routes: { plan: ['claude'], triage: ['claude'], accept: ['claude'], implement: ['codex'], research: ['grok', 'codex', 'claude'] },
       configured: () => true, canWrite: () => true, available: () => true, quotaAllows: () => true,
       roles: () => ['claude', 'codex', 'grok'], candidates: (capability) => ({ implement: ['codex'] }[capability] || []) },
   };
-  for (const name of ['validRouteOrder', 'orderEntries', 'orderModels', 'ordered', 'candidatesFor', 'balanced', 'leadModelFor', 'defaultModelFor']) {
+  for (const name of ['validRouteOrder', 'orderEntries', 'orderModels', 'ordered', 'candidatesFor', 'leadModelFor', 'defaultModelFor']) {
     self[name] = S[name].bind(self);
   }
   return self;
 }
 
-test('Q1 in the scheduler: lead chains accept any member@model, Claude can be filled in for member work', () => {
+test('Q1 in the scheduler: lead chains accept any member@model, Claude can do member work', () => {
   const off = scheduler({});
   assert.equal(off.validRouteOrder({ plan: ['codex@gpt-5.5'] }), false);
   assert.equal(off.validRouteOrder({ implement: ['claude'] }), false);
   const on = scheduler({ anyLead: true });
   assert.equal(on.validRouteOrder({ plan: ['codex@gpt-5.5', 'claude@claude-opus-5-5'], accept: ['grok'] }), true);
   assert.equal(on.validRouteOrder({ implement: ['claude'] }), true);
-  assert.deepEqual(on.candidatesFor({ routeOrder: { plan: ['codex@gpt-5.5'] } }, 'plan', [], false), ['codex']);
-  assert.ok(on.candidatesFor({}, 'research', [], true).includes('claude'));
-  assert.ok(!off.candidatesFor({}, 'research', [], true).includes('claude'));
+  assert.deepEqual(on.candidatesFor({ routeOrder: { plan: ['codex@gpt-5.5'] } }, 'plan'), ['codex', 'claude']);
+  assert.ok(on.candidatesFor({}, 'research').includes('claude'));
   // The lead's model follows the member chosen as lead.
   assert.equal(on.leadModelFor({ routeOrder: { plan: ['codex@gpt-5.5'] } }, 'plan', 'codex'), 'gpt-5.5');
 });

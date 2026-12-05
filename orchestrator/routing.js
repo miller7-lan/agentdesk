@@ -21,18 +21,29 @@ const CAPABILITIES = {
   accept: { write: false },     // judge the summarised results against the plan
 };
 
-// Antigravity (Google AI Ultra 20x, Gemini 4) has by far the most quota, so it takes implementation first;
-// the lead names Codex for hard, cross-cutting or risky changes, and Codex and then Grok Build take over when
-// Antigravity is out. It never falls back to Claude, whose quota is kept for leading; Gemini runs read-only in
-// group work. When none of them can take it, the step waits. Review and scouting exclude Claude too, and a
-// review goes to a different member than the one who wrote the change (see validateSteps in scheduler.js).
+// 0.11.2: every kind of work lists all four members (Claude, Codex, Grok Build, Antigravity); the person only
+// reorders them and picks each one's model (the app sends that order with every group task). The first member
+// in a list is that member's main job: Claude leads (plan, triage, accept), Codex changes code, Antigravity and
+// Grok Build read, review and research. There is no fill-in beyond the list: when nobody in it can take the work
+// (quota, login), the step waits. Gemini is not connected for now and is in no list.
 const DEFAULT_ROUTES = {
+  plan: ['claude', 'codex', 'antigravity', 'grok'],
+  triage: ['claude', 'codex', 'antigravity', 'grok'],
+  scout: ['antigravity', 'grok', 'codex', 'claude'],
+  implement: ['codex', 'antigravity', 'grok', 'claude'],
+  review: ['antigravity', 'grok', 'codex', 'claude'],
+  research: ['antigravity', 'grok', 'codex', 'claude'],
+  accept: ['claude', 'codex', 'antigravity', 'grok'],
+};
+
+// With groupFeatures.anyLead off the lead stays Claude: the routes before 0.11.2, Claude only leading.
+const CLAUDE_LEAD_ROUTES = {
   plan: ['claude', 'codex'],
   triage: ['claude'],
   scout: ['antigravity', 'gemini', 'grok'],
-  implement: ['codex', 'antigravity', 'grok'],   // one writer by default: Codex; the others only when it cannot
+  implement: ['codex', 'antigravity', 'grok'],
   review: ['antigravity', 'grok', 'gemini'],
-  research: ['antigravity', 'grok', 'gemini'],   // Antigravity searches with Google and has the largest quota
+  research: ['antigravity', 'grok', 'gemini'],
   accept: ['claude'],
 };
 
@@ -40,7 +51,9 @@ const DEFAULT_ROUTES = {
 const READ_ONLY_ROLES = new Set(['gemini']);
 
 // Subscriptions are limited by quota (the share of the 5-hour and weekly windows already used), not by tokens.
-// Above `soft` a CLI only takes the capabilities in `keepFor`; above `hard` it takes nothing.
+// Above `soft` a CLI only takes its main job: work where it is first in the order (the person's order for the
+// task, otherwise the configured route); above `hard` it takes nothing. `keepFor` is kept only so old configs
+// still load; the order decides now.
 // Claude and Codex are the scarce ones, so they step back early and keep their quota for their main jobs.
 const DEFAULT_QUOTA_POLICY = {
   claude: { soft: 60, hard: 95, keepFor: ['plan', 'triage', 'accept'] },
@@ -75,7 +88,7 @@ function usedPercent(entry) {
 
 function validateRoutes(overrides = {}, { anyLead = false } = {}) {
   if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('invalid_routing');
-  const routes = { ...DEFAULT_ROUTES };
+  const routes = { ...(anyLead ? DEFAULT_ROUTES : CLAUDE_LEAD_ROUTES) };
   for (const [capability, list] of Object.entries(overrides)) {
     if (!Object.hasOwn(CAPABILITIES, capability) || !Array.isArray(list) || !list.length ||
         list.some((role) => !ROLES.includes(role)) || new Set(list).size !== list.length ||
@@ -117,17 +130,14 @@ class Router {
   }
 
   // Unknown quota counts as available; an exhausted quota is still caught from the CLI's own error.
-  // leadChain (groupFeatures.leadChainQuota, N3): the members of the task's lead chain. Above the soft line
-  // they only take the lead's work (plan, triage, accept); members outside the chain stop only at the hard line.
-  quotaAllows(role, capability, leadChain) {
+  // primary: the member first in this kind of work's order (the task's order when the person set one). Above the
+  // soft line a member only takes the work it is first in; above the hard line nothing.
+  quotaAllows(role, capability, primary) {
     const used = this.quota[role];
-    const { soft, hard, keepFor } = this.quotaPolicy[role];
+    const { soft, hard } = this.quotaPolicy[role];
     if (used === undefined || used < soft) return true;
-    if (this.features.leadChainQuota && Array.isArray(leadChain)) {
-      if (used >= hard) return false;
-      return leadChain.includes(role) ? capability !== undefined && LEAD_CAPABILITIES.has(capability) : true;
-    }
-    return used < hard && capability !== undefined && keepFor.includes(capability);
+    if (used >= hard || capability === undefined) return false;
+    return (primary || this.routes[capability]?.[0]) === role;
   }
 
   quotaAllowsDirect(role) {
@@ -172,13 +182,13 @@ class Router {
     this.blocked.set(role, { until: this.now() + ms, reason });
   }
 
-  candidates(capability, exclude = [], leadChain) {
+  candidates(capability, exclude = [], primary) {
     return (this.routes[capability] || []).filter((role) =>
-      !exclude.includes(role) && this.available(role) && this.quotaAllows(role, capability, leadChain));
+      !exclude.includes(role) && this.available(role) && this.quotaAllows(role, capability, primary));
   }
 
-  pick(capability, exclude = [], leadChain) {
-    return this.candidates(capability, exclude, leadChain)[0] || null;
+  pick(capability, exclude = [], primary) {
+    return this.candidates(capability, exclude, primary)[0] || null;
   }
 
   canWrite(role) {
@@ -201,6 +211,6 @@ class Router {
 }
 
 module.exports = {
-  ROLES, CAPABILITIES, DEFAULT_ROUTES, DEFAULT_QUOTA_POLICY, LEAD_ROLE, LEAD_CAPABILITIES,
+  ROLES, CAPABILITIES, DEFAULT_ROUTES, CLAUDE_LEAD_ROUTES, DEFAULT_QUOTA_POLICY, LEAD_ROLE, LEAD_CAPABILITIES,
   Router, validateRoutes, validateQuotaPolicy, usedPercent,
 };

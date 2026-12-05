@@ -289,11 +289,7 @@ function validateSteps(plan, availableRoles, router, pick, allowedRole = () => t
         const configured = (router.routes[capability] || []).filter((candidate) => router.configured(candidate));
         throw new Error(configured.length ? 'executor_waiting:' + capability : 'no_executor:' + capability);
       }
-      // Cross review: whoever wrote the change it reviews does not review it, when someone else can.
-      if (capability === 'review' && Array.isArray(dependsOn)) {
-        const authors = dependsOn.map((id) => writers.get(id)).filter(Boolean);
-        if (authors.includes(role)) role = choose(capability, authors) || role;
-      }
+      // A review may go to the member that wrote the change (0.11.2: the person's order decides).
     } else if (role === LEAD_ROLE && !router?.features?.anyLead) {
       throw new Error('invalid_plan:lead_capability');
     }
@@ -404,17 +400,6 @@ function leadReserved(self, role) {
   return role === LEAD_ROLE && !self.features?.anyLead;
 }
 
-// N3 (groupFeatures.leadChainQuota): who may lead this task — the configured plan/triage/accept routes plus the
-// members the person put in those chains. Undefined while the switch is off (the fixed policy then applies).
-function leadChainOf(self, task) {
-  if (!self.features?.leadChainQuota) return undefined;
-  const roles = new Set();
-  for (const capability of LEAD_CAPABILITIES) {
-    for (const role of self.router.routes?.[capability] || []) roles.add(role);
-    for (const entry of self.orderEntries(task, capability)) roles.add(entry.role);
-  }
-  return [...roles];
-}
 
 // CPU seconds used so far by a process and all its descendants (Linux /proc), or null where that cannot be read.
 // The CLI runs in a sandbox that starts its own session, so the tree is followed by parent, not by process group.
@@ -1757,7 +1742,7 @@ event(task, state, detail) {
   // The person's order for a kind of work, kept on their computer and sent with each group task. An entry is a
   // member ("codex") or a member on one of its models ("codex@gpt-5.5"); the person may add members the
   // configuration does not route that work to, and several models of one member, to fill the fallback chain.
-  // The lead's kinds of work (plan, triage, accept) take only Claude models: the lead stays Claude.
+  // The lead's kinds of work (plan, triage, accept) may be any member (groupFeatures.anyLead).
   static LEAD_ORDERABLE = ['plan', 'triage', 'accept'];
   static parseEntry(entry) {
     const match = typeof entry === 'string' && /^([a-z]+)(?:@([a-zA-Z0-9][\w.:/-]{0,127}))?$/.exec(entry);
@@ -1840,41 +1825,24 @@ event(task, state, detail) {
     return preferredModel(profiles);
   }
 
-  // Members able to take the same work are used evenly: unless the person set an order for this kind of work, a
-  // member with clearly more quota left (a band of 20 points lower) moves ahead of one that has used more.
-  // Members whose quota is unknown keep their place.
-  balanced(task, capability, list) {
-    // Changing files is not spread: one writer (Codex by default) keeps the changes in one hand.
-    if (this.orderEntries(task, capability).length || LEAD_CAPABILITIES.has(capability) || capability === 'implement' || list.length < 2) return list;
-    const band = (role) => Number.isFinite(this.router.quota?.[role]) ? Math.floor(this.router.quota[role] / 20) : null;
-    const known = list.map((role, index) => ({ role, index, band: band(role) })).filter((item) => item.band !== null);
-    const sorted = [...known].sort((a, b) => a.band - b.band || a.index - b.index);
-    const result = [...list];
-    known.forEach((item, i) => { result[item.index] = sorted[i].role; });
-    return result;
-  }
-
-  // Who can take this kind of work now: the configured route plus the members the person added to it.
-  candidatesFor(task, capability, exclude = [], fill = false) {
-    const leadChain = leadChainOf(this, task);
+  // Who can take this kind of work now, in the person's order (the configured route when the task carries none).
+  // The order is the whole story (0.11.2): no spreading by quota and no fill-in from outside the list. The first
+  // member is the main job holder, the one that may still take it above its soft quota line; when nobody in the
+  // list can take the work (quota, login, not set up), the step waits.
+  candidatesFor(task, capability, exclude = []) {
     const lead = LEAD_CAPABILITIES.has(capability);
-    const base = this.balanced(task, capability, this.router.candidates(capability, exclude, leadChain));
+    const routed = (this.router.routes[capability] || []).filter((role) => this.router.configured(role));
     const added = [...new Set(this.orderEntries(task, capability).map((entry) => entry.role))].filter((role) =>
-      !base.includes(role) && !exclude.includes(role) && (lead ? this.features?.anyLead : !leadReserved(this, role)) &&
-      this.router.configured(role) && this.router.available(role) && this.router.quotaAllows(role, capability, leadChain) &&
+      !routed.includes(role) && (lead ? this.features?.anyLead : !leadReserved(this, role)) && this.router.configured(role) &&
       (!CAPABILITIES[capability]?.write || this.router.canWrite(role)));
-    const chain = this.ordered(task, capability, [...base, ...added]);
-    if (chain.length || !fill || lead) return chain;
-    // Filled in: when no member of the chain can take the work at all (quota, login, not set up), every other
-    // configured member that can do it steps in, on its newest model, so the step does not sit waiting. A member
-    // that is only busy is not filled in for: that wait is short and keeps the configured split.
-    return this.router.roles().filter((role) => !leadReserved(this, role) && !exclude.includes(role) &&
-      this.router.available(role) && this.router.quotaAllows(role, capability, leadChain) &&
-      (!CAPABILITIES[capability]?.write || this.router.canWrite(role)));
+    const chain = this.ordered(task, capability, [...routed, ...added]);
+    const primary = chain[0];
+    return chain.filter((role) => !exclude.includes(role) && this.router.available(role) &&
+      this.router.quotaAllows(role, capability, primary));
   }
 
   pickForTask(task, capability, exclude = []) {
-    const candidates = this.candidatesFor(task, capability, exclude, true);
+    const candidates = this.candidatesFor(task, capability, exclude);
     if (!candidates.length) {
       delete task.ownerCapBlocked;
       return null;
@@ -3618,7 +3586,7 @@ event(task, state, detail) {
       CAPABILITY_GUIDE,
       this.acceptance.leadFinishes !== false && !readOnlyMode(task.mode) ? LEAD_WRAPUP_RULE : '',
       'Use at most 12 steps and at most 1000 characters per step prompt. If a preferred executor is selected, return exactly one step and set its role to that executor.',
-      'Use each integration’s strengths and model-specific profile to choose who does each step. These are subscriptions: what runs out is quota, shown in quotaUsedPercent (the fullest of the 5-hour and weekly windows). Changing files has one owner: give every implement step to codex, on one Codex model for the whole task, so a single member makes all the changes; another member implements only when codex cannot take the work now or the requester named it. Reading, research and review go to the other members, spread by quota left: among those that can do a step equally well, prefer the lower quotaUsedPercent. capabilities lists who can take each kind of step right now. Favor fewer calls when they suffice. Each member runs one step at a time: give steps that can run in parallel (no dependsOn between them) to different members, otherwise they queue behind one another; leave role out unless a specific member matters, so an idle member can take a step when its first choice is busy.' + (task.start ? ' ' + SANDBOX_WRITERS_RULE : ''),
+      'Use each integration’s strengths and model-specific profile to choose who does each step. These are subscriptions: what runs out is quota, shown in quotaUsedPercent (the fullest of the 5-hour and weekly windows). Changing files has one owner: give every implement step to the first member of capabilities.implement, on one model for the whole task, so a single member makes all the changes; another member implements only when that one cannot take the work now or the requester named it. For reading, research and review follow the order of each capabilities list; a review may go to the member that wrote the change. capabilities lists who can take each kind of step right now. Favor fewer calls when they suffice. Each member runs one step at a time: give steps that can run in parallel (no dependsOn between them) to different members, otherwise they queue behind one another; leave role out unless a specific member matters, so an idle member can take a step when its first choice is busy.' + (task.start ? ' ' + SANDBOX_WRITERS_RULE : ''),
       'Use each executor\u2019s defaultModel as the person\u2019s preferred model for that role: give steps to it unless the person names another model or the step clearly needs a different size. newestFirst lists the models from the newest generation down; use it only to choose a clearly better size for a step (a small or fast variant for trivial reading, a stronger variant for hard work), not to switch families out of habit. ' +
       'When a step should use a particular configured model, include its exact ID in the optional step.model field. Honor an explicitly requested executor and model. When model is omitted, the scheduler uses the routing preference for this capability or the executor\u2019s configured default. Keep costs internal and do not put prices or cost breakdowns in user-facing text.',
       'Each capabilities list is in the order the requester prefers (personPreferredOrder when present): choose the first suitable executor in that order unless another one is clearly better for the step, and say why when you deviate. An entry of personPreferredOrder may name a model as executor@model: when you give that kind of step to that executor, use that model, and the later entries are the requester\u2019s fallbacks.',
@@ -4547,7 +4515,7 @@ event(task, state, detail) {
     const tried = new Set([...(step.handoverTried || []), step.role + '@' + (step.model || '')]);
     const pairs = [];
     for (const entry of this.orderEntries(task, capability)) if (entry.model) pairs.push([entry.role, entry.model]);
-    for (const role of this.candidatesFor(task, capability, [], true)) {
+    for (const role of this.candidatesFor(task, capability, [])) {
       const models = Object.keys(this.config.adapters[role]?.profiles?.models || {});
       const preferred = this.defaultModelFor(role);
       for (const model of [...new Set([preferred, ...newestFirst(models)])].filter(Boolean)) pairs.push([role, model]);

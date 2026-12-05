@@ -1,4 +1,4 @@
-const { spawn } = require('node:child_process');
+const { spawn, execFile: execFileCallback } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { readFileSync } = require('node:fs');
 const { readFile, rename, rm, writeFile } = require('node:fs/promises');
@@ -173,8 +173,29 @@ async function claudeToken(env = {}) {
   return token;
 }
 
-async function readClaudeQuotas({ env }, request = globalThis.fetch) {
-  const token = await claudeToken(env);
+// The usage endpoint only reads the sign-in; the CLI renews its token when it runs. After Claude has not run for
+// longer than the token lives (about 8 hours) the reading failed and the quota page showed Claude offline until the
+// next Claude step. Now an expired token is renewed by one tiny Claude call (the smallest model, one word), at most
+// every 20 minutes, and the reading is tried again.
+let claudeRenewAt = 0;
+function renewClaudeToken({ bin, env }, run = execFileCallback) {
+  if (!bin || Date.now() - claudeRenewAt < 20 * 60_000) return Promise.resolve(false);
+  claudeRenewAt = Date.now();
+  return new Promise((resolve) => {
+    run(bin, ['-p', 'Reply with: ok', '--model', 'claude-haiku-5-5'], {
+      env: { ...process.env, ...(env || {}) }, cwd: (env && env.HOME) || process.env.HOME || '/tmp', timeout: 90_000,
+    }, (error) => resolve(!error));
+  });
+}
+async function readClaudeQuotas(adapter, request = globalThis.fetch, renew = renewClaudeToken) {
+  const { env } = adapter;
+  let token;
+  try {
+    token = await claudeToken(env);
+  } catch (error) {
+    if (error?.message !== 'claude_token_expired' || !(await renew(adapter))) throw error;
+    token = await claudeToken(env);
+  }
   const response = await request('https://api.anthropic.com/api/oauth/usage', {
     headers: { Authorization: 'Bearer ' + token, 'anthropic-beta': 'oauth-2025-04-20', 'Content-Type': 'application/json' },
     signal: AbortSignal.timeout(10_000),

@@ -535,7 +535,7 @@ const stageMethods = {
         ...this.orderEntries(task, capability).map((entry) => entry.role), ...(this.router.routes?.[capability] || [])]),
       ...(this.router.roles?.() || [])])];
       const role = chain.find((candidate) => !failed.has(candidate) && this.config.adapters?.[candidate] && this.router.configured?.(candidate) !== false &&
-        this.router.available?.(candidate) !== false && this.router.quotaAllows?.(candidate, 'plan', undefined) !== false);
+        this.router.available?.(candidate) !== false && this.router.quotaAllows?.(candidate, 'plan', chain[0]) !== false);
       if (!role) return;
       const model = this.orderModels(task, 'plan', role).find(Boolean) || this.defaultModelFor(role);
       const members = (this.router.roles?.() || []).filter((item) => this.router.available?.(item) !== false);

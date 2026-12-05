@@ -283,48 +283,36 @@ test('the lead prefers new models: newest generation first, full before small, a
   assert.equal(preferredModel({ defaultModel: 'gpt-5.5-mini', models: { 'gpt-5.5-mini': {}, 'gpt-5.5': {} } }), 'gpt-5.5');
 });
 
-test('the person fills each kind of work with more members and models; the lead stays Claude', () => {
+test('the person orders every kind of work and picks models; nothing is filled in beyond the order', () => {
   const { Scheduler } = require('../orchestrator/scheduler');
   const S = Scheduler.prototype;
   const models = (...ids) => ({ profiles: { models: Object.fromEntries(ids.map((id) => [id, {}])) } });
+  const blocked = new Set();
   const self = {
     config: { adapters: { claude: models('claude-opus-5-5', 'claude-sonnet-5-5'), codex: models('gpt-5.5', 'gpt-5.4'), grok: models('grok-4.7'), gemini: models('gemini-3-pro') } },
     router: { configured: (role) => ['claude', 'codex', 'grok', 'gemini'].includes(role), canWrite: (role) => role !== 'gemini',
-      candidates: (capability, exclude) => ({ scout: ['codex'], implement: ['codex'] }[capability] || []).filter((role) => !exclude.includes(role)),
-      available: () => true, quotaAllows: () => true, roles: () => ['claude', 'codex', 'grok', 'gemini'] },
+      routes: { scout: ['codex'], implement: ['codex'], research: ['grok'] },
+      available: (role) => !blocked.has(role), quotaAllows: () => true, roles: () => ['claude', 'codex', 'grok', 'gemini'] },
   };
-  for (const name of ['validRouteOrder', 'orderEntries', 'orderModels', 'ordered', 'candidatesFor', 'balanced']) self[name] = S[name].bind(self);
-  // Nobody in the chain can take the work: every other member that can do it is filled in (never Claude; a
-  // read-only member never for changing code). A chain that has someone is left alone.
-  assert.deepEqual(self.candidatesFor({}, 'research', [], true), ['codex', 'grok', 'gemini']);
-  assert.deepEqual(self.candidatesFor({}, 'implement', ['codex'], true), ['grok']);
-  assert.deepEqual(self.candidatesFor({}, 'implement', [], true), ['codex']);
-  assert.deepEqual(self.candidatesFor({}, 'research', [], false), []);
+  for (const name of ['validRouteOrder', 'orderEntries', 'orderModels', 'ordered', 'candidatesFor']) self[name] = S[name].bind(self);
+  assert.deepEqual(self.candidatesFor({}, 'implement'), ['codex']);
+  blocked.add('grok');
+  assert.deepEqual(self.candidatesFor({}, 'research'), [], 'nobody in the order can take it: the step waits, nobody is filled in');
+  blocked.clear();
   assert.equal(self.validRouteOrder({ implement: ['grok', 'codex@gpt-5.5', 'codex@gpt-5.4'] }), true);
   assert.equal(self.validRouteOrder({ triage: ['claude@claude-sonnet-5-5'], plan: ['claude@claude-opus-5-5'] }), true);
-  assert.equal(self.validRouteOrder({ implement: ['claude'] }), false);            // Claude never takes member work
-  assert.equal(self.validRouteOrder({ plan: ['codex'] }), false);                  // the lead stays Claude
   assert.equal(self.validRouteOrder({ implement: ['gemini'] }), false);            // a read-only member cannot change code
   assert.equal(self.validRouteOrder({ scout: ['codex@gpt-9'] }), false);           // not one of its models
   const task = { routeOrder: { scout: ['grok', 'codex@gpt-5.4'], implement: ['codex@gpt-5.4', 'codex@gpt-5.5'] } };
-  assert.deepEqual(self.candidatesFor(task, 'scout'), ['grok', 'codex']);          // grok added by the person, first
+  assert.deepEqual(self.candidatesFor(task, 'scout'), ['grok', 'codex']);          // the person's order first
   assert.deepEqual(self.orderModels(task, 'implement', 'codex'), ['gpt-5.4', 'gpt-5.5']);
 });
 
-test('work is spread by quota left and members keep their configured model defaults', () => {
+test('members keep their configured model defaults', () => {
   const { Scheduler } = require('../orchestrator/scheduler');
   const S = Scheduler.prototype;
-  const self = { router: { quota: { antigravity: 72, codex: 18, grok: 65 } }, orderEntries: () => [],
-    config: { adapters: { antigravity: { profiles: { defaultModel: 'gemini-3.8-flash-medium', models: { 'gemini-3.8-flash-high': {}, 'gemini-3.8-flash-medium': {}, 'gemini-4-pro': {} } } },
-      codex: { profiles: { defaultModel: 'gpt-5.4', models: { 'gpt-5.4': {}, 'gpt-5.5': {} } } } } } };
-  const balanced = (list, task = {}) => S.balanced.call(self, task, 'review', list);
-  assert.deepEqual(S.balanced.call(self, {}, 'implement', ['codex', 'antigravity']), ['codex', 'antigravity']);   // the writer is not spread
-  assert.deepEqual(balanced(['antigravity', 'codex', 'grok']), ['codex', 'antigravity', 'grok']);   // 18% goes first; 72 and 65 share a band
-  self.router.quota = { antigravity: 30, codex: 22 };
-  assert.deepEqual(balanced(['antigravity', 'codex']), ['antigravity', 'codex']);                  // close: the configured order stays
-  self.router.quota = { codex: 10 };
-  assert.deepEqual(balanced(['antigravity', 'codex', 'grok']), ['antigravity', 'codex', 'grok']);  // unknown quota keeps its place
-  assert.deepEqual(S.balanced.call({ ...self, orderEntries: () => [{ role: 'antigravity' }] }, {}, 'review', ['antigravity', 'codex']), ['antigravity', 'codex']);   // the person's order wins
+  const self = { config: { adapters: { antigravity: { profiles: { defaultModel: 'gemini-3.8-flash-medium', models: { 'gemini-3.8-flash-high': {}, 'gemini-3.8-flash-medium': {}, 'gemini-4-pro': {} } } },
+    codex: { profiles: { defaultModel: 'gpt-5.4', models: { 'gpt-5.4': {}, 'gpt-5.5': {} } } } } } };
   assert.equal(S.defaultModelFor.call(self, 'antigravity'), 'gemini-3.8-flash-medium');
   assert.equal(S.defaultModelFor.call(self, 'codex'), 'gpt-5.4');
 });

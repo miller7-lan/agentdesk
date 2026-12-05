@@ -114,3 +114,21 @@ test('Claude quota is read live from the plan usage endpoint, with the per-turn 
   assert.equal(claude.source, 'snapshot');
   assert.equal(claude.buckets[0].fiveHour.usedPercent, 9);
 });
+test('an expired Claude sign-in is renewed once by a tiny Claude call, then the usage is read', async () => {
+  const { readClaudeQuotas } = require('../orchestrator/quotas');
+  const fs = require('node:fs'); const os = require('node:os'); const path = require('node:path');
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-renew-'));
+  fs.mkdirSync(path.join(home, '.claude'));
+  const write = (expiresAt) => fs.writeFileSync(path.join(home, '.claude', '.credentials.json'),
+    JSON.stringify({ claudeAiOauth: { accessToken: 'tok-' + expiresAt, expiresAt } }));
+  write(Date.now() - 1000);
+  let renewed = 0;
+  const renew = async () => { renewed += 1; write(Date.now() + 3600_000); return true; };
+  const request = async (url, options) => ({ ok: true, json: async () => ({ five_hour: { utilization: 3 }, seven_day: { utilization: 84 }, auth: options.headers.Authorization }) });
+  const buckets = await readClaudeQuotas({ env: { HOME: home } }, request, renew);
+  assert.equal(renewed, 1);
+  assert.equal(buckets[0].weekly.usedPercent, 84);
+  write(Date.now() - 1000);
+  await assert.rejects(readClaudeQuotas({ env: { HOME: home } }, request, async () => false), /claude_token_expired/);
+  fs.rmSync(home, { recursive: true, force: true });
+});

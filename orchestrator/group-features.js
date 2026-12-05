@@ -7,7 +7,7 @@ const FEATURES = {
   snapshotNotice: '项目上传云端成功提示（要求 7）',
   planFailureAdvice: '规划失败时给出可行的单聊尝试（要求 4）',
   anyLead: '组长（规划、诊断、验收）可任选成员和模型（Q1）',
-  leadChainQuota: '组长链成员超过软线只做组长的活（N3）',
+  leadChainQuota: '（0.11.2 起不再起作用：超过软线只接自己排第一的活，由顺序决定）',
   patchDownload: '补丁下载到本机、校验并提示成功（Q4、要求 7）',
   applyPause: '应用补丁期间暂缓启动新的本机命令（O2）',
   // Second tranche (v7 G-P1 … G-P2d). The Bridge-side parts need an updated Bridge on the computer; an older

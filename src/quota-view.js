@@ -8,77 +8,54 @@
   const { $, esc } = A;
   const avatars = window.AgentDeskAvatars;
   const api = window.desk?.orchestrator;
-  const ROLES = ['claude', 'codex', 'grok', 'antigravity', 'gemini'];
+  // Gemini is not connected for now (0.11.2): it gets no card and no place in the order.
+  const ROLES = ['claude', 'codex', 'grok', 'antigravity'];
   const names = { claude: 'Claude', codex: 'Codex', grok: 'Grok Build', antigravity: 'Antigravity', gemini: 'Gemini' };
   const capabilities = [['plan', '规划'], ['triage', '诊断'], ['scout', '侦察'], ['implement', '改代码'], ['review', '审查'], ['research', '查资料'], ['accept', '验收']];
   const capName = Object.fromEntries(capabilities);
-  // The person's own order for each kind of work (kept on this computer and sent with every group task). An entry
-  // is a member ("codex") or a member on one of its models ("codex@gpt-5.5"); with「+ 补充」the person adds more
-  // members and models to fill the fallback chain. Member work never goes to Claude; the lead's work (规划、诊断、
-  // 验收) takes only Claude models, so the lead stays Claude.
-  const ORDERABLE = ['scout', 'implement', 'review', 'research'];
-  const LEAD = ['plan', 'triage', 'accept'];
-  const WRITES = new Set(['implement']);
+  // The person's order for each kind of work (kept on this computer and sent with every group task). Every member
+  // has a place in every kind of work; the person only moves them and picks each one's model. An entry is a member
+  // ("codex", its default model) or a member on one model ("codex@gpt-5.5"). Nobody outside the order steps in.
   const store = A.store;
   const savedOrder = () => store.get('routeOrder', {});
-  const parse = (entry) => { const [role, model] = String(entry).split('@'); return { entry, role, model }; };
+  const parse = (entry) => { const [role, model] = String(entry).split('@'); return { entry: String(entry), role, model }; };
   const modelLabel = (role, model) => model ? (data?.models?.[role]?.models?.[model]?.label || window.AgentDeskLanes?.modelShort?.(model) || model) : '';
-  // The chain shown for a kind of work: the person's entries first, then the configured members not named yet.
+  const members = () => ROLES.filter((role) => data.team.configured.includes(role));
+  // The order shown: the person's saved order (one place per member), then the members it does not name yet in the
+  // orchestrator's default order, then any configured member the defaults leave out.
   function chainFor(capability) {
-    const base = data.team.routes[capability] || [];
-    const saved = (savedOrder()[capability] || []).map(parse);
-    if (LEAD.includes(capability)) {
-      const lead = saved.filter((item) => item.role === 'claude');
-      return [...(lead.length ? lead : [parse('claude')]), ...base.filter((role) => role !== 'claude').map(parse)]
-        .map((item) => ({ ...item, added: Boolean(item.model), movable: item.role === 'claude' && lead.length > 1 }));
-    }
-    const named = new Set(saved.map((item) => item.role));
-    return [...saved, ...base.filter((role) => !named.has(role)).map(parse)]
-      .map((item) => ({ ...item, added: Boolean(item.model) || !base.includes(item.role), movable: true }));
+    const all = members();
+    const seen = new Set();
+    const chain = [];
+    const put = (item) => { if (all.includes(item.role) && !seen.has(item.role)) { seen.add(item.role); chain.push(item); } };
+    (savedOrder()[capability] || []).map(parse).forEach(put);
+    (data.team.routes?.[capability] || []).map(parse).forEach(put);
+    all.map(parse).forEach(put);
+    return chain;
   }
   function save(capability, chain) {
-    const entries = LEAD.includes(capability) ? chain.filter((item) => item.role === 'claude' && item.model).map((item) => item.entry)
-      : chain.map((item) => item.entry);
-    const order = { ...savedOrder() };
-    if (entries.length) order[capability] = entries; else delete order[capability];
-    store.set('routeOrder', order);
+    store.set('routeOrder', { ...savedOrder(), [capability]: chain.map((item) => item.entry) });
     render();
   }
   function move(capability, entry, step) {
     const chain = chainFor(capability);
     const from = chain.findIndex((item) => item.entry === entry);
     const to = from + step;
-    if (from < 0 || to < 0 || to >= chain.length || !chain[to].movable) return;
+    if (from < 0 || to < 0 || to >= chain.length) return;
     [chain[from], chain[to]] = [chain[to], chain[from]];
     save(capability, chain);
   }
-  function remove(capability, entry) {
-    save(capability, chainFor(capability).filter((item) => item.entry !== entry));
+  function setModel(capability, role, model) {
+    save(capability, chainFor(capability).map((item) => item.role === role ? parse(model ? role + '@' + model : role) : item));
   }
-  function add(capability, entry) {
-    const chain = chainFor(capability);
-    if (!entry || chain.some((item) => item.entry === entry)) return;
-    save(capability, [...chain, parse(entry)]);
-  }
-  // What can still be added to a kind of work: every configured member that may do it, on its latest model or
-  // on one of its models (newest first).
-  function addable(capability) {
-    const present = new Set(chainFor(capability).map((item) => item.entry));
-    const roles = LEAD.includes(capability) ? ['claude']
-      : data.team.configured.filter((role) => role !== 'claude' && (!WRITES.has(capability) || (data.writeProviders || []).includes(role)));
-    const version = (id) => (/(\d+(?:[.-]\d+)*)/.exec(id)?.[1] || '').split(/[.-]/).map(Number).filter((n) => n <= 999);
-    const newest = (a, b) => { const x = version(a), y = version(b); for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (y[i] ?? -1) - (x[i] ?? -1); if (d) return d; } return 0; };
-    return roles.flatMap((role) => {
-      const models = Object.keys(data.models?.[role]?.models || {}).sort(newest);
-      return [...(LEAD.includes(capability) ? [] : [[role, `${names[role]} · 最新模型`]]),
-        ...models.map((model) => [role + '@' + model, `${names[role]} · ${modelLabel(role, model)}`])];
-    }).filter(([entry]) => !present.has(entry));
-  }
-  function reset(capability) {
-    const order = savedOrder();
-    delete order[capability];
-    store.set('routeOrder', order);
-    render();
+  const version = (id) => (/(\d+(?:[.-]\d+)*)/.exec(id)?.[1] || '').split(/[.-]/).map(Number).filter((n) => n <= 999);
+  const newest = (a, b) => { const x = version(a), y = version(b); for (let i = 0; i < Math.max(x.length, y.length); i += 1) { const d = (y[i] ?? -1) - (x[i] ?? -1); if (d) return d; } return 0; };
+  function modelPicker(capability, role, model) {
+    const ids = Object.keys(data.models?.[role]?.models || {}).sort(newest);
+    if (!ids.length) return '';
+    const options = [['', '默认模型'], ...ids.map((id) => [id, modelLabel(role, id)])]
+      .map(([value, text]) => `<option value="${esc(value)}"${value === (model || '') ? ' selected' : ''}>${esc(text)}</option>`).join('');
+    return `<select class="qv-pick-model" data-qv-model="${capability}" data-role="${role}" aria-label="${capName[capability]}：${names[role]} 用哪个模型" title="${names[role]} 做${capName[capability]}用的模型">${options}</select>`;
   }
   const levels = {
     ok: ['正常', 'ok'], reserved: ['只接主业', 'reserved'], stopped: ['已停', 'stopped'],
@@ -98,10 +75,13 @@
     return result.value;
   }
 
+  // A click on 「刷新」 while a reading is under way (the minute refresh, or a slow quota reading) is not dropped:
+  // one more reading follows the current one, and the button says it is refreshing.
+  let again = false;
   async function load() {
-    if (loading) return;
+    if (loading) { again = true; updateTime(); return; }
     loading = true;
-    if (!data) render();
+    if (!data) render(); else updateTime();
     try {
       if (!api) throw Error('offline');
       const [quotas, routes, resources] = await Promise.all([
@@ -123,6 +103,7 @@
       try { window.dispatchEvent(new CustomEvent('agentdesk:quota')); } catch {}
       render();
       renderMini();
+      if (again) { again = false; setTimeout(load, 0); }
     }
   }
 
@@ -147,7 +128,8 @@
   }
 
   // The same decision routing.js makes, for display: can this member take this kind of work now, and if not, why.
-  function standing(role, capability) {
+  // Above the soft line a member only takes the work it is first in (its main job); above the hard line nothing.
+  function standing(role, capability, primary) {
     const team = data.team;
     if (!team.configured.includes(role)) return 'absent';
     if (team.authRequired?.includes(role)) return 'auth';
@@ -157,8 +139,8 @@
     const used = quota?.used ?? team.quotaUsed?.[role];
     const policy = team.quotaPolicy?.[role];
     if (!Number.isFinite(used) || !policy || used < policy.soft) return 'ok';
-    if (used < policy.hard && capability && policy.keepFor.includes(capability)) return 'reserved';
-    return used >= policy.hard ? 'stopped' : 'reserved-other';
+    if (used >= policy.hard) return 'stopped';
+    return capability && role === primary ? 'reserved' : 'reserved-other';
   }
   const takes = (state) => state === 'ok' || state === 'reserved';
 
@@ -187,11 +169,9 @@
       : team.blocked?.[role] ? 'cooling' : entry?.level && entry.level !== 'unknown' ? entry.level : used >= 0 ? 'ok' : 'unknown';
     const [label, tone] = levels[state];
     const color = `var(--qv-${tone})`;
-    const main = role === 'claude' ? '规划、诊断、验收' : policy?.keepFor?.map((name) => capName[name]).join('、');
-    const rule = !policy ? '' : role === 'claude'
-      ? `超过 ${policy.soft}% 只接组长的活；${policy.hard}% 停止派活`
-      : policy.soft >= policy.hard ? `${policy.hard}% 前什么都接，到了就停`
-      : `超过 ${policy.soft}% 只接${main}；${policy.hard}% 停止派活`;
+    const main = capabilities.filter(([key]) => team.configured.includes(role) && chainFor(key)[0]?.role === role).map(([, label]) => label).join('、');
+    const rule = !policy ? '' : policy.soft >= policy.hard ? `${policy.hard}% 前什么都接，到了就停`
+      : `超过 ${policy.soft}% 只接${main ? '排第一的活（' + main + '）' : '排第一的活（现在没有）'}；${policy.hard}% 停止派活`;
     const block = team.blocked?.[role];
     const note = block ? (block.reason === 'auth' ? '登录失效，' : '额度报尽，') + new Date(block.until).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }) + ' 后再试'
       : team.authRequired?.includes(role) ? '在 VPS2 完成登录后才会派活' : entry?.source === 'direct' ? '来自 Codex 直连账户'
@@ -213,40 +193,22 @@
   }
 
   function routesTable() {
-    const routes = data.team.routes || {};
-    return capabilities.filter(([key]) => routes[key]).map(([key, label]) => {
+    return capabilities.map(([key, label]) => {
       let picked = false;
-      const editable = ORDERABLE.includes(key) || LEAD.includes(key);
       const list = chainFor(key);
-      const custom = Boolean(savedOrder()[key]?.length);
+      const primary = list[0]?.role;
       const chain = list.map((item, index) => {
         const { role, model, entry } = item;
-        const state = standing(role, key);
+        const state = standing(role, key, primary);
         const takesIt = !picked && takes(state);
         if (takesIt) picked = true;
         const why = takesIt ? (state === 'reserved' ? '接手（主业）' : '接手')
           : picked ? '后备' : { absent: '未配置', auth: '需登录', cooling: '冷却中', stopped: '已停', 'reserved-other': '只接主业' }[state] || '跳过';
-        const canMove = editable && item.movable;
-        const before = index > 0 && list[index - 1].movable, after = index < list.length - 1 && list[index + 1].movable;
-        const arrows = canMove ? `<span class="qv-move"><button type="button" data-qv-move="${key}" data-entry="${esc(entry)}" data-step="-1" ${before ? '' : 'disabled'} title="往前排" aria-label="${names[role]} 往前排">‹</button><button type="button" data-qv-move="${key}" data-entry="${esc(entry)}" data-step="1" ${after ? '' : 'disabled'} title="往后排" aria-label="${names[role]} 往后排">›</button></span>` : '';
-        const drop = item.added ? `<button type="button" class="qv-drop" data-qv-remove="${key}" data-entry="${esc(entry)}" title="去掉" aria-label="去掉 ${names[role]} ${esc(modelLabel(role, model))}">×</button>` : '';
-        return `${index ? '<span class="qv-arrow">›</span>' : ''}<span class="qv-member ${takesIt ? 'pick' : picked ? 'backup' : 'skip'}${item.added ? ' added' : ''}">
-          ${avatars?.html(role === 'claude' ? 'lead' : role, { size: 18, still: true }) || ''}${names[role]}${model ? `<span class="qv-model">${esc(modelLabel(role, model))}</span>` : ''}<small>${why}</small>${arrows}${drop}</span>`;
+        const arrows = `<span class="qv-move"><button type="button" data-qv-move="${key}" data-entry="${esc(entry)}" data-step="-1" ${index ? '' : 'disabled'} title="往前排" aria-label="${names[role]} 往前排">‹</button><button type="button" data-qv-move="${key}" data-entry="${esc(entry)}" data-step="1" ${index < list.length - 1 ? '' : 'disabled'} title="往后排" aria-label="${names[role]} 往后排">›</button></span>`;
+        return `${index ? '<span class="qv-arrow">›</span>' : ''}<span class="qv-member ${takesIt ? 'pick' : picked ? 'backup' : 'skip'}">
+          ${avatars?.html(role === 'claude' ? 'lead' : role, { size: 18, still: true }) || ''}<span class="qv-name">${names[role]}</span>${modelPicker(key, role, model)}${why === '后备' ? '' : `<small>${why}</small>`}${arrows}</span>`;
       }).join('');
-      // Filled in automatically: the other members that can do this work step in when nobody above can take it.
-      // (The lead's own model fallbacks are not listed here: the list of every Claude model was long and said little.)
-      const inChain = new Set(list.map((item) => item.role));
-      const fillRoles = LEAD.includes(key) ? [] : data.team.configured.filter((role) => role !== 'claude' && !inChain.has(role) &&
-        (!WRITES.has(key) || (data.writeProviders || []).includes(role)));
-      let fill = '';
-      if (fillRoles.length) {
-        const taker = !picked && fillRoles.find((role) => takes(standing(role, key)));
-        if (taker) picked = true;
-        fill = `<span class="qv-arrow">›</span><span class="qv-member qv-fill ${taker ? 'pick' : 'backup'}" title="上面的成员都接不了时，这些成员自动补上，用各自最新的模型：${esc(fillRoles.map((role) => names[role]).join('、'))}"><span class="qv-fill-list">补齐：${fillRoles.map((role) => names[role]).join('、')}</span><small>${taker ? names[taker] + ' 接手' : '后备'}</small></span>`;
-      }
-      const options = editable ? addable(key) : [];
-      const picker = options.length ? `<select class="qv-add" data-qv-add="${key}" aria-label="给${label}补充成员或模型"><option value="">+ 补充</option>${options.map(([value, text]) => `<option value="${esc(value)}">${esc(text)}</option>`).join('')}</select>` : '';
-      return `<div class="qv-route"><span class="qv-cap">${label}${custom ? '<em class="qv-custom">自定义</em>' : ''}</span><div class="qv-chain">${chain}${fill}${picked ? '' : '<span class="qv-wait">没人能接，这一步会排队等待</span>'}${picker}${custom ? `<button type="button" class="qv-reset" data-qv-reset="${key}">恢复默认</button>` : ''}</div></div>`;
+      return `<div class="qv-route"><span class="qv-cap">${label}</span><div class="qv-chain">${chain}${picked ? '' : '<span class="qv-wait">都接不了，这一步先停下等待</span>'}</div></div>`;
     }).join('');
   }
 
@@ -280,21 +242,24 @@
     body.innerHTML = `${error ? `<p class="qv-banner">${esc(error)}</p>` : ''}
       ${data.quotaError ? '<p class="qv-banner">主控没有开放额度读取（quotaBridges），只能显示分工规则。</p>' : ''}
       <section class="qv-cards">${roles.map(card).join('')}${resourceCard()}</section>
-      <section class="qv-section"><h3>分工与降级顺序 <small>实时 · 每种活从左往右找第一个能接的成员 · 用「+ 补充」给每种活加成员和具体模型，用 ‹ › 调整顺序</small></h3>${routesTable()}</section>
+      <section class="qv-section"><h3>分工与降级顺序 <small>实时 · 每种活从左往右找第一个能接的成员 · 用 ‹ › 调顺序，下拉选模型</small></h3>${routesTable()}</section>
       <section class="qv-section qv-rules"><h3>规则</h3><ul>
-        <li>额度按 5 小时窗口和每周窗口里<b>用得多的那个</b>算。</li>
-        <li>过了软线只接自己的主业，过了硬线不再派活；Claude 只当组长（规划、诊断、验收），配置也改不了。</li>
-        <li>CLI 报额度用尽会冷却 30 分钟，报登录失效会停 6 小时，到时自动恢复。</li>
-        <li>改代码默认只给一个成员：Codex，同一项任务用同一个 Codex 模型，改动都在它手里；Codex 接不了（额度、登录）或你点名别人时才换。永不派给 Claude。</li>
-        <li>侦察、审查、查资料按额度均衡：额度用得明显少的（差一档，20 个百分点）排到前面；你自己调过顺序的那种活按你的顺序。</li>
-        <li>Antigravity 的常规步骤用配置里的默认档（flash），组长只在难的步骤点名更重的模型；其他成员默认用最新一代的模型。</li>
-        <li>你调整和补充的顺序保存在这台电脑上，随你发出的群聊任务一起发给主控：自动派活、降级、重新分配和卡住换模型都按你的顺序，排在前面的具体模型先用；组长也会参考，确有更合适的成员时会说明原因。可以补充主控已配置的任何成员和它的任何模型；规划、诊断、验收只能补充 Claude 的模型（组长始终是 Claude）。不影响别人发的任务。</li>
-        <li>审查交给与改代码不同的成员（交叉审查），没有别人可用时才由作者自审。</li>
-        <li>每种活最后都会自动「补齐」：上面列的成员都接不了（额度、登录、没配置）时，其他能做这种活的成员自动补上；每个成员卡住时，按从新到旧换它的其他模型。只是暂时忙的成员会等它空下来，不会补。</li>
+        <li>每种活四个 AI 都有位置，顺序和模型由你定；保存在这台电脑上，随你发出的群聊任务一起发给主控，不影响别人发的任务。</li>
+        <li>从左往右找第一个能接的；排第一的是它的主业。组长（规划、诊断、验收）可以是任何 AI，审查也可以交给写代码的同一个 AI。</li>
+        <li>额度按 5 小时和每周窗口里<b>用得多的那个</b>算：过了软线只接自己排第一的活，过了硬线不再派活。软线、硬线由系统设。</li>
+        <li>一种活里四个都接不了（额度、登录）时，这一步先停下等待，不会找名单外的人。</li>
+        <li>CLI 报额度用尽会冷却 30 分钟，报登录失效会停 6 小时，到时自动恢复。卡住时先换同一个 AI 的其他模型。</li>
       </ul></section>`;
     updateTime();
   }
 
+  // 「放大 / 还原」: the dialog fills the window; the choice is kept on this computer.
+  function zoom(dialog) {
+    const on = Boolean(store.get('quotaZoom', false));
+    dialog.classList.toggle('qv-max', on);
+    const button = dialog.querySelector('[data-qv-zoom]');
+    if (button) { button.textContent = on ? '还原' : '放大'; button.setAttribute('aria-pressed', String(on)); }
+  }
   function ensureDialog() {
     let dialog = $('#quotaDialog');
     if (dialog) return dialog;
@@ -303,24 +268,23 @@
     dialog.className = 'quota-dialog';
     dialog.setAttribute('aria-labelledby', 'quotaDialogTitle');
     dialog.innerHTML = `<header class="qv-head"><h2 id="quotaDialogTitle">额度与分工</h2><span class="qv-time"></span>
-      <button type="button" class="btn" data-qv-refresh>刷新</button><button type="button" class="qv-close" data-qv-close aria-label="关闭">×</button></header>
+      <button type="button" class="btn" data-qv-refresh>刷新</button><button type="button" class="btn qv-zoom" data-qv-zoom aria-pressed="false">放大</button><button type="button" class="qv-close" data-qv-close aria-label="关闭">×</button></header>
       <div class="qv-content"></div>`;
     dialog.addEventListener('click', (event) => {
       if (event.target === dialog || event.target.closest('[data-qv-close]')) dialog.close();
       else if (event.target.closest('[data-qv-refresh]')) load();
+      else if (event.target.closest('[data-qv-zoom]')) { store.set('quotaZoom', !store.get('quotaZoom', false)); zoom(dialog); }
       else if (event.target.closest('[data-qv-move]')) {
         const button = event.target.closest('[data-qv-move]');
         move(button.dataset.qvMove, button.dataset.entry, Number(button.dataset.step));
-      } else if (event.target.closest('[data-qv-remove]')) {
-        const button = event.target.closest('[data-qv-remove]');
-        remove(button.dataset.qvRemove, button.dataset.entry);
-      } else if (event.target.closest('[data-qv-reset]')) reset(event.target.closest('[data-qv-reset]').dataset.qvReset);
+      }
     });
     dialog.addEventListener('change', (event) => {
-      const select = event.target.closest('[data-qv-add]');
-      if (select?.value) add(select.dataset.qvAdd, select.value);
+      const select = event.target.closest('[data-qv-model]');
+      if (select) setModel(select.dataset.qvModel, select.dataset.role, select.value);
     });
     document.body.appendChild(dialog);
+    zoom(dialog);
     return dialog;
   }
 
@@ -330,6 +294,8 @@
   const LIVE_MS = 60_000;
   let ticker = null;
   function updateTime() {
+    const button = $('#quotaDialog [data-qv-refresh]');
+    if (button) { button.textContent = loading ? '刷新中…' : '刷新'; button.classList.toggle('qv-refreshing', loading); }
     const label = $('#quotaDialog .qv-time');
     if (!label) return;
     const age = loadedAt ? Math.round((Date.now() - loadedAt) / 1000) : 0;
@@ -340,7 +306,7 @@
     const dialog = $('#quotaDialog');
     if (!dialog?.open) { clearInterval(ticker); ticker = null; return; }
     if (document.hidden) return;
-    // a dropdown in use (「+ 补充」) is not pulled away by a refresh; the next tick catches up
+    // a model dropdown in use is not pulled away by a refresh; the next tick catches up
     const busy = dialog.contains(document.activeElement) && document.activeElement.tagName === 'SELECT';
     if (!loading && !busy && Date.now() - loadedAt >= LIVE_MS) load();
     else updateTime();

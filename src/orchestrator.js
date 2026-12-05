@@ -3235,20 +3235,24 @@ window.__groupReady = (async () => {
     } else if (group.draft.trim() === draft) group.draft = '';
   });
 
-  // The saved order, kept to members the orchestrator routes each kind of work to right now (an order naming a
-  // member it no longer routes would be refused). Nothing is sent when nothing was reordered.
+  // The person's order for each kind of work (the quota page: every member has a place, the person moves them
+  // and picks models), kept to members the orchestrator has configured. When the orchestrator still keeps the
+  // lead to Claude (anyLead off) only Claude goes to the lead's work and Claude to nothing else.
   function personRouteOrder() {
-    // Entries are members or member@model, and may name members the route does not list (the quota page's
-    // 「+ 补充」); only members the orchestrator has configured are sent, and only Claude for the lead's work.
     const saved = store.get('routeOrder', {});
     const configured = routeState.team?.configured;
+    const claudeLead = routeState.team?.lead === 'claude';
     const lead = ['plan', 'triage', 'accept'];
     const order = {};
     for (const [capability, list] of Object.entries(saved)) {
       if (!Array.isArray(list)) continue;
+      const seen = new Set();
       const allowed = list.filter((entry) => {
         const role = String(entry).split('@')[0];
-        return (!configured || configured.includes(role)) && (lead.includes(capability) ? role === 'claude' : role !== 'claude');
+        if (seen.has(role) || role === 'gemini' || (configured && !configured.includes(role))) return false;
+        if (claudeLead && (lead.includes(capability) ? role !== 'claude' : role === 'claude')) return false;
+        seen.add(role);
+        return true;
       });
       if (allowed.length) order[capability] = allowed;
     }
