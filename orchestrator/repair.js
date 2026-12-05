@@ -113,6 +113,13 @@ function hiddenPaths({ state = STATE, device, provider, list = (dir) => fs.readd
   return hidden;
 }
 
+// Whether the AI's log shows that it could not start commands at all in the sandbox.
+function execBroken(file) {
+  let text = '';
+  try { text = fs.readFileSync(file, 'utf8').slice(-400000); } catch { return false; }
+  return /Failed to create unified exec process|failed to spawn|spawn \S+ (EACCES|ENOENT)/i.test(text) && !/"exit_code":0\b/.test(text);
+}
+
 // The systemd-run command for one repair.
 function unitArgs({ id, device, provider, bin, args, home, work, controlDir, binDir, proxyPort, config, state = STATE, hidden }) {
   const property = (value) => ['-p', value];
@@ -430,7 +437,6 @@ class RepairService {
     const provider = await this.chooseProvider();
     record.provider = provider;
     if (!provider) return this.finish(incident, record, dir, work, { fixed: false, why: 'no_provider' }, act);
-    const home = path.join(this.state, 'homes', provider);
     // Helpers, root-owned and read-only in the unit.
     fs.copyFileSync('/usr/bin/bash', path.join(binDir, 'bash-real'));
     fs.chmodSync(path.join(binDir, 'bash-real'), 0o755);
@@ -443,16 +449,30 @@ class RepairService {
     const proxy = await startProxy(this.config.allowHosts, (host) => act({ proxy_denied: String(host).slice(0, 200) }));
     const control = await this.control(incident, record, { controlDir, dir, act, outcome });
     const prompt = repairPrompt(incident, this.config);
-    const args = unitArgs({ id, device: incident.device, provider, bin: this.binaryFor(provider), args: cliArgs(provider, prompt),
-      home, work, controlDir, binDir, proxyPort: proxy.address().port, config: this.config, state: this.state,
-      hidden: hiddenPaths({ state: this.state, device: incident.device, provider }) });
-    act({ start: provider, unit: `agentdesk-repair-${id}` });
-    this.unitName = `agentdesk-repair-${id}`;
-    const exit = await this.runUnit(args, { work, controlDir });
-    this.unitName = null;
+    // A CLI that cannot start any command in the unit (seen 12-03/04: codex "Failed to create unified exec process:
+    // Permission denied", not reproducible since) gets one more go with the other AI, unless the first already acted.
+    const order = [provider, ...this.config.providers.filter((name) => name !== provider && PROVIDERS.includes(name) &&
+      fs.existsSync(path.join(this.state, 'homes', name)))];
+    for (const [index, name] of order.slice(0, 2).entries()) {
+      const unit = index ? `agentdesk-repair-${id}-${index + 1}` : `agentdesk-repair-${id}`;
+      const args = unitArgs({ id: index ? `${id}-${index + 1}` : id, device: incident.device, provider: name, bin: this.binaryFor(name),
+        args: cliArgs(name, prompt), home: path.join(this.state, 'homes', name), work, controlDir, binDir,
+        proxyPort: proxy.address().port, config: this.config, state: this.state,
+        hidden: hiddenPaths({ state: this.state, device: incident.device, provider: name }) });
+      act({ start: name, unit });
+      this.unitName = unit;
+      const exit = await this.runUnit(args, { work, controlDir });
+      this.unitName = null;
+      act({ exit, durationMs: Date.now() - started });
+      record.provider = name;
+      if (outcome.retried || outcome.fixed || outcome.commands || !execBroken(path.join(work, 'agent.log'))) break;
+      if (Date.now() - started >= this.config.maxSeconds * 1000 / 2) break;
+      act({ note: 'exec_broken', provider: name });
+      try { fs.renameSync(path.join(work, 'agent.log'), path.join(work, `agent-${name}.log`)); } catch {}
+      try { fs.rmSync(path.join(work, 'REPORT.md'), { force: true }); } catch {}
+    }
     proxy.close();
     control.close();
-    act({ exit, durationMs: Date.now() - started });
     const timedOut = Date.now() - started >= this.config.maxSeconds * 1000 - 2000;
     return this.finish(incident, record, dir, work, { fixed: outcome.fixed, retried: outcome.retried,
       why: outcome.limited ? 'command_limit' : timedOut ? 'time_limit' : !outcome.retried ? 'not_retried' : outcome.fixed ? 'fixed' : 'retry_failed',
@@ -647,4 +667,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { RepairService, chooseIncident, hiddenPaths, unitArgs, cliArgs, repairPrompt, hostAllowed, startProxy, loadConfig, redact, DEFAULTS, BASH_SHIM, REPAIR_CLI };
+module.exports = { RepairService, chooseIncident, hiddenPaths, unitArgs, execBroken, cliArgs, repairPrompt, hostAllowed, startProxy, loadConfig, redact, DEFAULTS, BASH_SHIM, REPAIR_CLI };

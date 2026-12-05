@@ -257,3 +257,50 @@ test('the proxy survives clients that hang up, also on a refusal', async (t) => 
   });
   assert.match(line, /403/, 'still answering');
 });
+
+test('an AI that cannot start any command in the sandbox hands the repair to the other AI once', { skip: process.platform !== 'linux' && 'needs Linux' }, async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const archive = tempDir(t, 'ad-repair-archive-');
+  const state = tempDir(t, 'ad-repair-state-');
+  for (const name of ['claude', 'codex']) fs.mkdirSync(path.join(state, 'homes', name), { recursive: true });
+  fs.mkdirSync(path.join(state, 'cli-chats', 'lenovo'), { recursive: true });
+  const db = new DatabaseSync(path.join(archive, 'index.sqlite'));
+  db.exec(`CREATE TABLE incidents (id INTEGER PRIMARY KEY, task TEXT, device TEXT, reason TEXT, first_seen TEXT, last_seen TEXT,
+    occurrences INTEGER, source TEXT, chat TEXT, project TEXT, fields TEXT, status TEXT, repair_dir TEXT, repaired_at TEXT)`);
+  const at = new Date().toISOString();
+  db.prepare("INSERT INTO incidents VALUES (9, NULL, 'lenovo', 'cli_mount_failed', ?, ?, 1, 'client', 'C3', 'P1', NULL, 'recorded', NULL, NULL)").run(at, at);
+  db.close();
+  const runs = [];
+  const service = new RepairService({ config: { ...DEFAULTS, providers: ['claude', 'codex'] }, archive, state, log: () => {},
+    admin: async (frame) => frame.body.operation === 'quota_status' ? [{ provider: 'codex', used: 5 }, { provider: 'claude', used: 40 }] : null,
+    runUnit: async (args, { work }) => {
+      const provider = args.includes('/usr/bin/codex') ? 'codex' : 'claude';
+      runs.push(provider);
+      if (provider === 'codex') {
+        fs.writeFileSync(path.join(work, 'agent.log'), '{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"Failed to create unified exec process: Permission denied (os error 13)","exit_code":-1}}\n');
+        fs.writeFileSync(path.join(work, 'REPORT.md'), '# 未修复\n');
+      } else {
+        fs.writeFileSync(path.join(work, 'agent.log'), '{"type":"result"}\n');
+        fs.writeFileSync(path.join(work, 'REPORT.md'), '# 结论\n由第二个 AI 完成。\n');
+      }
+      return 0;
+    } });
+  await service.tick();
+  await service.running;
+  assert.deepEqual(runs, ['codex', 'claude']);
+  const dir = new DatabaseSync(path.join(archive, 'index.sqlite')).prepare('SELECT repair_dir FROM incidents WHERE id=9').get().repair_dir;
+  assert.match(fs.readFileSync(path.join(dir, 'REPORT.md'), 'utf8'), /第二个 AI/);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'incident.json'), 'utf8')).provider, 'claude');
+  assert.match(fs.readFileSync(path.join(dir, 'actions.jsonl'), 'utf8'), /"note":"exec_broken","provider":"codex"/);
+});
+
+test('execBroken only flags logs where no command ran', (t) => {
+  const { execBroken } = require('../orchestrator/repair');
+  const dir = tempDir(t, 'ad-repair-log-');
+  const file = path.join(dir, 'agent.log');
+  fs.writeFileSync(file, 'Failed to create unified exec process: Permission denied (os error 13)');
+  assert.equal(execBroken(file), true);
+  fs.writeFileSync(file, 'Failed to create unified exec process: x\n{"exit_code":0}');
+  assert.equal(execBroken(file), false);
+  assert.equal(execBroken(path.join(dir, 'missing.log')), false);
+});
