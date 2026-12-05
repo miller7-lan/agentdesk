@@ -2,12 +2,18 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
-## 2026-12-05 15:00（北京时间）· 服务端：修复助手换 AI 重跑（只部署 VPS2）；客户端 SSH 端口改动待发版
+## 2026-12-05 17:00（北京时间）· 0.11.2：SSH 非 22 端口自动核对主机指纹；开机动画可选新版/原版、不再被多任务线盖住；界面细节修复；修复助手换 AI 重跑（VPS2 已部署）
 
 - VPS2（已部署 repair.js，备份 /root/backups/repair.js.bak-20261205-fallback，已重启 agentdesk-repair）：第一个 AI 在沙盒里一条命令都起不来（日志里 `Failed to create unified exec process` 一类错误，且没执行过 repair 命令、没重试）时，保留它的日志为 agent-<ai>.log，换另一个 AI 重跑一次；过了一半时限不再换。原因：12-03/04 的修复全部卡在 codex 的 os error 13，事后按同样的沙盒复现正常，根因未查明。
 - 客户端（分支 fix/ssh-port-fallback，未发版）：非 22 端口且 known_hosts 只有 `host` 记录时加 HostKeyAlias；首次接入的指纹核对同样退回 `host` 记录；agentdesk-enrollment.json 可写 sshPort。背景：VPS2 的 22 端口约每 12 分钟被上千个 IP 灌一次（MaxStartups 丢约 4600 个连接），走 22 的客户端会被挤掉。
 - 设备配置（手工）：windows 的 remote.json / windows-bridge.json 端口 22 → 22622（备份 *.bak-20261205-port22622，重启 AgentDesk 后生效）；VPS1 agentdesk-jump 的 permitopen 加上 192.238.238.236:22622（备份 /root/agentdesk-jump-authorized_keys.bak-20261205-22622）。
-- 验证：npm test 807 项（800 通过、7 跳过、0 失败），新增修复助手换 AI、HostKeyAlias、注册端口的测试；真 ssh 连 VPS2:22622 只有 `host` 记录时主机公钥校验通过。
+- 界面（用户在真机 Mac 上逐张截图提出，测试副本逐项截图核对）：流线 .light-links 在多任务线打开时提到 902；节点高亮圈/未开始虚线圈 border-box 居中；重试节点 14px + CSS 圆弧；流线与引导线落在节点高亮圈边上；派遣记录进行中时成员颜色的光沿边框循环；派遣单聊输入框最小高度 62px、已结束时不显示按键提示；多任务线提示行两端缩进；额度与分工去掉组长 Claude 模型补齐长列表、深色下「接手」标签看得清、「自定义」不折行；侧栏删除按钮在高亮条里。
+- 分工重构（用户要求并进 0.11.2）：routing.js DEFAULT_ROUTES 每种活四个成员（anyLead 关时仍用旧的 Claude 组长表 CLAUDE_LEAD_ROUTES）；quotaAllows 改为过软线只接排第一的活（替代 keepFor / leadChainQuota）；scheduler candidatesFor 去掉按额度均衡和自动补齐，validateSteps 去掉交叉审查；规划提示改为按 capabilities 顺序。客户端 quota-view 每个成员一个模型下拉、‹ › 调序，去掉 Gemini、补充、自定义、恢复默认；personRouteOrder 每个成员只留一个位置。
+- VPS2：已部署 routing.js、scheduler.js、group-stages.js、group-features.js、quotas.js，并去掉 config.json 里旧的 routing 覆盖（改用新默认），备份在 /root/backups/orchestrator-20261205-routing/。部署前确认线上文件与 main 一致、没有运行中的任务。
+- Claude 额度显示离线：派活用的登录令牌 12-04 过期（Claude 两天没运行，CLI 只在运行时续期）。手动跑一次最小调用续上；quotas.js 读到过期令牌时自动用 claude-haiku-5-5 做一次一句话调用续期（至多 20 分钟一次）再读。
+- 「额度与分工」：刷新在读取中被忽略 → 排队再读并显示「刷新中…」；窗口 1320 宽，可放大铺满窗口（记在本机）。
+- 合并所有未合分支（用户要求）：fix/ssh-direct-recovery（走跳板后定时探测直连并自动切回：setProbe 原先拿到的是 Promise 不是函数，探测从没跑过）；codex/qa-0525-followups 只取「组长直接答复后追问带上那次答复」，直接改写项目已由 writeAnywhere 实现；fix/group-delivery-recovery 已被 main 的 native 重连取代，只记合并；codex/terminal-workspace-panel 与 feat/wechat-admin 补回 11-23、11-24 部署记录；feat/wechat-admin 合入微信管理员助理（远程电脑、设备在线提醒、按用户隔离），MCP scope 参数冲突沿用 main 写法。VPS2 微信服务本次未重新部署。
+- 验证：npm test 832 项（825 通过、7 跳过、0 失败）；真机 Mac 测试副本截图核对分工界面、刷新和放大，新增修复助手换 AI、HostKeyAlias、注册端口的测试；真 ssh 连 VPS2:22622 只有 `host` 记录时主机公钥校验通过。真机 Mac（/tmp 测试副本，换了 ssh-options.js、enrollment-client.js、onboarding.js、agent-threads.js）：mac-remote.json 改到 22622 后 4 秒直连就绪，ssh 进程带 `-p 22622` 和 HostKeyAlias，单聊模块正常加载。Mac 的 mac-remote.json 已改为 22622（备份 *.bak-20261205-port22622）。开场动画：多任务线界面开着时重启，新版和原版开场播放期间屏幕中心都是 #boot（层级 2000）；「外观 › 开机动画」选原版后启动播放原版。4b70f20：重启后派遣单聊仍是派遣布局，保存的派遣记录没有被拆开。
 
 ## 2026-12-03 20:40（北京时间）· 0.11.1：重发 0.11.0
 
