@@ -568,17 +568,22 @@ class Scheduler {
         previous.group === task.group && previous.project === task.project &&
         previous.workspace === task.workspace && previous.owner === task.owner) {
       seen.add(previous.id);
+      // A direct answer from the lead (no steps) is what a follow-up most often builds on: keep it, whole for the
+      // latest turn.
+      const answer = previous.answer || previous.groupPlan?.rounds?.findLast((round) => round.answer)?.answer;
       if (turns.length < 8) {
         const outputs = (previous.steps || []).filter((item) => item.output);
         const last = outputs.at(-1);
         turns.unshift({ request: clip(previous.prompt, 800), state: previous.detail || previous.state,
           replies: said(previous, 300, 1500),
+          ...(answer && { answer: clip(answer, turns.length === 0 ? 20000 : 1200) }),
+          ...(previous.attachments?.length && { attachmentNames: previous.attachments.map((item) => item.name) }),
           plan: clip(previous.groupPlan?.rounds?.at(-1)?.summary || '', 500),
           ...(outputs.length > 1 && { members: outputs.slice(-4, -1).map((item) => ({ role: item.role, note: clip(item.output, 250) })) }),
           result: clip(last?.output || '', 900), acceptance: clip(previous.acceptance?.summary || '', 500) });
       } else {
         turns.unshift({ earlier: true, request: clip(previous.prompt, 300), state: previous.detail || previous.state,
-          replies: said(previous, 200, 600) });
+          replies: said(previous, 200, 600), ...(answer && { answer: clip(answer, 300) }) });
       }
       previous = this.tasks.get(previous.replyTo);
     }
