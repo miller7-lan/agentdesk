@@ -2,6 +2,13 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-05 15:00（北京时间）· 服务端：修复助手换 AI 重跑（只部署 VPS2）；客户端 SSH 端口改动待发版
+
+- VPS2（已部署 repair.js，备份 /root/backups/repair.js.bak-20261205-fallback，已重启 agentdesk-repair）：第一个 AI 在沙盒里一条命令都起不来（日志里 `Failed to create unified exec process` 一类错误，且没执行过 repair 命令、没重试）时，保留它的日志为 agent-<ai>.log，换另一个 AI 重跑一次；过了一半时限不再换。原因：12-03/04 的修复全部卡在 codex 的 os error 13，事后按同样的沙盒复现正常，根因未查明。
+- 客户端（分支 fix/ssh-port-fallback，未发版）：非 22 端口且 known_hosts 只有 `host` 记录时加 HostKeyAlias；首次接入的指纹核对同样退回 `host` 记录；agentdesk-enrollment.json 可写 sshPort。背景：VPS2 的 22 端口约每 12 分钟被上千个 IP 灌一次（MaxStartups 丢约 4600 个连接），走 22 的客户端会被挤掉。
+- 设备配置（手工）：windows 的 remote.json / windows-bridge.json 端口 22 → 22622（备份 *.bak-20261205-port22622，重启 AgentDesk 后生效）；VPS1 agentdesk-jump 的 permitopen 加上 192.238.238.236:22622（备份 /root/agentdesk-jump-authorized_keys.bak-20261205-22622）。
+- 验证：npm test 807 项（800 通过、7 跳过、0 失败），新增修复助手换 AI、HostKeyAlias、注册端口的测试；真 ssh 连 VPS2:22622 只有 `host` 记录时主机公钥校验通过。
+
 ## 2026-12-03 20:40（北京时间）· 0.11.1：重发 0.11.0
 
 - 0.11.0 的 Windows 打包在测试阶段失败（新测试用了 `sleep` 命令，Windows 没有），没有上传，任何设备都没收到。改为用 Node 自己当替身进程，并像其他主控测试一样在 Windows 上跳过；内容与 0.11.0 相同，以 0.11.1 发布。
