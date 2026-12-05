@@ -12,7 +12,7 @@ Electron 桌面端（Windows、macOS）+ VPS2 上的编排主控（任意组员�
 - 群聊重新设计（每个项目一个组长、组长自己组班子和建子代理、在你设的上限内给权限、任务板认领与并行、程序接替、组长只看简报、读写查并行、项目记忆、主聊天清理、借鉴 Lancer 的子代理工具和能力表、泳道移植 Lancer GitTree）：`docs/GROUP-REDESIGN.md`（设计，未实现）。
 - 群聊改造（每个项目一个 Linux 沙盒放项目副本，4 个 CLI 在里面用官方原生能力；每个写代码的成员一个分支和 worktree 并行，审查成员交简报，组长合并；点发送时拍开始快照、合并前存保存点、结果压成一个提交更新回原文件夹、可撤销；本机验证只在需要时做）：`docs/GROUP-SSH-BRANCHES.md`（0.8.8 起第 1–3 步第一版已实现：`group-git.js`、`orchestrator/group-transfer.js`、`scheduler.adoptStartSnapshot/buildResult`，开关 `groupFeatures.sandboxBranches`；其余见文档开头的进度）。
 - 群聊的多任务线界面（旧版 Lancer 界面移植，头像、玻璃、浮空卡片、步骤细节、飞行、虚线传递，未合并到 main）：`docs/LANCER-UI.md`；改 `src/lancer-shell.js` 或重新打包 `src/vendor/lancer-process` 前先读。
-- 分工和额度规则在 `orchestrator/routing.js`；组长可以是任意组员、任意模型（`groupFeatures.anyLead: true`，VPS2 已开），Claude 也可以干组员的活；关掉这个开关才回到「Claude 只做规划、诊断、验收」。
+- 分工和额度规则在 `orchestrator/routing.js`（0.11.2）：每种活四个成员都有位置，人只调顺序和模型（客户端 `src/quota-view.js` 存 `routeOrder`，随群聊任务发送）；组长可以是任何成员（`groupFeatures.anyLead: true`，VPS2 已开）；过软线只接排第一的活、过硬线停；名单里都接不了就等待，不补齐、不按额度调序、不强制交叉审查；Gemini 暂不接入。关掉 `anyLead` 才回到「Claude 只做规划、诊断、验收」。
 - 真实 IP、私钥、令牌、密码只放在各端配置或 GitHub secret 里，仓库只放 `*.example.json`。
 - 用户界面文字和文档用中文。
 - 客户端内部更新（VPS2 下发、差分下载、安全重启门禁、发布流水线）：`docs/AUTO-UPDATE.md`；改 `before-quit`、单聊/终端/命令的运行状态或 Worker 协议时，同时维护 `update-gate.js` 的检查项。

@@ -36,33 +36,37 @@ sudo -u agentdesk env HOME=/var/lib/agentdesk-orchestrator/homes/antigravity /us
 
 ### 按能力分配任务
 
-规划者（默认 Claude）给每一步标一种能力，主控按 `routing` 里的顺序挑第一个可用的 CLI：
+规划者给每一步标一种能力，主控按顺序挑第一个能接的 CLI。0.11.2 起每种能力四个成员（Claude、Codex、Grok Build、Antigravity）都有位置，人在桌面端「额度与分工」里只调顺序、为每个成员选模型；这个顺序随每个群聊任务发给主控（`routeOrder`），没有发来时用下表的默认顺序：
 
-| 能力 | 含义 | 默认候选顺序 |
+| 能力 | 含义 | 默认顺序（排第一的是它的主业） |
 |---|---|---|
-| `plan` | 规划和拆分任务 | claude → codex |
-| `triage` | 出问题时诊断：重试、返工还是放弃 | claude |
-| `scout` | 读代码、日志、文档并写简报 | antigravity → grok（→ gemini） |
-| `implement` | 改代码（唯一可以写文件的能力） | antigravity → codex → grok |
-| `review` | 审查改动（交叉审查：改代码的成员不审自己的改动，除非没有别人可用） | antigravity → grok（→ gemini） |
-| `research` | 查资料（联网搜索） | antigravity → grok（→ gemini） |
-| `accept` | 按摘要验收 | claude |
+| `plan` | 规划和拆分任务 | claude → codex → antigravity → grok |
+| `triage` | 出问题时诊断：重试、返工还是放弃 | claude → codex → antigravity → grok |
+| `scout` | 读代码、日志、文档并写简报 | antigravity → grok → codex → claude |
+| `implement` | 改代码（唯一可以写文件的能力） | codex → antigravity → grok → claude |
+| `review` | 审查改动（可以是写代码的同一个成员） | antigravity → grok → codex → claude |
+| `research` | 查资料（联网搜索） | antigravity → grok → codex → claude |
+| `accept` | 按摘要验收 | claude → codex → antigravity → grok |
 
-默认（`groupFeatures.anyLead: true`）任意成员都可以做 `plan` / `triage` / `accept`，Claude 也可以承担其他能力，候选顺序照上表和 `routing`。关掉 `anyLead` 时 Claude 只做 `plan` / `triage` / `accept`，配置无法让它承担其他能力。括号里的 Gemini 只在配置了 Gemini CLI 时作为最后的后备：Google 已于 2026 年 6 月停用 Gemini CLI 并由 Antigravity CLI 取代，样例配置不再包含它。
-
-在 `config.json` 的 `routing` 里改顺序即可调整，未配置的 CLI 会被跳过。Gemini 只能读，不能放进 `implement`。
+- 组长（`plan` / `triage` / `accept`）可以是任何成员（`groupFeatures.anyLead: true`，VPS2 已开）。关掉 `anyLead` 时回到旧表：Claude 只做 `plan` / `triage` / `accept`，其他能力不派给 Claude（`CLAUDE_LEAD_ROUTES`）。
+- 不再按额度自动调整顺序，也不再从名单外「补齐」：一种能力里的成员都接不了（额度、登录、没配置）时，这一步等待。
+- 不再强制交叉审查。
+- Gemini 暂不接入，不在默认顺序里；只能读，不能放进 `implement`。
+- `config.json` 的 `routing` 仍可覆盖默认顺序；VPS2 0.11.2 起已去掉旧覆盖，用默认值。
 
 ### 按额度让位
 
-订阅制下有限的是额度，不是 token。主控每 2 分钟读一次各 CLI 的额度（取 5 小时窗口和每周窗口里用得更多的那个百分比），按 `quotaPolicy` 决定谁还能接活：
+订阅制下有限的是额度，不是 token。主控定期读各 CLI 的额度（取 5 小时窗口和每周窗口里用得更多的那个百分比），按 `quotaPolicy` 决定谁还能接活：
 
 | CLI | 用量超过 `soft` 后 | 用量超过 `hard` 后 | 默认 |
 |---|---|---|---|
-| Claude | 只做规划和验收 | 不再派活 | 60% / 95% |
-| Codex | 只做改代码 | 不再派活 | 70% / 95% |
+| Claude | 只接排第一的活 | 不再派活 | 60% / 95% |
+| Codex | 只接排第一的活 | 不再派活 | 70% / 95% |
 | 其他 | — | 不再派活 | 95% |
 
-`keepFor` 列出超过 `soft` 后仍然保留的能力。读不到额度的 CLI 视为可用，额度真正用尽时会从它的报错里识别出来并改派。规划时，各 CLI 的已用百分比也会交给 Claude，让它把读代码、查资料、审查交给额度多的 AI。
+「排第一的活」按任务的顺序算（人设了顺序就按人的，否则按默认表），默认就是 Claude 的规划、诊断、验收和 Codex 的改代码。`keepFor` 只为兼容旧配置保留，不再起作用；`groupFeatures.leadChainQuota` 同样不再起作用。读不到额度的 CLI 视为可用，额度真正用尽时会从它的报错里识别出来并冷却 30 分钟。
+
+Claude 的额度从账号用量接口读，要用派活目录（`homes/claude`）里的登录令牌。CLI 只在运行时续期令牌，Claude 超过约 8 小时没跑时令牌会过期；主控读到过期令牌时用 `claude-haiku-5-5` 做一次一句话调用续期再读（至多 20 分钟一次）。续期失败时额度页显示 Claude 离线，到 VPS2 上以 agentdesk 身份、`HOME=homes/claude` 运行一次 `claude` 检查登录。
 
 每个任务结束时记录它消耗的额度：开始和结束时各读一次，差值写在任务的 `quota` 里，例如 `{"claude":{"fiveHour":3,"weekly":1}}`。这个差值包含同一账号在这段时间里的其他使用（比如你自己在电脑上用 Claude），窗口中途重置时该项不记录。token 用量仍记在 `usage` 里，只作参考。
 
@@ -222,7 +226,7 @@ ad gc --dry-run  # 只列出这一轮会清理什么（`planned`、`historyPlann
 
 工作过程来自 VPS 上每个步骤的 CLI 日志（`task_activity` 操作，只对任务提交人开放）：Codex、Claude 按各自的事件格式解析；Antigravity 等按模板配置的 CLI 尽量取事件里的文字；Grok 的纯文本输出按原文显示。
 
-组长自动分工时，改代码按 Antigravity → Codex → Grok Build 的顺序降级，永不派给 Claude；困难、跨模块或高风险的改动由组长直接点名 Codex。审查交给与改代码不同的成员。Gemini 在群聊分工里只读。
+组长自动分工时按「额度与分工」里的顺序：改代码默认 Codex 排第一，之后 Antigravity、Grok Build、Claude；同一项任务的改动留在排第一的那个成员手里，它接不了或你点名别人时才换。审查可以交给写代码的同一个成员。Gemini 暂不接入。
 
 Antigravity 使用 Google AI Ultra 20x 订阅。当前账号的 `agy models` 提供 `gemini-3.8-flash-low`、`gemini-3.8-flash-medium`、`gemini-3.8-flash-high`、`claude-sonnet-4-6`、`claude-opus-4-6-thinking`、`gpt-oss-120b-medium`；Gemini 4 是否出现取决于登录账号和 CLI 版本。配置打开 `"discoverModels": true` 后，主控启动时和每 24 小时按各 CLI 的当前登录刷新模型档案：新增的 Gemini 模型自动加入，下架的自动移除，手写说明保留；不再需要为换账号或新模型改配置。自动发现只采纳 Antigravity 的 Gemini 组，因为路由额度按 Gemini 窗口计算；其 Claude/GPT 模型如需使用要手工加入并另行核对额度分组。档位已写在模型 ID 里，CLI 不接受与 ID 冲突的 `--effort`，所以 Antigravity 模板不要配置 `efforts`/`effortArgs`。组长按 `adapters.antigravity.models` 里写的擅长说明为每一步选模型。手工新增模型前先用 `agy models` 核对真实 ID；不要写占位名，否则 CLI 会报 `invalid model selection`。
 
