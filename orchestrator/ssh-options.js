@@ -2,6 +2,7 @@
 // 这里不依赖 Electron，也不读取任何密钥内容，只处理路径和参数。
 const fs = require('node:fs');
 const os = require('node:os');
+const { createHmac, timingSafeEqual } = require('node:crypto');
 const path = require('node:path');
 
 const MODES = new Set(['auto', 'direct', 'jump']);
@@ -102,6 +103,36 @@ function mergeJump(local, bundled) {
   if (l && own(l, 'mode')) result.mode = l.mode;
   else if (b && own(b, 'mode')) result.mode = b.mode;
   return result;
+}
+
+
+// known_hosts 里的一条名字是否就是 lookup（明文或 |1| 哈希形式）。
+function knownName(entry, lookup) {
+  if (!entry.startsWith('|1|')) return entry === lookup;
+  const [, , salt, digest] = entry.split('|');
+  if (!salt || !digest) return false;
+  const expected = Buffer.from(digest, 'base64');
+  const actual = createHmac('sha1', Buffer.from(salt, 'base64')).update(lookup).digest();
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+// 服务器换到 22 以外的端口（如 22622，避开 22 端口的洪水）时，known_hosts 里通常只有 `host` 这条记录，
+// 没有 `[host]:port`。这时让 ssh 按 `host` 校验同一把主机公钥（HostKeyAlias），不必在每台电脑上补记录。
+// 已经有 `[host]:port` 记录（或没有 `host` 记录）时不改变原有行为。
+function hostKeyAlias(knownHosts, host, port, read = (file) => fs.readFileSync(file, 'utf8')) {
+  if (!text(host) || !port || Number(port) === 22 || !text(knownHosts)) return null;
+  let contents;
+  try { contents = read(knownHosts); } catch { return null; }
+  const withPort = `[${host}]:${port}`;
+  let plainHost = false;
+  for (const line of String(contents).split(/\r?\n/)) {
+    const names = line.trim().split(/\s+/)[0];
+    if (!names || names.startsWith('#') || names.startsWith('@')) continue;
+    const entries = names.split(',');
+    if (entries.some((entry) => knownName(entry, withPort))) return null;
+    if (entries.some((entry) => knownName(entry, host))) plainHost = true;
+  }
+  return plainHost ? host : null;
 }
 
 // 与 remote.js 原有参数逐字一致，避免没有跳板时行为回归。
@@ -237,6 +268,8 @@ function buildSshInvocation({
     env = jumpEnvironment(payload, runtime);
   }
   if (port) args.push('-p', String(port));
+  const alias = hostKeyAlias(cfg.knownHosts, targetHost, port);
+  if (alias) args.push('-o', 'HostKeyAlias=' + alias);
   args.push(...extraArgs, target, ...afterTarget);
   return { args, env, route };
 }
@@ -277,6 +310,7 @@ module.exports = {
   SSH,
   buildSshBase,
   buildSshInvocation,
+  hostKeyAlias,
   classifySshFailure,
   formatTarget,
   isJumpConfigured,

@@ -134,6 +134,18 @@ test('SSH fingerprint confirmation matches the exact pinned host and port', () =
   assert.equal(hostRecords(known, host, 2222).get(fingerprints[0]), `[test.example]:2222 ssh-ed25519 ${value}\n`);
   assert.equal(verified({ host, fingerprints }, { host, fingerprint: 'wrong' }), false);
   assert.equal(verified({ host, fingerprints }, { host, fingerprint: fingerprints[0] }), true);
+  // Another port without its own record falls back to the plain host record, as ssh does with HostKeyAlias.
+  const plainKnown = `${host} ssh-ed25519 ${value}`;
+  assert.deepEqual(hostFingerprints(plainKnown, host, 22622), hostFingerprints(plainKnown, host, 22));
+  assert.equal(hostFingerprints(plainKnown, host, 22622).length, 1);
+});
+
+test('enrollment uses the SSH port named in agentdesk-enrollment.json, else 22', () => {
+  const { sshPort } = require('../orchestrator/enrollment-client');
+  assert.equal(sshPort({ sshPort: 22622 }), 22622);
+  assert.equal(sshPort({}), 22);
+  assert.equal(sshPort({ sshPort: '22622' }), 22);
+  assert.equal(sshPort({ sshPort: 70000 }), 22);
 });
 
 test('logs rotate, audit logs are private, and diagnostics exclude credentials and paths', async (t) => {

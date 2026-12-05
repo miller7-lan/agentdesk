@@ -15,6 +15,12 @@ function matchHost(entry, host) {
 function hostRecords(contents, host, port = 22) {
   if (!host) return new Map();
   const lookup = Number(port) === 22 ? host : `[${host}]:${port}`;
+  const out = collect(contents, lookup);
+  // Same rule as ssh-options hostKeyAlias: on another port with no `[host]:port` record, ssh checks the `host` one.
+  return out.size || lookup === host ? out : collect(contents, host);
+}
+
+function collect(contents, lookup) {
   const out = new Map();
   for (const line of String(contents || '').split(/\r?\n/)) {
     const [names, algorithm, data] = line.trim().split(/\s+/);

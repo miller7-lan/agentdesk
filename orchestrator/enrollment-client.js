@@ -68,6 +68,13 @@ async function prepareWorkspace(directory, bundle, workspace) {
   }
 }
 
+// The SSH port of the server for this device: agentdesk-enrollment.json may name one (e.g. 22622 when port 22 is
+// flooded); otherwise 22. The host key is checked against the plain `host` record (ssh-options hostKeyAlias).
+function sshPort(bootstrap) {
+  const port = bootstrap?.sshPort;
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : 22;
+}
+
 async function createSession(bootstrap, password, workspace) {
   const identities = path.join(os.homedir(), '.agentdesk', 'enrollment');
   await fs.mkdir(identities, { recursive: true, mode: 0o700 });
@@ -96,13 +103,13 @@ async function createSession(bootstrap, password, workspace) {
     return {
       expires,
       controlSocket,
-      remote: { host: bootstrap.host, port: 22, codexUser: 'agentdesk', codexKey: chat.filename,
+      remote: { host: bootstrap.host, port: sshPort(bootstrap), codexUser: 'agentdesk', codexKey: chat.filename,
         codexCertificate: temp('chat-cert.pub'), knownHosts: temp('known_hosts'),
         manageSshd: false, workspace: '/var/lib/agentdesk-orchestrator/desktop-workspace' },
       bridge: {
         stateDir: path.join(identities, 'bridge-state'), controlSocket, controlWorkspace: id,
         workspaces: { [id]: { root: workspace, desktop: true, write: true, commands: { 'git-status': ['git', 'status', '--short'] } } },
-        ssh: { host: bootstrap.host, port: 22, user: 'agentdesk', key: bridge.filename,
+        ssh: { host: bootstrap.host, port: sshPort(bootstrap), user: 'agentdesk', key: bridge.filename,
           certificate: temp('bridge-cert.pub'), knownHosts: temp('known_hosts') },
         relay: { host: bootstrap.relayHost, port: 22022, deviceId: id,
           tokenFile: temp('relay.token'), caFile: temp('relay-ca.pem') },
@@ -115,4 +122,4 @@ async function createSession(bootstrap, password, workspace) {
   }
 }
 
-module.exports = { createSession, signIn };
+module.exports = { createSession, signIn, sshPort };

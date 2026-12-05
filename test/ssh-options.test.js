@@ -219,3 +219,35 @@ test('Windows jump runs ssh.exe -W directly as ProxyCommand (no Electron helper)
     jump: { ...JUMP, key: 'C:\\100%\\key' },
   }), /不支持/);
 });
+
+test('a non-22 port checks the plain host record when known_hosts has no [host]:port record', () => {
+  const { buildSshInvocation, hostKeyAlias } = require('../orchestrator/ssh-options');
+  const { createHmac } = require('node:crypto');
+  const files = {
+    plain: '192.0.2.10 ssh-ed25519 AAAA\n',
+    both: '192.0.2.10 ssh-ed25519 AAAA\n[192.0.2.10]:22622 ssh-ed25519 AAAA\n',
+    portOnly: '[192.0.2.10]:22622 ssh-ed25519 AAAA\n',
+    other: 'example.org ssh-ed25519 AAAA\n',
+  };
+  const salt = Buffer.alloc(20, 7);
+  files.hashed = `|1|${salt.toString('base64')}|${createHmac('sha1', salt).update('192.0.2.10').digest('base64')} ssh-ed25519 AAAA\n`;
+  const read = (name) => { if (!(name in files)) throw Object.assign(new Error('missing'), { code: 'ENOENT' }); return files[name]; };
+  assert.equal(hostKeyAlias('plain', '192.0.2.10', 22622, read), '192.0.2.10');
+  assert.equal(hostKeyAlias('hashed', '192.0.2.10', 22622, read), '192.0.2.10');
+  assert.equal(hostKeyAlias('both', '192.0.2.10', 22622, read), null);      // a [host]:port record wins as before
+  assert.equal(hostKeyAlias('portOnly', '192.0.2.10', 22622, read), null);
+  assert.equal(hostKeyAlias('other', '192.0.2.10', 22622, read), null);
+  assert.equal(hostKeyAlias('plain', '192.0.2.10', 22, read), null);        // port 22: unchanged
+  assert.equal(hostKeyAlias('missing', '192.0.2.10', 22622, read), null);
+
+  const os = require('node:os'); const fs = require('node:fs'); const path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ad-alias-'));
+  const known = path.join(dir, 'known_hosts');
+  fs.writeFileSync(known, files.plain);
+  try {
+    const on = buildSshInvocation({ cfg: { knownHosts: known }, key: 'k', port: 22622, target: 'u@192.0.2.10', targetHost: '192.0.2.10' });
+    assert.ok(on.args.includes('HostKeyAlias=192.0.2.10'));
+    const off = buildSshInvocation({ cfg: { knownHosts: known }, key: 'k', port: 22, target: 'u@192.0.2.10', targetHost: '192.0.2.10' });
+    assert.ok(!off.args.some((arg) => String(arg).startsWith('HostKeyAlias=')));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
