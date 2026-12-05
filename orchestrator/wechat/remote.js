@@ -117,7 +117,7 @@ class RemoteTools {
       const wanted = path.basename(String(frame.filename || '')).replace(/[^\p{L}\p{N}._ -]/gu, '') || path.basename(shot);
       const target = freeName(out, /\.png$/i.test(wanted) ? wanted : wanted + '.png');
       fs.renameSync(shot, target);
-      return { saved: path.relative(grant.dir, target), size: fs.statSync(target).size };
+      return { saved: path.relative(grant.dir, target).split(path.sep).join('/'), size: fs.statSync(target).size };
     }
     if (op === 'fetch') {
       const out = path.join(grant.dir, 'out');
@@ -135,7 +135,7 @@ class RemoteTools {
       }
       const target = freeName(out, path.basename(String(frame.path).replace(/\\/g, '/')) || 'file');
       fs.writeFileSync(target, Buffer.concat(chunks), { mode: 0o600 });
-      return { saved: path.relative(grant.dir, target), size: fs.statSync(target).size };
+      return { saved: path.relative(grant.dir, target).split(path.sep).join('/'), size: fs.statSync(target).size };
     }
     if (op === 'push') {
       const source = inside(grant.dir, frame.source);

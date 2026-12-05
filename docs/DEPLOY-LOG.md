@@ -2,6 +2,11 @@
 
 每次部署一条，最新的在最上面。只写版本、做了什么、怎样验证、怎样回滚；不写 IP、令牌和密钥。
 
+## 2026-12-05 18:00（北京时间）· 0.11.3 RC（0.11.2 打包失败未发布）
+
+- v0.11.2 的发布运行 47506080420：Windows 打包前的测试有一项失败（合并 feat/wechat-admin 带来的 test/wechat-remote.test.js：`fetch`/`screenshot_save` 返回的保存路径在 Windows 上是反斜杠），Mac 打包成功，上传被跳过；VPS2 没有收到 0.11.2。标签按规则保留不动。
+- 修复：orchestrator/wechat/remote.js 返回的相对路径统一用 `/`（微信服务只在 Linux 上运行，实际行为不变）。内容与下面的 0.11.2 记录相同，版本号顺延为 0.11.3。
+
 ## 2026-12-05 17:00（北京时间）· 0.11.2：SSH 非 22 端口自动核对主机指纹；开机动画可选新版/原版、不再被多任务线盖住；界面细节修复；修复助手换 AI 重跑（VPS2 已部署）
 
 - VPS2（已部署 repair.js，备份 /root/backups/repair.js.bak-20261205-fallback，已重启 agentdesk-repair）：第一个 AI 在沙盒里一条命令都起不来（日志里 `Failed to create unified exec process` 一类错误，且没执行过 repair 命令、没重试）时，保留它的日志为 agent-<ai>.log，换另一个 AI 重跑一次；过了一半时限不再换。原因：12-03/04 的修复全部卡在 codex 的 os error 13，事后按同样的沙盒复现正常，根因未查明。
