@@ -1,0 +1,13 @@
+# AgentDesk native CLI sandboxes reach the internet through slirp4netns, which runs with group agentdesk-cli.
+# That traffic may not reach VPS2 itself (any local address, loopback services) or private/internal networks;
+# only the local DNS resolver is allowed. Other processes (group chat, everything else) are not matched.
+table inet agentdesk_cli {
+  chain output {
+    type filter hook output priority -10; policy accept;
+    meta skgid != "agentdesk-cli" accept
+    ip daddr { 127.0.0.53, 127.0.0.54 } meta l4proto { udp, tcp } th dport 53 accept
+    fib daddr type { local, broadcast, multicast } counter reject
+    ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/3 } counter reject
+    ip6 daddr { ::1, fc00::/7, fe80::/10, ff00::/8 } counter reject
+  }
+}

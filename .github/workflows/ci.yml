@@ -21,17 +21,4 @@ jobs:
         with:
           node-version: 22
       # The tests use only Node built-ins (node:test, node:sqlite), so no install step is needed.
-      - run: node --test --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/github-test-reporter.mjs --test-reporter-destination=stdout "test/*.test.js"
-
-  relay:
-    name: Relay tests (Python)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-      - run: python -m unittest discover -s tests
-        working-directory: relay
-      - name: Test incident collection
-        run: python -m unittest discover -s ops/repair-incidents
+      - run: node --test --test-reporter=spec "test/*.test.js"

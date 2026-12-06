@@ -1,0 +1,57 @@
+/* AgentDesk Lite: the sidebar (lite-sidebar.js). Everything else uses the full app's styles. */
+.lite-side { flex: none; width: 248px; display: flex; flex-direction: column; min-height: 0; background: var(--panel); border-right: 1px solid var(--border); }
+:root[data-skin="aqua"] .lite-side { background: rgba(var(--glass-rgb, 255, 255, 255), .55); -webkit-backdrop-filter: blur(var(--blur, 22px)); backdrop-filter: blur(var(--blur, 22px)); }
+:root[data-skin="aqua"][data-layout="float"] .lite-side { border-radius: 14px; border: 1px solid var(--border); }
+.lite-head { padding: 14px 14px 10px; display: grid; gap: 2px; }
+.native-mac .lite-head { padding-top: 34px; }
+.lite-head b { font-size: 14px; }
+.lite-server { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-server.missing { color: var(--danger, #c0392b); }
+.lite-list { flex: 1; overflow: auto; padding: 4px 8px; }
+.lite-project { margin-bottom: 4px; }
+.lite-project-row { display: flex; align-items: center; gap: 4px; }
+.lite-project-name { flex: 1; min-width: 0; text-align: left; padding: 6px 6px; border-radius: 7px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-project-name:hover, .lite-chat:hover { background: var(--hover); }
+.lite-caret { display: inline-block; width: 14px; color: var(--muted); }
+.lite-new { width: 30px; height: 26px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; text-align: center; }
+.lite-chats { padding-left: 14px; display: grid; gap: 1px; }
+.lite-chat { display: flex; align-items: center; border-radius: 7px; }
+.lite-chat.active { background: var(--active, var(--hover)); }
+.lite-chat > button:first-child { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; padding: 5px 6px; text-align: left; }
+.lite-chat > button:first-child span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-del { visibility: hidden; width: 24px; height: 24px; color: var(--muted); border-radius: 6px; }
+.lite-chat:hover .lite-del { visibility: visible; }
+.lite-del:hover { color: var(--danger, #c0392b); }
+.lite-empty { color: var(--muted); font-size: 12px; padding: 6px 8px; margin: 0; }
+.lite-add { margin: 6px 10px; padding: 7px; border-radius: 8px; border: 1px dashed var(--border); color: var(--muted); }
+.lite-add:hover { color: var(--text); background: var(--hover); }
+.lite-side .side-footer { border-top: 1px solid var(--border); }
+/* Full-app parts that have no use without the group chat / orchestrator. */
+#sbGroupRoute, #sbGroupMembers, #sbQuota, #sbQuotaOpen, #sbResources, #sbDesktop, #sbReconnect, #sbPet, #sbConn, #sbTokens,
+#diagnosticsOpen, #updatesOpen, #sbOrchestrator, #newGroupProject { display: none !important; }
+.lite-server { text-align: left; padding: 0; background: none; border: 0; cursor: pointer; }
+.lite-server:hover { text-decoration: underline; }
+/* 连接服务器 */
+.lite-setup { width: min(560px, 92vw); }
+.lite-setup-note { color: var(--muted); font-size: 12px; margin: 0 0 6px; line-height: 1.6; }
+.lite-setup-row { display: flex; gap: 10px; }
+.lite-setup-row .grow, .lite-setup-key .grow { flex: 1; }
+.lite-setup-port { width: 90px; }
+.lite-setup-auth { display: flex; gap: 18px; font-size: 13px; }
+.lite-setup-key { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.lite-setup-key #setupKeyName { font-size: 12px; color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; align-self: center; }
+.lite-setup-fp { font-size: 12px; padding: 8px 10px; border-radius: 8px; background: var(--hover); line-height: 1.7; word-break: break-all; }
+.lite-setup-fp small { display: block; color: var(--muted); }
+.lite-setup-steps { margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.9; color: var(--muted); }
+.lite-setup-steps [data-state="run"] { color: var(--text); }
+.lite-setup-steps [data-state="run"]::after { content: " …"; }
+.lite-setup-steps [data-state="ok"] { color: var(--ok, #1a7f5a); }
+.lite-setup-steps [data-state="ok"]::after { content: " ✓"; }
+.lite-setup-steps [data-state="fail"] { color: var(--danger, #c0392b); }
+.lite-setup-steps [data-state="fail"]::after { content: " ✗"; }
+#setupStatus { min-height: 1.2em; font-size: 13px; }
+.lite-setup form { display: grid; gap: 10px; }
+.lite-setup label:not(.lite-setup-auth label) { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.lite-setup label input:not([type="radio"]) { width: 100%; box-sizing: border-box; color: var(--text); }
+.lite-setup-auth label { display: inline-flex; align-items: center; gap: 5px; }
+.lite-setup .task-actions { justify-content: flex-end; }

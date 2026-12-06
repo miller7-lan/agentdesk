@@ -86,7 +86,7 @@ function isJumpConfigured(jump) {
     text(jump.host) && text(jump.user) && text(jump.key) && text(jump.knownHosts);
 }
 
-// 安装包负责“连哪台 VPS1”，本机负责“用哪把钥匙、信哪份 known_hosts”。
+// 安装包负责“连哪台 服务器1”，本机负责“用哪把钥匙、信哪份 known_hosts”。
 // mode 本机优先，方便把 jump.mode 改成 direct 做紧急回滚。
 function mergeJump(local, bundled) {
   const l = plain(local) ? local : null;
@@ -229,7 +229,7 @@ function windowsArg(value) {
 }
 
 // Windows 上 ProxyCommand 直接运行 ssh.exe -W，不经 ssh-jump.js：AgentDesk.exe 是图形界面程序，
-// 以 ELECTRON_RUN_AS_NODE 运行时读不到 ssh 传来的标准输入，外层握手永远到不了 VPS2（0.5.8 实测）。
+// 以 ELECTRON_RUN_AS_NODE 运行时读不到 ssh 传来的标准输入，外层握手永远到不了 服务器（0.5.8 实测）。
 // ssh -W 在标准输入关闭时自己退出，外层 ssh 结束后不会留下进程。
 function windowsJumpCommand(payload) {
   const raw = [payload.ssh, payload.jump.key, payload.jump.knownHosts, payload.jump.certificate].filter((v) => v !== undefined);

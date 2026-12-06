@@ -1,7 +1,7 @@
 (() => {
   const D = window.MOCK;
   const avatars = window.AgentDeskAvatars;
-  // 真实连接：VPS 上的 Codex（通过 SSH 操作 Windows 开发机）
+  // 真实连接：服务器 上的 Codex（通过 SSH 操作 Windows 开发机）
   const LIVE = !!(window.desk && window.desk.codex);
   const navigatorOs = /Mac/i.test(navigator.platform) ? 'mac' : /Win/i.test(navigator.platform) ? 'win' : 'linux';
   if (window.AgentDeskPlatform) {
@@ -18,8 +18,6 @@
     D.terminal.splice(0);
     D.fileContents = {};
     D.projects.unshift({ id: 'live', name: window.desk.platform === 'darwin' ? 'Mac 工作区' : 'Windows 开发机', branch: window.desk.platform === 'darwin' ? 'main' : 'windows-dev', live: true });
-    // No mode here: a live chat without its own choice gets the last writable mode when it is opened (access-toggle.js).
-    D.sessions.unshift({ id: 'L1', project: 'live', agent: 'codex', title: '新会话', status: 'idle', time: '刚刚', items: [], live: true, diffs: [], term: [] });
   }
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -138,7 +136,6 @@
     $('#lookHue').value = look.hue;
     $('#lookBright').value = look.bright;
     $('#lookWallBlur').value = look.wallpaperBlur;
-    $('#lookBoot').value = look.boot;
     $('#lookBlurOut').textContent = look.blur + 'px';
     $('#lookFrostOut').textContent = look.frost + '%';
     $('#lookHueOut').textContent = String(look.hue);
@@ -156,7 +153,6 @@
     if (look.wallpaper === 'none' && previous.wallpaper === 'custom') setWallpaper('', '');
     appearanceApi?.apply({ theme: state.theme, skin: look.skin }).catch(() => {});
     window.AgentDeskFluid?.setOptions(look);
-    if (look.boot !== previous.boot) window.__boot?.setEnabled?.(look.boot !== 'off');
   }
   async function restoreWallpaper() {
     if (!appearanceApi || !look || look.wallpaper !== 'custom') return;
@@ -808,7 +804,7 @@
   // No project yet (all deleted, or a first start): a welcome card instead of an empty Codex chat and a workspace
   // panel with nothing in it (2026-12-03, the person: 项目都删了还显示老界面).
   const noProjects = () => !!window.desk?.projects && !state.group && !D.projects.some((project) => project.configured);
-  const HOME_MEMBERS = [['claude', '组长', 'Claude · 出方案、验收'], ['codex', 'Codex', '改代码'], ['grok', 'Grok', '查资料、审查'], ['antigravity', 'Antigravity', '读代码、审查']];
+  const HOME_MEMBERS = [['claude', 'Claude Code'], ['codex', 'Codex CLI'], ['grok', 'Grok Build'], ['antigravity', 'Antigravity CLI']];
   function renderHome() {
     const box = $('#homeEmpty');
     const used = (role) => {
@@ -822,24 +818,21 @@
     box.innerHTML = `<div class="home-card">
       <div class="home-icon">${svg('folder')}</div>
       <h2>还没有项目</h2>
-      <p>选一个本机文件夹做项目，就能在里面开群聊和单聊。</p>
+      <p>选一个本机文件夹做项目，就能在里面开 CLI 单聊。</p>
       <div class="home-ways">
-        <div><b># 群聊</b><span>说一件事，组长出方案、分给成员一起做，最后验收。</span></div>
-        <div><b>单聊</b><span>和一位 AI 直接对话，用它的官方命令行界面。</span></div>
+        <div><b>SSH</b><span>官方 CLI（Claude Code、Codex、Grok、Antigravity）运行在你的服务器上，界面原样显示在这里。</span></div>
+        <div><b>反向 SSH</b><span>CLI 用 <code>pc</code> 命令在这台电脑的共用终端里执行，你随时可以接管。</span></div>
       </div>
-      <button type="button" class="btn primary home-new" data-home-new>＋ 新建项目</button>
-      <div class="home-members">${HOME_MEMBERS.map(([role, name, duty], index) =>
-        `<div class="home-member" data-hover="quota" data-quota-role="${role}">${faces[index]}
-          <b>${esc(name)}</b><small>${esc(duty)}</small><span class="home-quota">额度 ${used(role)}</span></div>`).join('')}</div>
+      <button type="button" class="btn primary home-new" data-home-new>＋ 选择文件夹</button>
+      <div class="home-members">${HOME_MEMBERS.map(([role, name], index) =>
+        `<div class="home-member">${faces[index]}<b>${esc(name)}</b></div>`).join('')}</div>
     </div>`;
   }
   // Avatars are drawn once after start and quota loads later: the card picks both up when they arrive.
   setInterval(() => { if (!$('#homeEmpty').hidden) renderHome(); }, 3000);
   document.addEventListener('click', (event) => {
     if (!event.target.closest('[data-home-new]')) return;
-    const button = $('#newGroupProject');
-    if (button && !button.hidden) button.click();
-    else toast($('#groupProjectBindingHint')?.textContent || '主控还没连上，暂时不能新建项目。');
+    window.AgentDeskProjects?.quickAdd();
   });
 
   function renderAll() {
@@ -877,7 +870,7 @@
 const provider = s?.provider || s?.agent || 'codex';
     const providerName = window.__providerDirect?.names[provider] || agentName(provider);
     $('#directBreadcrumb').textContent = (project?.name ? project.name + ' / ' : '') +
-      (s?.agentThread ? '群聊派遣记录 · ' : '单聊 · ') + providerName;
+      '单聊 · ' + providerName;
     renderTimeline();
     $('#conversationTitle').textContent = s?.title || '';
     if (s) {
@@ -924,7 +917,7 @@ const provider = s?.provider || s?.agent || 'codex';
     $('#appearanceBtn').addEventListener('click', () => { refreshLookForm(); refreshAutoRepair(); dialog.showModal(); });
     const bindings = {
       lookSkin: 'skin', lookLayout: 'layout', lookBlur: 'blur', lookFrost: 'frost', lookHue: 'hue',
-      lookBright: 'bright', lookWallBlur: 'wallpaperBlur', lookBoot: 'boot',
+      lookBright: 'bright', lookWallBlur: 'wallpaperBlur',
     };
     for (const [id, key] of Object.entries(bindings)) {
       const el = $('#' + id);
@@ -946,11 +939,6 @@ const provider = s?.provider || s?.agent || 'codex';
       setWallpaper('', '');
       applyAppearance({ wallpaper: 'none' });
     });
-    $('#lookReplay').addEventListener('click', () => {
-      dialog.close();
-      if (window.__boot && window.__boot.replay) window.__boot.replay();
-      else toast('开机动画尚未加载');
-    });
     $('#lookReset').addEventListener('click', () => {
       look = lookApi.normalizeSettings(lookApi.DEFAULTS);
       lookApi.applySettings(document, look);
@@ -959,7 +947,6 @@ const provider = s?.provider || s?.agent || 'codex';
       refreshLookForm();
       appearanceApi?.apply({ theme: state.theme, skin: look.skin }).catch(() => {});
       window.AgentDeskFluid?.setOptions(look);
-      window.__boot?.setEnabled?.(look.boot !== 'off');
       toast('已恢复默认外观');
     });
   }

@@ -12,17 +12,17 @@
   const agentOf = (s) => { const agent = s?.provider || s?.agent; return CHAT_AGENTS.includes(agent) ? agent : 'codex'; };
   const CLI_NAMES = { claude: 'Claude Code', codex: 'Codex CLI', grok: 'Grok Build', antigravity: 'Antigravity CLI' };
   const STATES = {
-    connecting: ['wait', '正在连接 VPS2…'], ready: ['ok', '已连接'], disconnected: ['err', '连接中断'],
+    connecting: ['wait', '正在连接 服务器…'], ready: ['ok', '已连接'], disconnected: ['err', '连接中断'],
     exited: ['idle', 'CLI 已退出'], closed: ['idle', '未启动'], failed: ['err', '启动失败'],
-    reconnecting: ['wait', '断线，正在重连…（CLI 仍在 VPS2 上运行）'], not_enabled: ['err', '这台电脑未开通'],
+    reconnecting: ['wait', '断线，正在重连…（CLI 仍在服务器上运行）'], not_enabled: ['err', '这台电脑未开通'],
   };
   const ERRORS = {
-    tui_unavailable: '这台电脑上没有原生单聊服务（需要 Windows 或 Mac 版 AgentDesk 并已连上 VPS2）。',
-    native_mount_timeout: '挂载项目超时：请检查 VPS2 连接后重试。',
-    native_bridge_disconnected: '和 VPS2 的连接断开了。',
-    native_session_requires_private_namespace: 'VPS2 的原生 CLI 服务版本不对，请联系管理员更新 VPS2。',
-    native_codex_profile_unavailable: 'VPS2 上的 Codex 没有登录。',
-    native_provider_profile_requires_service_account: 'VPS2 上这个 CLI 的账户没有配置好。',
+    tui_unavailable: '这台电脑上没有原生单聊服务（需要 Windows 或 Mac 版 AgentDesk 并已连上服务器）。',
+    native_mount_timeout: '挂载项目超时：请检查服务器连接后重试。',
+    native_bridge_disconnected: '和服务器的连接断开了。',
+    native_session_requires_private_namespace: '服务器 的原生 CLI 服务版本不对，请联系管理员更新服务器。',
+    native_codex_profile_unavailable: '服务器 上的 Codex 没有登录。',
+    native_provider_profile_requires_service_account: '服务器 上这个 CLI 的账户没有配置好。',
   };
   const explain = (error) => {
     const text = String(error?.message || error || '');
@@ -282,7 +282,7 @@
 
   // ---------- automatic repair (0.7.0) ----------
   // A CLI chat that would not open (after AgentDesk's own retries), or a handoff that was not confirmed, goes to the
-  // repair assistant on VPS2. Meanwhile the chat shows 「AI 正在修复…」; when the assistant asks, the chat is opened
+  // repair assistant on 服务器. Meanwhile the chat shows 「AI 正在修复…」; when the assistant asks, the chat is opened
   // again here and the result goes back. Fixed: it simply continues. Not fixed: a short note and 「重试」. No details.
   const repairs = new Map();      // chatId -> { state: 'repairing' | 'unfixed', reason, conv, retry, polls, timer }
   function beginRepair(conv, reason, error, exitCode) {
@@ -387,8 +387,8 @@
     for (const id of ['nativeCliUpload', 'nativeCliHandoff', 'nativeCliTools']) $('#' + id).hidden = Boolean(conv.step);
     if (conv.step) return renderStep(conv, name);
     // The CLI always runs on VPS2 (the project is at /work/<name> there); commands on this computer go through pc.
-    $('#nativeCliWhere').textContent = project?.name ? `在 VPS2 运行 · /work/${project.name}` : '在 VPS2 运行';
-    $('#nativeCliWhere').title = project?.configured ? `项目「${project.name}」登记在这台电脑上；CLI 本身在 VPS2 运行，用 pc 命令在你的电脑上执行。` : 'CLI 在 VPS2 运行。';
+    $('#nativeCliWhere').textContent = project?.name ? `在服务器运行 · /work/${project.name}` : '在服务器运行';
+    $('#nativeCliWhere').title = project?.configured ? `项目「${project.name}」登记在这台电脑上；CLI 本身在服务器运行，用 pc 命令在你的电脑上执行。` : 'CLI 在服务器运行。';
     const state = current?.state || 'closed';
     const [dot, label] = STATES[state] || STATES.closed;
     $('#nativeCliState').className = 'native-cli-state ' + dot;
@@ -409,11 +409,11 @@
     $('#nativeCliUpload').disabled = state !== 'ready';
     const cover = $('#nativeCliCover');
     const card = {
-      closed: [`启动 ${name}`, `在 VPS2 上打开官方的 ${name}，工作目录就是这个项目。界面、斜杠命令、模型切换和批准提示都和直接在终端里用一样。${current?.known ? '会接着上次的对话继续。' : ''}`, `启动 ${name}`],
+      closed: [`启动 ${name}`, `在服务器上打开官方的 ${name}，工作目录就是这个项目。界面、斜杠命令、模型切换和批准提示都和直接在终端里用一样。${current?.known ? '会接着上次的对话继续。' : ''}`, `启动 ${name}`],
       failed: ['没有启动成功', explain(current?.error), '重试'],
-      disconnected: ['连接中断', `${explain(current?.error) || '和 VPS2 的连接断开了。'}重新连接后会继续上次的对话。`, '重新连接'],
-      exited: [`${name} 已退出`, '对话记录保留在 VPS2 上，重新打开会继续。', '重新打开'],
-      not_enabled: ['这台电脑还没开通原生 CLI', '需要管理员在 VPS2 上为这台电脑开通一把 CLI 钥匙（只能打开 CLI，不是 root）。点下面的按钮复制这台电脑的公钥发给管理员；开通后点「重新连接」。', '复制这台电脑的公钥'],
+      disconnected: ['连接中断', `${explain(current?.error) || '和服务器的连接断开了。'}重新连接后会继续上次的对话。`, '重新连接'],
+      exited: [`${name} 已退出`, '对话记录保留在服务器上，重新打开会继续。', '重新打开'],
+      not_enabled: ['这台电脑还没开通', '服务器没有接受这台电脑的钥匙。点下面的按钮「连接服务器」，用服务器账号登录一次就会自动开通。', '连接服务器'],
     }[state];
     const repair = repairs.get(conv.chatId);
     const shownCard = repair?.state === 'repairing' ? ['AI 正在修复…', '刚才没能正常打开，AgentDesk 正在后台修复，修好后会自动继续。', '']
@@ -441,7 +441,7 @@
   // A taken-over group step: the member's own CLI and conversation; 交还 hands it back, 回到过程 keeps it connected.
   function renderStep(conv, name) {
     $('#nativeCliName').textContent = '接管 · ' + name;
-    $('#nativeCliWhere').textContent = `群聊任务 #${conv.step.taskId.slice(0, 8)} 的这一步 · 在 VPS2 运行`;
+    $('#nativeCliWhere').textContent = `群聊任务 #${conv.step.taskId.slice(0, 8)} 的这一步 · 在服务器运行`;
     $('#nativeCliWhere').title = '成员的这一步已暂停，你在它的同一个会话里接着做；做完点「交还给主控继续」，成员会接着把这一步做完。';
     const state = current?.state || 'closed';
     const [dot, label] = STATES[state] || STATES.closed;
@@ -453,7 +453,7 @@
     const card = {
       closed: [`接管 ${name}`, '成员的这一步会暂停，你在它的官方界面里接着这个会话做。做完点上方「交还给主控继续」。', '打开终端'],
       failed: ['没能打开终端', explain(current?.error), '重试'],
-      disconnected: ['连接中断', `${explain(current?.error) || '和 VPS2 的连接断开了。'}重新连接后接着同一个会话。`, '重新连接'],
+      disconnected: ['连接中断', `${explain(current?.error) || '和服务器的连接断开了。'}重新连接后接着同一个会话。`, '重新连接'],
       exited: [`${name} 已退出`, '这一步仍在你手里。可以重新打开继续，或点「交还给主控继续」。', '重新打开'],
       not_enabled: ['这台电脑还没开通原生 CLI', '接管终端用的是原生 CLI 的钥匙，请先开通。', ''],
     }[state];
@@ -578,7 +578,7 @@
     try { answer = await call('close', { key }); }
     catch (error) { A.toast('没能结束 CLI：' + explain(error) + '。它可能仍在运行，请稍后再点「结束」。'); return; }
     // The connection is closed; VPS2 did not confirm the stop, so say when the CLI there ends by itself.
-    if (answer?.stopped === false) A.toast('已断开连接，但 VPS2 没有确认 CLI 已结束；它会在约 30 秒内随断线自行结束。');
+    if (answer?.stopped === false) A.toast('已断开连接，但服务器没有确认 CLI 已结束；它会在约 30 秒内随断线自行结束。');
     if (current?.key !== key) return;
     current = { ...current, state: 'closed' };
     render();
@@ -616,7 +616,7 @@
       await sendTo(target.key, text);
       if (conversation()?.chatId !== target.chatId) A.toast(`已上传 ${paths.length} 个文件，路径填进了原来那个 CLI 会话`);
     } catch (error) {
-      A.toast(`已上传到 VPS2，但没能把路径填进 CLI（${explain(error)}）：${paths.join(' ')}`);
+      A.toast(`已上传到服务器，但没能把路径填进 CLI（${explain(error)}）：${paths.join(' ')}`);
     }
     if (conversation()?.chatId === target.chatId) term?.focus();
   }
@@ -638,6 +638,7 @@
     const shown = conversation();
     if (shown && repairs.get(shown.chatId)?.state === 'unfixed') { repairs.delete(shown.chatId); start(); return; }
     if (current?.state !== 'not_enabled') { start(); return; }
+    if (window.AgentDeskSetup) { window.AgentDeskSetup.open(); return; }
     try { await navigator.clipboard.writeText(await call('key')); A.toast('公钥已复制，发给管理员开通即可'); }
     catch (error) { A.toast('没能复制公钥：' + explain(error)); }
   });

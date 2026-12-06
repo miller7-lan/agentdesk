@@ -1,23 +1,12 @@
-name: Build release artifacts
+name: Release
 
-# Client updates (docs/AUTO-UPDATE.md). Only a pushed plain version tag (vX.Y.Z, equal to package.json's version)
-# builds packages that are handed to VPS2; VPS2 then offers them to clients without a manual approval (the owner's
-# decision). Ordinary pushes to main build nothing here (CI runs the tests). A manual run builds artifacts for
-# downloading by hand and is never uploaded to VPS2; with bundle_connection it embeds connection settings and is
-# therefore never an update package.
+# AgentDesk Lite: a pushed tag lite-vX.Y.Z (equal to package.json's version) builds the Windows and macOS packages
+# and publishes them as a GitHub Release. Nothing is uploaded anywhere else (no update server).
 on:
   push:
     tags:
-      - 'v*'
+      - 'lite-v*'
   workflow_dispatch:
-    inputs:
-      bundle_connection:
-        description: Embed repository server and enrollment settings (hand-distributed only; never an update)
-        type: boolean
-        default: false
-      macos_release_tag:
-        description: Existing GitHub release tag for the generic macOS DMG (optional)
-        type: string
 
 permissions:
   contents: read
@@ -26,7 +15,6 @@ jobs:
   meta:
     runs-on: ubuntu-latest
     outputs:
-      pushable: ${{ steps.decide.outputs.pushable }}
       version: ${{ steps.decide.outputs.version }}
     steps:
       - uses: actions/checkout@v4
@@ -39,15 +27,10 @@ jobs:
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          pushable=false
-          if [ "$EVENT" = push ] && [[ "$REF" =~ ^refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            if [ "${REF#refs/tags/}" = "v$version" ]; then pushable=true
-            else echo "::error::tag ${REF#refs/tags/} does not match package.json version $version"; exit 1; fi
-            # The notes shown in the clients' update dialog come from CHANGELOG.md; no section, no release.
-            node scripts/changelog-notes.js "$version" > /dev/null || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
+          if [ "$EVENT" = push ] && [ "${REF#refs/tags/}" != "lite-v$version" ]; then
+            echo "::error::tag ${REF#refs/tags/} does not match package.json version $version (expected lite-v$version)"; exit 1
           fi
-          echo "pushable=$pushable" >> "$GITHUB_OUTPUT"
-          echo "pushable=$pushable version=$version"
+          grep -q "^## $version" CHANGELOG.md || { echo "::error::CHANGELOG.md has no section for $version"; exit 1; }
 
   build:
     needs: meta
@@ -58,292 +41,53 @@ jobs:
           - os: macos-latest
             platform: mac
           - os: windows-latest
-            platform: windows
+            platform: win
     runs-on: ${{ matrix.os }}
-    # Secrets cannot appear in step conditions; whether signing material exists is decided here once.
-    env:
-      HAS_SIGNING: ${{ matrix.platform == 'mac' && secrets.MAC_CSC_LINK != '' || matrix.platform == 'windows' && secrets.WIN_CSC_LINK != '' }}
-      # No Developer ID: the Mac app is signed with AgentDesk's own certificate so macOS keeps permissions
-      # (Screen Recording…) across updates. It stays "unsigned" for updates (manual install, build-info signed:false).
-      HAS_SELF_SIGNING: ${{ matrix.platform == 'mac' && secrets.MAC_CSC_LINK == '' && secrets.MAC_SELF_SIGN_P12 != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 24
+          node-version: 22
           cache: npm
       - run: npm ci
       - run: npm test
-      # Inside the app: whether signing material was supplied (an unsigned build never downloads or installs updates
-      # by itself; see updates.js). The step after packaging fails the job when material was supplied but the result
-      # is not validly signed.
-      - name: Build information
+      - name: Package
         shell: bash
         env:
-          COMMIT: ${{ github.sha }}
-        run: |
-          signed=false; [ "$HAS_SIGNING" = true ] && signed=true
-          printf '{"signed":%s,"commit":"%s"}\n' "$signed" "$COMMIT" > build-info.json
-          cat build-info.json
-      # Bake the server address into a hand-distributed installer. The values live in repository secrets, not in Git:
-      #   AGENTDESK_SERVER_JSON      host, port and SSH host key (key-based login, see docs/INSTALL.md)
-      #   AGENTDESK_ENROLLMENT_JSON  optional; switches the build to password login (orchestrator/ENROLLMENT.md)
-      - name: Bundle server settings
-        if: inputs.bundle_connection
-        shell: bash
-        env:
-          SERVER_JSON: ${{ secrets.AGENTDESK_SERVER_JSON }}
-          ENROLLMENT_JSON: ${{ secrets.AGENTDESK_ENROLLMENT_JSON }}
-        run: |
-          for pair in "agentdesk-server.json:SERVER_JSON" "agentdesk-enrollment.json:ENROLLMENT_JSON"; do
-            file="${pair%%:*}"; name="${pair##*:}"; value="${!name}"
-            [ -z "$value" ] && continue
-            printf '%s' "$value" > "$file"
-            # Never echo the content: a parse error would print it into the public log.
-            node -e "try { const v = JSON.parse(require('fs').readFileSync(process.argv[1], 'utf8')); if (typeof v.host !== 'string' || !v.host) throw 0 } catch { console.error('::error::' + process.argv[1] + ' is not valid JSON with a host'); process.exit(1) }" "$file"
-            echo "bundled $file"
-          done
-          if [ ! -f agentdesk-server.json ] && [ ! -f agentdesk-enrollment.json ]; then
-            echo "::warning::No server settings bundled; the app will read ~/.agentdesk/remote.json on each computer."
-          fi
-      - name: Package (macOS)
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:${{ matrix.platform }}
+      - name: Verify the ad-hoc signature (macOS)
         if: matrix.platform == 'mac'
         shell: bash
         run: |
-          # An unset secret arrives as an empty string; electron-builder reads an empty CSC_LINK as a path
-          # (the working directory) and fails with "not a file". Unsigned builds must not see these at all.
-          [ -z "$CSC_LINK" ] && unset CSC_LINK CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
-          if [ "$HAS_SELF_SIGNING" = true ]; then
-            # A throwaway keychain holding only the self-signed certificate; build/notarize.js signs with it.
-            keychain="$RUNNER_TEMP/agentdesk-sign.keychain-db"
-            kcpass=$(openssl rand -hex 16)
-            security create-keychain -p "$kcpass" "$keychain"
-            security set-keychain-settings -lut 3600 "$keychain"
-            security unlock-keychain -p "$kcpass" "$keychain"
-            printf '%s' "$SELF_SIGN_P12" | base64 --decode > "$RUNNER_TEMP/agentdesk-sign.p12"
-            security import "$RUNNER_TEMP/agentdesk-sign.p12" -k "$keychain" -P "$SELF_SIGN_PASSWORD" -T /usr/bin/codesign
-            rm -f "$RUNNER_TEMP/agentdesk-sign.p12"
-            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpass" "$keychain" >/dev/null
-            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-            identity=$(security find-identity -p codesigning "$keychain" | awk '/AgentDesk/ {print $2; exit}')
-            [ -n "$identity" ] || { echo "::error::self-signed AgentDesk identity not found in the imported certificate"; exit 1; }
-            export MAC_SELF_SIGN_IDENTITY="$identity" MAC_SELF_SIGN_KEYCHAIN="$keychain"
-          fi
-          unset SELF_SIGN_P12 SELF_SIGN_PASSWORD
-          npm run predist:mac:release
-          config=()
-          [ "${{ inputs.bundle_connection }}" = true ] && config=(--config build/bundle-connection.config.js)
-          npx electron-builder --mac dmg zip --publish never "${config[@]}"
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-          CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          SELF_SIGN_P12: ${{ secrets.MAC_SELF_SIGN_P12 }}
-          SELF_SIGN_PASSWORD: ${{ secrets.MAC_SELF_SIGN_PASSWORD }}
-      - name: Package (Windows)
-        if: matrix.platform == 'windows'
-        shell: bash
-        run: |
-          [ -z "$CSC_LINK" ] && unset CSC_LINK CSC_KEY_PASSWORD
-          npm run predist
-          config=()
-          [ "${{ inputs.bundle_connection }}" = true ] && config=(--config build/bundle-connection.config.js)
-          npx electron-builder --win portable nsis --x64 --publish never "${config[@]}"
-        env:
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-      # Update packages: consistent metadata, block maps present, updater configuration inside the app, no connection
-      # settings or keys anywhere, and a valid signature whenever signing material was supplied.
-      - name: Verify update artifacts
-        if: ${{ !inputs.bundle_connection }}
-        shell: bash
-        run: node scripts/verify-update-artifacts.js "${{ matrix.platform }}" dist "${{ needs.meta.outputs.version }}"
-      - name: Verify signature (Windows)
-        if: matrix.platform == 'windows' && env.HAS_SIGNING == 'true'
-        shell: pwsh
-        run: |
-          $file = Get-Item "dist/AgentDesk-${{ needs.meta.outputs.version }}-setup.exe"
-          $signature = Get-AuthenticodeSignature $file.FullName
-          if ($signature.Status -ne 'Valid') { Write-Error "installer signature: $($signature.Status)"; exit 1 }
-      - name: Verify signature (macOS)
-        if: matrix.platform == 'mac' && env.HAS_SIGNING == 'true'
-        shell: bash
-        run: |
-          app=$(ls -d dist/mac*/AgentDesk.app | head -1)
-          codesign --verify --deep --strict --verbose=2 "$app"
-          spctl -a -vv "$app"
-      # Self-signed Mac app: the signature is valid and pinned to the certificate, and the signed app still starts,
-      # loads node-pty and runs real shells (a signing mistake must not reach VPS2).
-      - name: Verify self-signed app (macOS)
-        if: matrix.platform == 'mac' && env.HAS_SELF_SIGNING == 'true'
-        timeout-minutes: 15
-        shell: bash
-        run: |
-          set -o pipefail
-          app=$(ls -d dist/mac*/AgentDesk.app | head -1)
-          codesign --verify --deep --strict --verbose=2 "$app"
-          codesign -d -r- "$app" 2>&1 | tee /dev/stderr | grep -Eq 'certificate (leaf|root) = H"'
-          ELECTRON_RUN_AS_NODE=1 "$app/Contents/MacOS/AgentDesk" scripts/packaged-terminal-smoke.js "$app/Contents/Resources"
-          npm install --no-save --no-audit --no-fund playwright-core@1.65.1
-          node scripts/packaged-ui-smoke.js "$app/Contents/MacOS/AgentDesk"
+          for app in dist/mac*/*.app; do codesign --verify --deep --strict --verbose=2 "$app"; done
       - uses: actions/upload-artifact@v4
         with:
-          name: agentdesk-${{ matrix.platform }}${{ inputs.bundle_connection && '-bundled' || '' }}
+          name: agentdesk-lite-${{ matrix.platform }}
           if-no-files-found: error
-          retention-days: 14
           path: |
             dist/*.exe
             dist/*.dmg
             dist/*.zip
-            dist/*.blockmap
-            dist/latest*.yml
 
-  # Windows: installing the next version over this one keeps the user's data and connection copy, and leaves no
-  # connection settings in the install folder (docs/AUTO-UPDATE.md §4). A CI runner, not a person's computer.
-  windows-upgrade-check:
-    needs: meta
-    if: ${{ !inputs.bundle_connection }}
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - name: Build this version and the next one
-        shell: bash
-        run: |
-          set -euo pipefail
-          npm run predist
-          npx electron-builder --win nsis --x64 --publish never -c.directories.output=dist-current
-          node -e "const p=require('./package.json');const v=p.version.split('.').map(Number);v[2]++;p.version=v.join('.');require('fs').writeFileSync('package.json',JSON.stringify(p,null,2)+'\n')"
-          npx electron-builder --win nsis --x64 --publish never -c.directories.output=dist-next
-      - name: Install, upgrade with --updated, compare
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $current = Get-ChildItem dist-current/AgentDesk-*-setup.exe | Select-Object -First 1
-          $next = Get-ChildItem dist-next/AgentDesk-*-setup.exe | Select-Object -First 1
-          Start-Process -Wait -FilePath $current.FullName -ArgumentList '/S'
-          $userData = Join-Path $env:APPDATA 'AgentDesk'
-          New-Item -ItemType Directory -Force -Path (Join-Path $userData 'bundled-connection') | Out-Null
-          New-Item -ItemType Directory -Force -Path (Join-Path $env:USERPROFILE '.agentdesk') | Out-Null
-          $files = @(
-            (Join-Path $userData 'config.json'),
-            (Join-Path $userData 'bundled-connection/agentdesk-server.json'),
-            (Join-Path $env:USERPROFILE '.agentdesk/remote.json')
-          )
-          foreach ($f in $files) { Set-Content -Path $f -Value ('{"test":"' + [guid]::NewGuid() + '"}') }
-          $before = $files | ForEach-Object { (Get-FileHash $_).Hash }
-          Start-Process -Wait -FilePath $next.FullName -ArgumentList '/S','--updated'
-          $after = $files | ForEach-Object { if (Test-Path $_) { (Get-FileHash $_).Hash } else { 'missing' } }
-          if (Compare-Object $before $after) { Write-Error 'user data changed by the upgrade'; exit 1 }
-          $install = Join-Path $env:LOCALAPPDATA 'Programs/AgentDesk/resources'
-          if (-not (Test-Path (Join-Path $install 'app-update.yml'))) { Write-Error 'app-update.yml missing'; exit 1 }
-          foreach ($name in 'agentdesk-server.json','agentdesk-enrollment.json') {
-            if (Test-Path (Join-Path $install $name)) { Write-Error "$name in the install folder"; exit 1 }
-          }
-          # Reported, not required: whether the installer left a copy of itself for differential downloads.
-          $cached = Get-ChildItem (Join-Path $env:LOCALAPPDATA '*-updater') -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName
-          Write-Output "updater cache after install: $($cached -join ', ')"
-          Write-Output 'upgrade kept user data and connection copy'
-      # Measured on this runner, informational: the real electron-updater downloads vN+1 through the loopback feed
-      # (reads from a local folder stand in for VPS2) while vN is installed. Does not install.
-      - name: Differential download through the loopback feed (informational)
-        continue-on-error: true
-        shell: pwsh
-        run: |
-          $current = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          $parts = $current.Split('.'); $parts[2] = [int]$parts[2] - 1; $previous = $parts -join '.'
-          New-Item -ItemType Directory -Force -Path feed | Out-Null
-          Copy-Item dist-next/AgentDesk-*-setup.exe* feed/
-          Copy-Item "dist-current/AgentDesk-$previous-setup.exe.blockmap" feed/
-          npx electron scripts/update-feed-smoke.js $previous (Resolve-Path feed) (Join-Path $env:LOCALAPPDATA 'Programs/AgentDesk/resources')
-
-  # Hands the tag's packages to VPS2 (the intake, orchestrator/client-update-intake.js). Runs only for a pushable tag,
-  # only in the "vps2-intake" environment (its secrets are limited to v*.*.* tags in the repository settings), and is
-  # skipped with a notice while those secrets are not configured.
-  upload-vps2:
-    needs: [meta, build, windows-upgrade-check]
-    if: needs.meta.outputs.pushable == 'true'
-    runs-on: ubuntu-latest
-    environment: vps2-intake
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: agentdesk-windows
-          path: dist-win
-      - uses: actions/download-artifact@v4
-        with:
-          name: agentdesk-mac
-          path: dist-mac
-      - name: Upload to VPS2
-        shell: bash
-        env:
-          KEY: ${{ secrets.VPS2_UPDATE_SSH_KEY }}
-          KNOWN_HOSTS: ${{ secrets.VPS2_UPDATE_KNOWN_HOSTS }}
-          TARGET: ${{ secrets.VPS2_UPDATE_TARGET }}
-          PORT: ${{ secrets.VPS2_UPDATE_PORT }}
-          VERSION: ${{ needs.meta.outputs.version }}
-          SIGNED: ${{ secrets.WIN_CSC_LINK != '' && secrets.MAC_CSC_LINK != '' }}
-        run: |
-          set -euo pipefail
-          # Secrets pasted in the GitHub form often end with a newline; ssh rejects "22\n" as a port.
-          PORT=$(printf '%s' "${PORT:-}" | tr -d '[:space:]'); TARGET=$(printf '%s' "$TARGET" | tr -d '[:space:]')
-          if [ -z "$KEY" ] || [ -z "$KNOWN_HOSTS" ] || [ -z "$TARGET" ]; then
-            echo "::notice::VPS2 upload secrets are not configured; packages stay as workflow artifacts only."
-            exit 0
-          fi
-          umask 077
-          printf '%s\n' "$KEY" > "$RUNNER_TEMP/key"
-          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
-          NOTES=$(node scripts/changelog-notes.js "$VERSION")
-          # VPS2's sshd is busy with scanners (MaxStartups drops); a dropped connection is retried instead of failing
-          # the release (2026-12-02: 0.9.3 and 0.9.6 uploads closed after 60 s and needed a manual rerun).
-          for attempt in 1 2 3 4; do
-            if node scripts/client-update-upload.js --version "$VERSION" --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" \
-                --signed "$SIGNED" --notes "$NOTES" --artifact win:x64:dist-win --artifact mac:arm64:dist-mac \
-                | ssh -i "$RUNNER_TEMP/key" -o IdentitiesOnly=yes -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
-                    -o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=30 -o ServerAliveInterval=15 \
-                    -o ServerAliveCountMax=4 -p "${PORT:-22}" "$TARGET" > "$RUNNER_TEMP/result.json" \
-                && [ -s "$RUNNER_TEMP/result.json" ]; then break; fi
-            [ "$attempt" = 4 ] && { echo "::error::upload to VPS2 failed 4 times"; exit 1; }
-            echo "::warning::upload attempt $attempt failed; retrying in $((attempt * 20)) s"
-            sleep $((attempt * 20))
-          done
-          node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));console.log(JSON.stringify(r));process.exit(r.ok?0:1)" "$RUNNER_TEMP/result.json"
-          rm -f "$RUNNER_TEMP/key"
-
-  publish-macos:
-    if: inputs.macos_release_tag != '' && !inputs.bundle_connection
-    needs: build
+  publish:
+    needs: [meta, build]
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: agentdesk-mac
-      - name: Verify and publish generic macOS installer
+          path: out
+          merge-multiple: true
+      - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.macos_release_tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
-          [[ "$RELEASE_TAG" =~ ^v[[:alnum:]._-]+$ ]]
-          for app in ./*.zip; do
-            unzip -Z1 "$app" > app-files.txt
-            grep -q '/Contents/Resources/app\.asar$' app-files.txt
-            if grep -Eiq '(^|/)(agentdesk-(server|enrollment)\.json|known_hosts|[^/]*_ed25519|[^/]*\.token)$' app-files.txt; then
-              echo '::error::Unexpected server settings or credentials in the generic app'
-              exit 1
-            fi
-          done
-          sha256sum -- ./*.dmg > SHA256SUMS-mac.txt
-          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" ./*.dmg SHA256SUMS-mac.txt
+          awk -v v="## $VERSION" '$0 ~ "^"v {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          ls -la out
+          gh release create "lite-v$VERSION" out/* --title "AgentDesk Lite $VERSION" --notes-file notes.md --target "$GITHUB_SHA"

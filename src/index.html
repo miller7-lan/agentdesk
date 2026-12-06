@@ -3,55 +3,16 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
-  <title>AgentDesk</title>
+  <title>AgentDesk Lite</title>
   <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="group.css" />
-  <link rel="stylesheet" href="task-graph.css" />
   <link rel="stylesheet" href="aqua.css" />
-  <link rel="stylesheet" href="boot.css" />
   <link rel="stylesheet" href="vendor/light-ui/running-border.css" />
-  <link rel="stylesheet" href="vendor/lancer-gittree/gittree.css" />
-  <link rel="stylesheet" href="vendor/lancer-process/process.css" id="lancerProcessCss" disabled />
   <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="lite.css" />
   <script src="hovercard.js"></script>
   <script src="platform.js"></script>
-  <script src="boot-init.js"></script>
 </head>
 <body>
-  <div class="boot" id="boot" role="dialog" aria-label="AgentDesk 正在启动">
-    <canvas id="bootCanvas" aria-hidden="true"></canvas>
-    <div class="boot-stage" id="bootStage">
-      <div class="boot-emblem">
-        <div class="boot-peek" id="bootPeek" aria-hidden="true"></div>
-      <svg class="boot-mark" id="bootMark" viewBox="0 0 256 256" aria-hidden="true">
-        <defs>
-          <linearGradient id="bootTile" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#25343a"/><stop offset="1" stop-color="#11181b"/></linearGradient>
-          <linearGradient id="bootGem" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fe0c6"/><stop offset="1" stop-color="#6c8cf0"/></linearGradient>
-          <linearGradient id="bootShine" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
-          <linearGradient id="bootSweep" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset=".5" stop-color="#fff" stop-opacity=".28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-          <clipPath id="bootClip"><rect x="12" y="12" width="232" height="232" rx="54"/></clipPath>
-        </defs>
-        <g class="boot-tile">
-          <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bootTile)"/>
-          <rect x="12" y="12" width="232" height="232" rx="54" fill="url(#bootShine)"/>
-          <rect x="13" y="13" width="230" height="230" rx="53" fill="none" stroke="#fff" stroke-opacity=".1" stroke-width="2"/>
-          <g clip-path="url(#bootClip)"><rect class="boot-sweep" x="-120" y="-40" width="90" height="340" fill="url(#bootSweep)"/></g>
-        </g>
-        <rect class="boot-gem" x="68" y="68" width="120" height="120" rx="26" transform="rotate(45 128 128)" fill="none" stroke="url(#bootGem)" stroke-width="14" pathLength="100"/>
-        <path class="boot-prompt" d="M104 106 L130 128 L104 150" fill="none" stroke="#e9f7f3" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" pathLength="100"/>
-        <rect class="boot-cursor" x="138" y="143" width="28" height="12" rx="6" fill="#5fe0c6"/>
-      </svg>
-      </div>
-      <div class="boot-word" id="bootWord" aria-hidden="true"></div>
-      <div class="boot-greet" id="bootGreet" aria-live="polite"></div>
-      <div class="boot-actions" id="bootActions" hidden>
-        <button id="bootRetry" type="button">重试</button>
-        <button id="bootOffline" type="button">离线进入</button>
-      </div>
-    </div>
-    <div class="boot-foot"><span id="bootBuild"></span><button class="boot-skip" id="bootSkip" type="button">双击或按 Esc 跳过</button></div>
-  </div>
-  <canvas id="fluid" aria-hidden="true"></canvas>
   <div id="wall" aria-hidden="true"></div>
   <div class="workbench">
     <!-- Parts the two-level menu (lancer-shell.js) shows: new project, quota meters, the footer buttons. -->
@@ -59,7 +20,7 @@
       <button type="button" class="task-text-link" id="newGroupProject" hidden>新建项目</button>
       <div class="side-quota" id="sideQuota" aria-label="额度"></div>
       <div class="side-footer">
-        <button class="side-action" id="workspaceSettings" type="button" hidden>工作区</button>
+        <button class="side-action" id="workspaceSettings" type="button" hidden>项目</button>
         <button class="side-action" id="diagnosticsOpen" type="button" hidden>诊断</button>
         <button class="side-action" id="updatesOpen" type="button" hidden>更新</button>
         <button class="side-action" id="sbOrchestrator" type="button" hidden>
@@ -156,79 +117,7 @@
         </div>
         <div class="composer-hints"><span><kbd>Enter</kbd> 发送</span><span><kbd>Shift + Enter</kbd> 换行</span></div>
       </div>
-      <section id="projectGroup" class="project-group" aria-labelledby="groupTitle" hidden>
-        <header class="group-conversation-head">
-          <div class="group-conversation-name">
-            <h1 id="groupTitle"># 群聊</h1>
-            <span id="groupSubtitle"></span>
-          </div>
-          <div class="group-head-actions">
-            <div class="group-roster" id="groupRoster" aria-label="群成员"></div>
-            <button type="button" class="icon-btn group-clear" id="groupClearRecords" title="清空这个群聊的记录（群聊本身和其他群聊保留）" aria-label="清空这个群聊的记录"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6"/></svg></button>
-          </div>
-        </header>
-        <div class="group-example-banner" id="groupExampleBanner" role="status" hidden><span id="groupExampleText"></span><button type="button" class="btn primary" id="groupConnect" hidden>连接到主控</button></div>
-        <div class="group-filters" id="groupFilters" aria-label="消息筛选">
-          <button type="button" data-group-filter="all" aria-pressed="true">全部</button>
-          <button type="button" data-group-filter="mine" aria-pressed="false">与我相关</button>
-          <button type="button" data-group-filter="attention" aria-pressed="false">待处理</button>
-          <label><span class="visually-hidden">按成员筛选</span><select id="groupMemberFilter"><option value="">所有成员</option></select></label>
-        </div>
-        <div class="group-timeline" id="groupTimeline" aria-label="群聊时间线"></div>
-        <form class="group-composer" id="groupForm">
-          <div id="groupStatus" class="group-status" aria-live="polite" hidden></div>
-          <div id="groupPending" class="group-pending" aria-live="polite" hidden></div>
-          <div class="group-compose-box">
-            <div id="groupSuggestions" class="group-suggestions" aria-label="成员和命令建议" hidden></div>
-            <div id="groupPlanReply" class="group-plan-reply" hidden><span id="groupPlanReplyText"></span><button class="btn" type="button" id="groupPlanReplyCancel">取消回复</button></div>
-            <div id="groupReference" class="group-plan-reply" hidden><span id="groupReferenceLabel"></span><button class="btn" type="button" id="groupReferenceClear">取消引用</button></div>
-            <div id="groupAttachList" class="attach-list group-attach-list" aria-label="群聊附件" hidden></div>
-            <textarea id="groupInput" rows="2" maxlength="12000" placeholder="向组长描述任务…（@成员 可指定这一条给谁做）" aria-label="群聊消息" title="输入 @ 选择成员（只对这一条消息生效），输入 / 查看群聊命令" required></textarea>
-            <div class="group-compose-controls">
-              <button type="button" class="group-mention-button" id="groupAttach" aria-label="添加附件" title="附加任意类型的文件，组长和成员都能读取（按住 Shift 选择文件夹）；也可以拖入或粘贴"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg></button>
-              <button type="button" class="group-mention-button" id="groupMention" aria-label="选择成员" title="选择成员">@</button>
-              <label class="group-recipient" hidden>执行者
-                <select id="groupRecipient" aria-label="方案确认后的执行者">
-                  <option value="">由组长分派</option>
-                  <option value="codex">Codex</option>
-                  <option value="grok">Grok Build</option>
-                  <option value="gemini">Gemini</option>
-                  <option value="antigravity">Antigravity</option>
-                </select>
-              </label>
-              <label class="group-recipient" title="组长规划、诊断和验收用的模型。默认用最新的 Opus；可以换成任何一个 Claude 模型。派给成员用什么模型由组长按每一步的难度挑。">组长模型
-                <select id="groupLeadModel" aria-label="组长模型">
-                  <option value="">最新 Opus（默认）</option>
-                </select>
-              </label>
-              <label class="group-recipient" title="组长规划、诊断和验收时的思考程度。派给成员用什么模型、什么思考程度由组长决定。">思考
-                <select id="groupLeadEffort" aria-label="组长思考程度">
-                  <option value="low">低</option>
-                  <option value="medium">中</option>
-                  <option value="high" selected>高</option>
-                  <option value="xhigh">超高</option>
-                  <option value="max">最高</option>
-                </select>
-              </label>
-              <label class="group-recipient" title="组长出方案后要不要等你确认。小方案：不改文件、或者 3 步以内的方案直接开始，其余等你确认。无论哪种，改动应用到本机前都要你审核。">方案
-                <select id="groupApproval" aria-label="方案确认方式">
-                  <option value="small" selected>小方案自动</option>
-                  <option value="always">每次确认</option>
-                  <option value="auto">全部自动</option>
-                </select>
-              </label>
-              <label class="group-recipient group-auto" title="一步失败时：开着就按这种活的顺序直接换下一个模型接着上一个的改动做，换 3 次还不行交给组长；关着就弹窗让你选模型和思考程度。会记住你上次的选择。"><input type="checkbox" id="groupAutoHandover" checked />自动接手</label>
-              <span class="grow"></span>
-              <button class="group-stop" id="groupStop" type="button" title="停止这个群聊里正在进行的任务" aria-label="停止任务" hidden><svg viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
-              <button class="send" id="groupSend" type="submit" title="发送任务" aria-label="发送任务"><svg viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button>
-            </div>
-          </div>
-          <div class="group-compose-foot">
-            <span id="groupSendStatus" role="status"></span>
-            <span><kbd>Enter</kbd> 发送 · <kbd>Shift + Enter</kbd> 换行</span>
-          </div>
-        </form>
-      </section>
+      <div id="projectGroup" hidden><h1 id="groupTitle"></h1></div>
     </main>
 
     <div class="splitter" id="rightSplit"></div>
@@ -283,106 +172,25 @@
     <span class="sb-item" id="sbTokens"></span>
   </footer>
 
-  <dialog id="orchestratorDialog" class="orchestrator-dialog" aria-labelledby="orchestratorTitle">
-    <form method="dialog" class="orchestrator-heading">
-      <h2 id="orchestratorTitle">主控线路</h2>
-      <button type="submit" class="orchestrator-close" aria-label="关闭">×</button>
-    </form>
-    <div class="orchestrator-routes" aria-label="执行线路">
-      <button id="orchestratorSsh" data-route="ssh" type="button"><strong>SSH 主用</strong><span>检测中</span></button>
-      <button id="orchestratorRelay" data-route="relay" type="button"><strong>VPS 1 Relay 备用</strong><span>检测中</span></button>
-    </div>
-    <p id="orchestratorMessage" role="status" aria-live="polite"></p>
-  </dialog>
-  <dialog id="enrollmentDialog" class="orchestrator-dialog" aria-labelledby="enrollmentTitle">
-    <form id="enrollmentForm">
-      <h2 id="enrollmentTitle">登录 AgentDesk</h2>
-      <label for="enrollmentPassword">连接密码</label>
-      <input id="enrollmentPassword" type="password" autocomplete="off" maxlength="256" autofocus required />
-      <button id="enrollmentSubmit" type="submit">连接</button>
-      <p id="enrollmentStatus" role="status" aria-live="polite"></p>
-    </form>
-  </dialog>
-  <dialog id="diagnosticsDialog" class="orchestrator-dialog" aria-labelledby="diagnosticsTitle">
-    <form method="dialog" class="orchestrator-heading">
-      <h2 id="diagnosticsTitle">诊断</h2>
-      <button type="submit" class="orchestrator-close" aria-label="关闭">×</button>
-    </form>
-    <p id="diagnosticsStatus" role="status"></p>
-    <pre id="diagnosticsReport"></pre>
-    <div class="task-actions">
-      <button type="button" class="btn" id="diagnosticsExport" disabled>导出诊断包</button>
-      <button type="button" class="btn" id="updatesCheck">检查更新</button>
-    </div>
-  </dialog>
-  <dialog id="updatesDialog" class="orchestrator-dialog" aria-labelledby="updatesTitle">
-    <form method="dialog" class="orchestrator-heading">
-      <h2 id="updatesTitle">更新</h2>
-      <button type="submit" class="orchestrator-close" aria-label="关闭">×</button>
-    </form>
-    <p id="updatesTitleStatus" role="status" aria-live="polite"></p>
-    <ul id="updatesLines" class="updates-lines"></ul>
-    <section id="updatesNotesBox" class="updates-notes-box" hidden>
-      <h3 id="updatesNotesTitle"></h3>
-      <ul id="updatesNotes" class="updates-notes"></ul>
-    </section>
-    <progress id="updatesProgress" class="updates-progress" max="100" value="0" hidden></progress>
-    <p id="updatesProgressText" class="updates-muted"></p>
-    <p id="updatesNotice"></p>
-    <ul id="updatesReasons" class="updates-reasons"></ul>
-    <p id="updatesError" class="updates-error" role="alert"></p>
-    <label class="updates-auto"><input type="checkbox" id="updatesAutoDownload" /> 自动下载更新（下载后仍需你确认才安装）</label>
-    <div class="task-actions">
-      <button type="button" class="btn" id="updatesCheckNow">检查更新</button>
-      <button type="button" class="btn" id="updatesDownload">立即下载</button>
-      <button type="button" class="btn" id="updatesRetry">重试</button>
-      <button type="button" class="btn" id="updatesLater">稍后更新</button>
-      <button type="button" class="btn" id="updatesWatch" hidden>任务结束后提醒我</button>
-      <button type="button" class="btn" id="updatesReveal" hidden>打开下载位置</button>
-      <button type="button" class="btn primary" id="updatesInstall">重启并更新</button>
-    </div>
-  </dialog>
-  <dialog id="onboardingDialog" class="orchestrator-dialog" aria-labelledby="onboardingTitle">
-    <h2 id="onboardingTitle"></h2>
-    <div id="onboardingContent" class="group-project-form"></div>
-    <p id="onboardingStatus" role="status" aria-live="polite"></p>
-    <div class="task-actions">
-      <button id="onboardingNext" class="btn primary" type="button">继续</button>
-      <button id="onboardingLater" class="btn" type="button">稍后设置</button>
-    </div>
-  </dialog>
   <dialog id="workspaceDialog" class="orchestrator-dialog" aria-labelledby="workspaceTitle">
-    <h2 id="workspaceTitle">工作区</h2>
+    <h2 id="workspaceTitle">项目</h2>
     <div id="workspaceList"></div>
     <form id="workspaceForm" class="group-project-form">
-      <button class="task-text-link" id="workspaceNew" type="button">添加工作区</button>
+      <button class="task-text-link" id="workspaceNew" type="button">添加项目</button>
       <label>项目名称 <input id="workspaceName" maxlength="60" required /></label>
       <label>工作区类型 <select id="workspaceKind"><option value="local">本机文件夹（自动初始化 Git）</option><option value="remote">云端</option></select></label>
       <label><span><input id="workspacePick" type="checkbox" /> 重新选择本机目录</span><small id="workspaceExisting"></small></label>
       <label>云端 Git 目录 <input id="workspaceRemote" placeholder="/srv/git/project" maxlength="1024" /></label>
-      <label>主控工作区标识 <input id="workspaceBinding" maxlength="64" /></label>
-      <label>本机验证命令 <input id="workspaceVerify" maxlength="500" placeholder="例如 npm test；群聊要在你电脑上验证时运行" /></label>
-      <label>本机验证时机 <select id="workspaceVerifyPolicy"><option value="auto">按需（组长判断，默认）</option><option value="always">每次都验证</option><option value="never">从不</option></select></label>
+      <label hidden>主控工作区标识 <input id="workspaceBinding" maxlength="64" /></label>
+      <label hidden>本机验证命令 <input id="workspaceVerify" maxlength="500" placeholder="例如 npm test；群聊要在你电脑上验证时运行" /></label>
+      <label hidden>本机验证时机 <select id="workspaceVerifyPolicy"><option value="auto">按需（组长判断，默认）</option><option value="always">每次都验证</option><option value="never">从不</option></select></label>
       <div class="task-actions">
         <button class="btn primary" id="workspaceSave" type="submit">添加</button>
         <button class="btn danger" id="workspaceRemove" type="button" hidden>删除项目…</button>
         <button class="btn" id="workspaceClose" type="button">关闭</button>
-        <button class="btn" id="onboardingOpen" type="button">运行设置向导</button>
+        
       </div>
       <p id="workspaceStatus" role="status"></p>
-    </form>
-  </dialog>
-  <dialog id="groupProjectDialog" class="orchestrator-dialog" aria-labelledby="groupProjectTitle">
-    <form id="groupProjectForm" class="group-project-form">
-      <h2 id="groupProjectTitle">新建项目</h2>
-      <label>项目名称 <input id="groupProjectName" maxlength="60" required /></label>
-      <label>主控项目 <select id="groupProjectBinding"><option value="">正在读取主控工作区…</option></select></label>
-      <p class="group-project-hint" id="groupProjectBindingHint" hidden></p>
-      <div class="group-project-folder" id="groupProjectFolderRow" hidden>本机文件夹
-        <div class="group-project-folder-pick"><span id="groupProjectFolder">未选择</span><button class="btn" id="groupProjectFolderPick" type="button">选择…</button></div>
-      </div>
-      <p class="group-project-hint" id="groupProjectHint" hidden>所选文件夹会初始化为 Git 仓库（已在仓库里的用现有仓库）；不选的话点「创建」时会请你选择。群聊和单聊仍可读取其他位置的文件。</p>
-      <div class="task-actions"><button class="btn primary" type="submit">创建</button><button class="btn" id="groupProjectClose" type="button">关闭</button></div>
     </form>
   </dialog>
   <dialog id="appearanceDialog" class="orchestrator-dialog appearance-dialog" aria-labelledby="appearanceTitle">
@@ -419,18 +227,44 @@
       <label class="appearance-row"><span>壁纸模糊 <output id="lookWallBlurOut">0px</output></span>
         <input id="lookWallBlur" type="range" min="0" max="30" step="1" />
       </label>
-      <label class="appearance-row"><span>开机动画</span>
-        <select id="lookBoot"><option value="always">新版</option><option value="classic">原版</option><option value="off">关闭</option></select>
-      </label>
-      <h3 class="appearance-section">其他</h3>
-      <label class="appearance-row appearance-check" title="基础功能出故障时，在后台修复这台电脑上的运行环境（比如安装 Git、修复权限、重新生成 AgentDesk 的钥匙）。不碰项目文件、浏览器和密码数据，也不碰 AgentDesk 以外的钥匙。"><span>允许 AgentDesk 自动修复这台电脑的环境</span>
-        <input type="checkbox" id="lookAutoRepair" />
-      </label>
       <div class="appearance-actions">
-        <button type="button" class="btn" id="lookReplay">立即重播</button>
         <button type="button" class="btn" id="lookReset">恢复默认</button>
       </div>
     </div>
+  </dialog>
+  <dialog id="setupDialog" class="orchestrator-dialog lite-setup" aria-labelledby="setupTitle">
+    <form id="setupForm" class="group-project-form" autocomplete="off">
+      <h2 id="setupTitle">连接服务器</h2>
+      <p class="lite-setup-note">第一次使用：用服务器的管理员账号登录一次，AgentDesk 会给这台电脑开通一把专用钥匙，以后都由这台电脑主动用它连接服务器。密码只用这一次，不会保存。</p>
+      <div class="lite-setup-row">
+        <label class="grow">服务器地址 <input id="setupHost" maxlength="253" placeholder="例如 203.0.113.10 或 vps.example.com" required /></label>
+        <label class="lite-setup-port">端口 <input id="setupPort" type="number" min="1" max="65535" value="22" required /></label>
+      </div>
+      <div class="lite-setup-row">
+        <label class="grow">登录用户 <input id="setupUser" maxlength="32" value="root" required /></label>
+        <label class="grow">设备名 <input id="setupDevice" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_-]*" required /></label>
+      </div>
+      <div class="lite-setup-auth" role="radiogroup" aria-label="登录方式">
+        <label><input type="radio" name="setupAuth" value="password" checked /> 密码</label>
+        <label><input type="radio" name="setupAuth" value="key" /> 密钥文件</label>
+      </div>
+      <label id="setupPasswordRow">密码 <input id="setupPassword" type="password" maxlength="256" /></label>
+      <div id="setupKeyRow" class="lite-setup-key" hidden>
+        <button type="button" class="btn" id="setupKeyPick">选择私钥…</button><span id="setupKeyName">未选择</span>
+        <label class="grow">密钥口令（没有就留空）<input id="setupPassphrase" type="password" maxlength="256" /></label>
+      </div>
+      <div id="setupFingerprint" class="lite-setup-fp" hidden></div>
+      <ol id="setupSteps" class="lite-setup-steps" hidden>
+        <li data-step="key">生成这台电脑的专用钥匙</li>
+        <li data-step="register">登录服务器并开通钥匙</li>
+        <li data-step="verify">验证 SSH 和反向 SSH</li>
+      </ol>
+      <p id="setupStatus" role="status" aria-live="polite"></p>
+      <div class="task-actions">
+        <button class="btn primary" id="setupNext" type="submit">读取服务器指纹</button>
+        <button class="btn" id="setupClose" type="button">稍后</button>
+      </div>
+    </form>
   </dialog>
   <div class="toast" id="toast" role="status"></div>
   <script src="data.js"></script>
@@ -439,38 +273,17 @@
   <script src="avatars.js"></script>
   <script src="vendor/light-ui/light-ui.js"></script>
   <script src="light.js"></script>
-  <script src="boot-feed.js"></script>
-  <script src="boot.js"></script>
   <script src="appearance.js"></script>
-  <script src="fluid.js"></script>
   <script src="access-toggle.js"></script>
   <script src="question-card.js"></script>
   <script src="app.js"></script>
-  <script src="attach-notice.js"></script>
-  <script src="live.js"></script>
   <script src="vendor/xterm/xterm.js"></script>
   <script src="vendor/xterm/addon-fit.js"></script>
   <script src="terminal-panel.js"></script>
   <script src="native-cli.js"></script>
   <script src="native-cli-help.js"></script>
-  <script src="activity-view.js"></script>
-  <script src="provider-direct.js"></script>
-  <script src="worktree-ui.js"></script>
-  <script src="stages.js"></script>
-  <script src="task-graph.js"></script>
-  <script src="vendor/lancer-gittree/gittree.js"></script>
-  <script src="vendor/lancer-process/process.js"></script>
-  <script src="vendor-transcript.js"></script>
-  <script src="lancer-shell.js"></script>
-  <script src="lanes.js"></script>
-  <script src="approvals.js"></script>
-  <script src="orchestrator.js"></script>
-  <script src="agent-threads.js"></script>
-  <script src="quota-view.js"></script>
-  <script src="enrollment.js"></script>
   <script src="projects.js"></script>
-  <script src="wizard.js"></script>
-  <script src="diagnostics-ui.js"></script>
-  <script src="updates-ui.js"></script>
+  <script src="lite-sidebar.js"></script>
+  <script src="setup-ui.js"></script>
 </body>
 </html>

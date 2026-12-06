@@ -15,13 +15,13 @@
     <header class="qv-head"><h2>原生 CLI 帮助</h2><button type="button" class="qv-close" data-help-close aria-label="关闭">×</button></header>
     <div class="cli-help">
       <section><h3>这是什么</h3>
-        <p>单聊打开的是各家官方的命令行界面（Claude Code、Codex、Grok Build、Antigravity），和你自己在终端里 <code>ssh</code> 到 VPS2 再运行它们完全一样：斜杠命令、模型切换、批准提示都是官方原样。AgentDesk 负责连接、保活、上传和这些说明。</p>
-        <p>新建单聊时先选 AI，打开就会自动启动。每台电脑用自己的专用钥匙登录 VPS2，只能打开这 4 个 CLI，没有 root 权限；不同的人、不同的电脑互相看不到对方的文件夹和记录。</p>
-        <p>CLI 运行在一个隔离的沙盒里：只看得到运行程序所需的系统文件、这台电脑的家目录和项目文件夹，看不到也改不了 VPS2 上的其他东西，也连不到 VPS2 本机的服务；可以正常上网（模型、搜索、安装软件包）。每台电脑第一次打开某个 CLI 时，会看到它自己的首次设置（如信任文件夹、选主题），按提示选一次即可。</p></section>
+        <p>单聊打开的是各家官方的命令行界面（Claude Code、Codex、Grok Build、Antigravity），和你自己在终端里 <code>ssh</code> 到服务器再运行它们完全一样：斜杠命令、模型切换、批准提示都是官方原样。AgentDesk 负责连接、保活、上传和这些说明。</p>
+        <p>新建单聊时先选 AI，打开就会自动启动。每台电脑用自己的专用钥匙登录服务器，只能打开这 4 个 CLI，没有 root 权限；不同的人、不同的电脑互相看不到对方的文件夹和记录。</p>
+        <p>CLI 运行在一个隔离的沙盒里：只看得到运行程序所需的系统文件、这台电脑的家目录和项目文件夹，看不到也改不了服务器上的其他东西，也连不到服务器本机的服务；可以正常上网（模型、搜索、安装软件包）。每台电脑第一次打开某个 CLI 时，会看到它自己的首次设置（如信任文件夹、选主题），按提示选一次即可。</p></section>
       <section><h3>转交给其他 AI</h3><p>在单聊右上角点「转交」，选择接手的 AI 和模型。原 CLI 停下后，新单聊会在同一个项目打开，第一条消息带上交接说明。原 AI 不消耗额度。详细记录在 <code>/handoff/INDEX.md</code>。原会话不可读时，请核对交接说明并补充目标。旧单聊首次转交前可能需要重新连接一次。</p></section>
       <section><h3>在哪里干活</h3>
-        <p>CLI 运行在 VPS2 上，但<b>你的整台电脑</b>都挂载给它，权限和你本人一样（系统不让你动的，它也动不了）。打开单聊时它就在当前项目里；路径和你电脑上一致：Mac 是 <code>/Users/…</code>、<code>/Volumes/…</code>，Windows 各盘是 <code>/c</code>、<code>/d</code>…（<code>C:\Users\你</code> 即 <code>/c/Users/你</code>，有时也显示为 <code>/pc/C:/Users/你</code>）。改动立刻在你电脑上生效。</p>
-        <p>CLI 自己执行的命令在 VPS2 的 Linux 上，隔着网络读写你的文件，较慢；要用你电脑上的程序和环境（git、npm、编译、装软件）时，它会用下面的 pc 命令在你电脑上执行。没选本机文件夹的项目，工作目录是 VPS2 上为这台电脑单独准备的文件夹。拖进来或粘贴的文件放在 <code>/uploads/</code>。断线时文件会暂时看不到，重连后自动恢复。</p></section>
+        <p>CLI 运行在服务器上，但<b>你的整台电脑</b>都挂载给它，权限和你本人一样（系统不让你动的，它也动不了）。打开单聊时它就在当前项目里；路径和你电脑上一致：Mac 是 <code>/Users/…</code>、<code>/Volumes/…</code>，Windows 各盘是 <code>/c</code>、<code>/d</code>…（<code>C:\Users\你</code> 即 <code>/c/Users/你</code>，有时也显示为 <code>/pc/C:/Users/你</code>）。改动立刻在你电脑上生效。</p>
+        <p>CLI 自己执行的命令在服务器的 Linux 上，隔着网络读写你的文件，较慢；要用你电脑上的程序和环境（git、npm、编译、装软件）时，它会用下面的 pc 命令在你电脑上执行。没选本机文件夹的项目，工作目录是服务器上为这台电脑单独准备的文件夹。拖进来或粘贴的文件放在 <code>/uploads/</code>。断线时文件会暂时看不到，重连后自动恢复。</p></section>
       <section><h3>回到你的电脑：pc 命令和共用终端</h3>
         <p>需要你电脑上的文件、程序或环境时，CLI 用 <code>pc '命令'</code> 在你电脑上执行（Windows 用 PowerShell，Mac 用 zsh）。命令在这个单聊的<b>共用终端</b>里运行：点底部「终端」就能看到，输出和退出码会返回给 CLI。</p>
         <ul>
@@ -30,9 +30,9 @@
           <li>AI 遇到要输密码、确认的地方，会用 <code>pc --ask</code> 请你接管：终端自动打开并写明要你做什么，AI 的命令不会被中断；你操作完交还，AI 会看到终端内容接着做。</li>
           <li>长时间运行的程序（开发服务器等）CLI 会用 <code>pc --new</code> 另开终端，每个单聊最多 4 个。</li>
         </ul>
-        <p>这条通道只在 AgentDesk 打开时可用，走的是这台电脑自己的专用钥匙；VPS2 上的其他人和其他电脑用不了它。</p></section>
+        <p>这条通道只在 AgentDesk 打开时可用，走的是这台电脑自己的专用钥匙；服务器 上的其他人和其他电脑用不了它。</p></section>
       <section><h3>断线和保活</h3>
-        <p>网络一断，VPS2 上的 CLI 会在约 30 秒内停下，不会在你看不到的时候继续操作。AgentDesk 自动重连（1、2、5、10、20、30 秒后各试一次），连上后 CLI 接着上一次的对话继续，之前的内容会重新显示。关掉 AgentDesk 也一样：CLI 停下，下次打开单聊接着继续。断线时正在进行的那一步会被打断，重连后可以让它接着做</p></section>
+        <p>网络一断，服务器 上的 CLI 会在约 30 秒内停下，不会在你看不到的时候继续操作。AgentDesk 自动重连（1、2、5、10、20、30 秒后各试一次），连上后 CLI 接着上一次的对话继续，之前的内容会重新显示。关掉 AgentDesk 也一样：CLI 停下，下次打开单聊接着继续。断线时正在进行的那一步会被打断，重连后可以让它接着做</p></section>
       <section><h3>对话记录</h3>
         <p>每个单聊打开时继续它自己的那段对话；在 CLI 里用 <code>/resume</code> 可以看到这台电脑的全部对话（Codex 只列当前项目文件夹里的）。删除单聊会结束它的 CLI。</p></section>
       <section><h3>模式与批准</h3>
@@ -46,10 +46,9 @@
         <table>${commands.map(([name, text]) => `<tr><td>${name}</td><td>${text}</td></tr>`).join('')}</table></section>
       <section><h3>额度</h3>
         <p>「额度与分工」每 1 分钟自动刷新一次，读的是各 CLI 的 <code>/usage</code>、<code>/status</code> 同一份数据；点「刷新」立即读取。</p></section>
-      <section><h3>开通一台新电脑（管理员）</h3>
-        <p>新电脑第一次打开 CLI 单聊会显示「这台电脑还没开通」，点按钮复制它的公钥发给管理员。管理员在 VPS2 上以 root 运行：</p>
-        <pre>node /opt/agentdesk-orchestrator/agentdesk-cli-keys.js add &lt;设备名&gt; &lt;win32|darwin&gt; '&lt;公钥&gt;'</pre>
-        <p>撤销用 <code>remove &lt;设备名&gt;</code>，查看用 <code>list</code>。开通后在单聊里点「重新连接」。</p></section>
+      <section><h3>开通一台新电脑</h3>
+        <p>第一次打开 AgentDesk Lite 时会弹出「连接服务器」：用服务器的 root（或有 sudo 的账号）登录一次，就会自动开通这台电脑。以后要换服务器或重新开通，点侧栏顶部的服务器名。</p>
+        <p>管理员也可以在服务器上手动管理：<code>node /opt/agentdesk-orchestrator/agentdesk-cli-keys.js list</code> 查看，<code>remove &lt;设备名&gt;</code> 停用。</p></section>
     </div>`;
   let dialog;
   function open() {

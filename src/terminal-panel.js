@@ -34,7 +34,7 @@
     return answer.value;
   };
   const explain = (error) => ({
-    terminal_needs_native_chat: '终端只在“完全访问”的原生单聊里可用（本机项目，VPS2 原生服务在线）。旧会话或 MCP 回退会话请新建完全访问单聊。',
+    terminal_needs_native_chat: '终端只在“完全访问”的原生单聊里可用（本机项目，服务器 原生服务在线）。旧会话或 MCP 回退会话请新建完全访问单聊。',
     terminal_unavailable: '这台电脑上没有本机 Worker，终端不可用。',
     pty_unavailable: '这台电脑缺少终端组件（node-pty），请安装包含终端的 AgentDesk 版本。',
     no_conversation: '先在这个单聊里发送第一条消息，再打开终端。',

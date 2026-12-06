@@ -1,0 +1,14 @@
+[Unit]
+Description=AgentDesk native CLI sandbox network rules
+After=network-pre.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-/usr/sbin/nft delete table inet agentdesk_cli
+ExecStart=/usr/sbin/nft -f /etc/agentdesk-cli-net.nft
+ExecStop=/usr/sbin/nft delete table inet agentdesk_cli
+
+[Install]
+WantedBy=multi-user.target

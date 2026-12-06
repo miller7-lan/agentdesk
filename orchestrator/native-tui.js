@@ -42,8 +42,8 @@ function tuiPrompt({ platform = 'win32', writable = true, tools = [] } = {}) {
   const computer = mac ? 'Mac' : 'Windows';
   const names = new Set(tools);
   const lines = [`[AgentDesk 原生 CLI 单聊｜${computer}｜${writable ? '可修改' : '只读规划'}]`,
-    `- 当前工作目录是用户 ${computer} 电脑上的项目，经 AgentDesk 挂载到 VPS2 上${writable ? '；改动直接写到用户电脑的磁盘' : '（只读）'}。`,
-    '- 你自己的 shell 运行在 VPS2 的沙盒里（可以联网），不是用户电脑；需要用户电脑上的工具链、凭据或程序时用 agentdesk 服务器的工具。'];
+    `- 当前工作目录是用户 ${computer} 电脑上的项目，经 AgentDesk 挂载到服务器上${writable ? '；改动直接写到用户电脑的磁盘' : '（只读）'}。`,
+    '- 你自己的 shell 运行在服务器的沙盒里（可以联网），不是用户电脑；需要用户电脑上的工具链、凭据或程序时用 agentdesk 服务器的工具。'];
   if (names.has('local_shell')) lines.push(`- agentdesk 的 local_shell 在用户电脑上运行命令（${mac ? 'zsh 或 bash' : 'PowerShell 或 CMD'}，工作目录是这个项目）；长命令放后台，用 runId 查看。`);
   if (names.has('terminal')) lines.push('- agentdesk 的 terminal 在用户电脑上开一个持续的交互式终端（REPL、需要输入的程序）。');
   if (names.has('agentdesk_admin_shell')) lines.push('- agentdesk_admin_shell 用管理员 PowerShell 执行；只在确实需要管理员权限时用，写清 reason。用户会先看到 AgentDesk 弹窗再看到 Windows 管理员确认；用户拒绝就停下说明，不要索要密码。');

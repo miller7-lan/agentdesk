@@ -52,8 +52,10 @@ const exists = (target) => { try { fs.statSync(target); return true; } catch { r
 function prepareHome(provider, home, sharedRoot) {
   const spec = HOMES[provider];
   if (!spec) throw new Error('cli_provider_invalid');
-  const shared = path.join(sharedRoot, spec.shared);
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  // No shared login: the device's own home is all there is; the person signs in inside the CLI and it stays here.
+  if (!sharedRoot) return [];
+  const shared = path.join(sharedRoot, spec.shared);
   // Two chats opening a new home at once: one fills it (holding the lock folder), the other waits for it.
   const lock = path.join(home, '.agentdesk-seeding');
   let owner = false;

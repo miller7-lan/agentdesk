@@ -158,12 +158,12 @@
     const project = D.projects.find(item => item.id === id);
     if (!project || !window.desk.groupProjects) return;
     removingName = project.name;
-    A.toast('正在核对 VPS 上的群聊任务…', true);
+    A.toast('正在核对服务器上的群聊任务…', true);
     const result = await window.desk.groupProjects.remove({ id, name: project.name, ...(project.serverProject && { workspace: project.serverProject }) });
     if (!result.ok) { if (!result.cancelled) window.alert('删除项目没有完成：' + result.error); return; }
     window.__group?.removeProject?.(id);
     A.renderAll();
-    A.toast(`已删除「${project.name}」，VPS 上清理了 ${result.tasks} 个群聊任务。`);
+    A.toast(`已删除「${project.name}」，服务器 上清理了 ${result.tasks} 个群聊任务。`);
   }
   // A deletion takes a while (it checks and cleans this computer and VPS2). Started from the ··· menu its progress
   // used to go to the closed workspace dialog, so nothing seemed to happen and a second click failed with
@@ -204,6 +204,7 @@
     const project = snapshot?.projects.find(item => item.id === id);
     if (!project) return;
     removingName = project.name;
+    if (window.desk?.lite && !window.confirm(`从列表移除「${project.name}」？本机文件夹不会被删除。`)) return;
     status.textContent = '正在核对删除范围（确认前不会删除任何东西）…';
     // The slot (e.g. mac-5) is emptied on VPS2 only when no other project here uses it.
     const releaseWorkspace = Boolean(project.orchestratorWorkspace) &&
@@ -219,7 +220,7 @@
     window.__group?.removeProject?.(id);
     apply(result);
     if (dialog.open) dialog.close();
-    A.toast('项目及本机、VPS 关联数据已删除。');
+    A.toast('已移除项目（本机文件夹和服务器上的对话都还在）。');
   }
   $('#workspaceRemove').addEventListener('click', () => removeProject(editing));
 
@@ -326,6 +327,18 @@
     return registering.get(project.id);
   }
   const pickFolder = () => api.pickFolder ? api.pickFolder() : Promise.resolve({ ok: false });
+  // One step: pick a folder, the project is named after it (Lite: no settings form in between).
+  async function quickAdd() {
+    const picked = await pickFolder();
+    if (!picked?.ok) { if (picked?.error) A.toast(picked.error); return false; }
+    const name = String(picked.path || '').split(/[\\/]/).filter(Boolean).pop()?.slice(0, 60) || '项目';
+    const result = await api.add({ name, kind: 'local', folderToken: picked.token });
+    if (!result.ok) { if (!result.cancelled) A.toast('没能添加项目：' + result.error); return false; }
+    apply(result);
+    reportInit(result.init, result.activeProject);
+    A.toast(`已添加项目「${name}」。项目右边的 ＋ 可以换用其他 CLI。`);
+    return true;
+  }
   // The project's local folder is gone (moved, renamed or deleted): pick another one for the same project. Its name,
   // VPS folder and orchestrator binding stay; the new folder gets the usual Git setup.
   async function relink(id) {
@@ -351,7 +364,7 @@
     apply(result);
     return true;
   }
-  window.AgentDeskProjects = { select, bindForDirect, pickFolder, ensureRegistered, relink, bindWorkspace, openSettings: () => $('#workspaceSettings').click() };
+  window.AgentDeskProjects = { select, bindForDirect, pickFolder, quickAdd, ensureRegistered, relink, bindWorkspace, openSettings: () => $('#workspaceSettings').click() };
   api.list().then((result) => {
     if (!result.ok) return;
     apply(result);

@@ -10,7 +10,7 @@ const { execFileSync } = require('node:child_process');
 test('every script under scripts/ parses', () => {
   const folder = path.join(__dirname, '..', 'scripts');
   const files = fs.readdirSync(folder).filter((name) => /\.(c?js|mjs)$/.test(name));
-  assert.ok(files.includes('packaged-terminal-smoke.js'));
+  assert.ok(files.includes('fix-node-pty.js'));
   for (const name of files) {
     try { execFileSync(process.execPath, ['--check', path.join(folder, name)], { stdio: 'pipe' }); }
     catch (error) { assert.fail(name + ' does not parse: ' + String(error.stderr || error.message).slice(0, 400)); }

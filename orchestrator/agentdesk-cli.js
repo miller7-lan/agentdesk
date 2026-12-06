@@ -75,9 +75,9 @@ const list = (folder) => { try { return fs.readdirSync(folder); } catch { return
 function prompt({ platform, writable, cwd, local, whole }) {
   const computer = platform === 'darwin' ? 'Mac' : 'Windows';
   return [`[AgentDesk 原生 CLI 单聊｜${writable ? '可修改' : '只读规划'}]`,
-    whole ? `- 你运行在 VPS2 上，但用户这台 ${computer} 电脑已整台挂载进来，权限和用户本人一样：${platform === 'darwin' ? '路径与用户 Mac 上相同（/Users/…、/Volumes/…）' : 'Windows 各盘在 /c、/d…（C:\\Users\\x 即 /c/Users/x，也显示为 /pc/C:/Users/x，两者相同）'}。当前目录 ${cwd} 就是用户正在用的项目，在这里读写就是直接改用户电脑上的文件。你自己的 shell 命令在 VPS2（Linux）上执行，经网络读写这些文件，较慢；要在用户电脑上用本机的程序和环境（如 git、npm、编译、安装软件），用下面的 pc 命令。`
-      : local ? `- 你运行在 VPS2 上；工作目录 ${cwd} 就是用户 ${computer} 电脑上这个项目的文件夹（实时挂载），在这里读写文件就是直接改用户电脑上的文件。挂载走网络，大量小文件操作会慢一些。`
-      : `- 你运行在 VPS2 上，工作目录 ${cwd} 是这台设备这个项目在 VPS2 上的文件夹（不是用户电脑）。`,
+    whole ? `- 你运行在服务器上，但用户这台 ${computer} 电脑已整台挂载进来，权限和用户本人一样：${platform === 'darwin' ? '路径与用户 Mac 上相同（/Users/…、/Volumes/…）' : 'Windows 各盘在 /c、/d…（C:\\Users\\x 即 /c/Users/x，也显示为 /pc/C:/Users/x，两者相同）'}。当前目录 ${cwd} 就是用户正在用的项目，在这里读写就是直接改用户电脑上的文件。你自己的 shell 命令在 服务器（Linux）上执行，经网络读写这些文件，较慢；要在用户电脑上用本机的程序和环境（如 git、npm、编译、安装软件），用下面的 pc 命令。`
+      : local ? `- 你运行在服务器上；工作目录 ${cwd} 就是用户 ${computer} 电脑上这个项目的文件夹（实时挂载），在这里读写文件就是直接改用户电脑上的文件。挂载走网络，大量小文件操作会慢一些。`
+      : `- 你运行在服务器上，工作目录 ${cwd} 是这台设备这个项目在服务器上的文件夹（不是用户电脑）。`,
     '- 用户拖进来或粘贴的文件在 /uploads/ 里。',
     `- 需要用户 ${computer} 电脑上的文件、程序或环境时，用 \`pc '<命令>'\` 在用户电脑上执行（${platform === 'darwin' ? 'zsh' : 'PowerShell'} 语法）。命令在 AgentDesk 里这个单聊的共用终端中运行，用户看得到、也可以接管；输出和退出码会返回给你。长时间运行的程序用 \`pc --new '<命令>'\`；需要用户输入密码或确认时用 \`pc --ask '<请用户做什么>'\`，用户交还后会返回终端内容；\`pc --screen\` 查看终端当前内容。`,
     '- 是否批准每个操作由用户在你的界面里决定，按你平常的方式请求批准即可。'].join('\n');
@@ -207,7 +207,7 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   // A mount whose connection just dropped is still listed but answers ENOTCONN: that counts as not there.
   const reachable = (folder) => { try { fs.readdirSync(folder); return true; } catch { return false; } };
   if (request.computer && !(mountedSoon(path.join(deviceRoot, 'pc-files')) && reachable(path.join(deviceRoot, 'pc-files')))) {
-    notice('没连上你电脑上的文件，这次先在 VPS2 上的文件夹里工作；重新连接后会回到你电脑上的项目。');
+    notice('没连上你电脑上的文件，这次先在服务器上的文件夹里工作；重新连接后会回到你电脑上的项目。');
     request = { ...request, computer: false, start: null };
   }
   const home = path.join(deviceRoot, 'home', provider);
@@ -215,7 +215,9 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
   const workspace = path.join(deviceRoot, 'work', projectId);
   const runtime = fs.mkdtempSync(path.join('/var/tmp', 'agentdesk-cli-'));
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
-  const logins = jail.prepareHome(provider, home, path.join(STATE, 'homes'));
+  // AgentDesk Lite: each device signs in to the CLIs itself (`/login` etc. inside the CLI), kept in its own home.
+  // A shared login for all devices only when the administrator asks for it with STATE/shared-login.
+  const logins = jail.prepareHome(provider, home, fs.existsSync(path.join(STATE, 'shared-login')) ? path.join(STATE, 'homes') : null);
   const cwd = request.computer ? request.start : `/work/${name}`;
   const text = prompt({ platform, writable, cwd, local: request.local, whole: request.computer });
   const args = [];

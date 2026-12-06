@@ -1,74 +1,41 @@
 {
-  "name": "agentdesk-ui",
-  "productName": "AgentDesk",
-  "version": "0.11.4",
-  "description": "AI 编程助手桌面端：连接 VPS 上的 Codex 操作 Windows 开发机",
+  "name": "agentdesk-lite",
+  "productName": "AgentDesk Lite",
+  "version": "0.1.0",
+  "description": "AgentDesk Lite：在你自己的服务器上运行官方 AI CLI（SSH），CLI 通过反向 SSH 在这台电脑的终端里执行命令",
   "main": "main.js",
   "scripts": {
     "test": "node --test test/*.test.js",
     "prepare:desktop": "node scripts/fix-node-pty.js && node scripts/prepare-desktop.js",
     "prestart": "npm run prepare:desktop",
     "start": "electron .",
-    "predist": "npm run prepare:desktop -- --win",
-    "dist": "electron-builder --win portable nsis --x64",
-    "predist:mac": "npm run prepare:desktop -- --mac",
-    "dist:mac": "electron-builder --mac dir",
-    "predist:mac:release": "npm run prepare:desktop -- --mac",
-    "dist:mac:release": "electron-builder --mac dmg zip",
     "postinstall": "node scripts/fix-node-pty.js",
-    "dist:bundle": "electron-builder --win portable nsis --x64 --config build/bundle-connection.config.js",
-    "predist:bundle": "npm run prepare:desktop -- --win"
+    "dist:win": "npm run prepare:desktop && electron-builder --win nsis portable --x64 --publish never",
+    "dist:mac": "npm run prepare:desktop && electron-builder --mac dmg zip --arm64 --x64 --publish never"
   },
   "build": {
-    "appId": "local.agentdesk.ui",
-    "productName": "AgentDesk",
+    "appId": "local.agentdesk.lite",
+    "productName": "AgentDesk Lite",
     "directories": {
       "output": "dist"
     },
-    "publish": [
-      {
-        "provider": "generic",
-        "url": "http://127.0.0.1/agentdesk-client-updates/"
-      }
-    ],
     "files": [
       "main.js",
-      "background.js",
-      "app-config.js",
-      "bridge-root.js",
-      "onboarding.js",
-      "logger.js",
-      "diagnostics.js",
       "preload.js",
-      "clawd.js",
-      "remote.js",
-      "chat-link.js",
-      "local-files.js",
-      "local-commands.js",
-      "admin-shell.js",
-      "attachment-files.js",
-      "checkpoints.js",
-      "session-worktrees.js",
-      "project-deletion.js",
-      "workspace.js",
+      "lite-setup.js",
+      "app-config.js",
+      "logger.js",
       "build/icon.png",
       "src/**/*",
-      "desktop.js",
-      "windows-files.js",
-      "local-change.js",
-      "orchestrator/*.js",
-      "updates.js",
-      "mac-manual-updater.js",
-      "mac-self-update.js",
-      "group-git.js",
-      "group-verify.js",
-      "device-identity.js",
-      "update-transport.js",
-      "update-gate.js",
-      "connection-config.js",
-      "build-info.json",
-      "CHANGELOG.md",
-      "scripts/changelog-notes.js"
+      "orchestrator/native-cli-ssh.js",
+      "orchestrator/pc-bridge.js",
+      "orchestrator/terminal-sessions.js",
+      "orchestrator/ssh-options.js",
+      "orchestrator/ssh-route.js",
+      "orchestrator/sftp-project-write.js",
+      "orchestrator/sftp-readonly.js",
+      "orchestrator/posix-path-guard.js",
+      "orchestrator/windows-path-guard.js"
     ],
     "win": {
       "target": [
@@ -76,12 +43,6 @@
         "nsis"
       ],
       "icon": "build/icon.ico",
-      "signAndEditExecutable": true,
-      "signtoolOptions": {
-        "signingHashAlgorithms": [
-          "sha256"
-        ]
-      },
       "extraResources": [
         {
           "from": "vendor/win32-openssh",
@@ -95,51 +56,37 @@
       ]
     },
     "portable": {
-      "artifactName": "AgentDesk-${version}-portable.exe"
+      "artifactName": "AgentDesk-Lite-${version}-portable.exe"
     },
     "nsis": {
-      "artifactName": "AgentDesk-${version}-setup.exe",
+      "artifactName": "AgentDesk-Lite-${version}-setup.exe",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "deleteAppDataOnUninstall": false
     },
-    "extraResources": [
-      {
-        "from": "desktop-backend",
-        "to": "desktop-backend"
-      },
-      {
-        "from": "orchestrator/ssh-jump.js",
-        "to": "ssh-jump.js"
-      }
-    ],
     "mac": {
       "category": "public.app-category.developer-tools",
-      "target": "dir",
-      "extendInfo": {
-        "NSAppleEventsUsageDescription": "AgentDesk 使用本机桌面工具协助你操作已授权的应用。"
-      },
-      "hardenedRuntime": true,
-      "notarize": false,
-      "entitlements": "build/entitlements.mac.plist",
-      "entitlementsInherit": "build/entitlements.mac.plist"
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "identity": null,
+      "hardenedRuntime": false,
+      "artifactName": "AgentDesk-Lite-${version}-mac-${arch}.${ext}"
     },
-    "afterSign": "build/notarize.js",
     "npmRebuild": false,
     "asarUnpack": [
       "node_modules/node-pty/**"
-    ]
+    ],
+    "afterPack": "build/adhoc-sign.js"
   },
   "devDependencies": {
-    "@electron/notarize": "3.1.2",
-    "agent-desktop": "1.3.1",
     "electron": "^45.3.0",
     "electron-builder": "^26.18.0",
     "@xterm/xterm": "6.0.0",
     "@xterm/addon-fit": "0.11.0"
   },
   "dependencies": {
-    "electron-updater": "6.8.11",
     "node-pty": "1.1.0"
   }
 }

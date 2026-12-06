@@ -1,9 +1,0 @@
-{
-  "name": "agentdesk-wechat",
-  "private": true,
-  "description": "AgentDesk 微信办公助手（个人微信 ClawBot）。依赖只安装在部署目录：npm ci --omit=dev --ignore-scripts",
-  "license": "UNLICENSED",
-  "dependencies": {
-    "qrcode-terminal": "0.12.0"
-  }
-}

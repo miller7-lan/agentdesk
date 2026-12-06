@@ -24,9 +24,9 @@ const PROVIDERS = new Set(['claude', 'codex', 'grok', 'antigravity']);
 // A dropped connection is tried again after these pauses; the CLI on VPS2 ends with it and the next connection
 // continues its conversation (agentdesk-cli.js).
 const UPLOAD_ERRORS = {
-  upload_incomplete: '附件没有完整传到 VPS2，请重试。',
+  upload_incomplete: '附件没有完整传到服务器，请重试。',
   upload_too_large: '附件超过 25 MB。',
-  upload_request_invalid: '附件上传请求无效（请先更新 VPS2 / AgentDesk）。',
+  upload_request_invalid: '附件上传请求无效（请先更新服务器/ AgentDesk）。',
 };
 const RETRY = [1000, 2000, 5000, 10_000, 20_000, 30_000];
 
@@ -86,7 +86,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
 
   function invocation(afterTarget, terminal) {
     const cfg = loadConfig();
-    if (!cfg.host) throw new Error('VPS 连接还没配置好。');
+    if (!cfg.host) throw new Error('服务器 连接还没配置好。');
     const jump = normalizeJump(cfg.jump, { checkFiles: true });
     const port = cfg.port || 22;
     // The same route record as the other VPS2 connections: direct, or through VPS1 when direct fails.
@@ -98,7 +98,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     return { ...result, route, choice };
   }
 
-  // 派遣单聊「终端」: a group step the person took over (VPS2: agentdesk-cli.js `step`). No mount, no uploads; the key
+  // 派遣单聊「终端」: a group step the person took over (服务器: agentdesk-cli.js `step`). No mount, no uploads; the key
   // is provider:step:<task>~<step>, so status/input/resize/close work as for a chat.
   async function openStep({ provider, taskId, stepId, cols = 120, rows = 32 }) {
     if (!PROVIDERS.has(provider) || !/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) throw new Error('cli_request_invalid');
@@ -296,8 +296,8 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
   const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
   const GROUP_ERRORS = {
     bundle_prerequisite_missing: 'bundle_prerequisite_missing', group_workspace_not_allowed: '这台电脑不能使用这个主控工作区。',
-    group_result_missing: '结果还没准备好。', group_put_incomplete: '项目快照没有完整传到 VPS2，请重试。',
-    group_request_invalid: '请求无效（请先更新 VPS2 / AgentDesk）。',
+    group_result_missing: '结果还没准备好。', group_put_incomplete: '项目快照没有完整传到服务器，请重试。',
+    group_request_invalid: '请求无效（请先更新服务器/ AgentDesk）。',
   };
   async function groupTransfer(args, options) {
     const call = invocation(args, false);
@@ -483,7 +483,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
             } catch (error) {
               const said = String(error.stderr || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop() || '';
               if (/^AgentDesk：/.test(said)) throw Error(said.replace(/^AgentDesk：/, ''));
-              if (attempt >= 2) throw Error(said || '连不上 VPS2');
+              if (attempt >= 2) throw Error(said || '连不上 服务器');
               await new Promise((resolve) => setTimeout(resolve, 1500));
             }
           }
@@ -518,7 +518,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         case 'key': return publicKey();
         case 'close':
         case 'forget': {
-          // 结束 / deleting the chat: the CLI on VPS2 ends too (its conversation stays and is continued next time).
+          // 结束 / deleting the chat: the CLI on服务器ends too (its conversation stays and is continued next time).
           const entry = sessions.get(key);
           if (entry) { entry.closing = true; clearTimeout(entry.timer); try { entry.term?.kill(); } catch {} }
           sessions.delete(key);
