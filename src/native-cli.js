@@ -392,7 +392,8 @@
     const state = current?.state || 'closed';
     const [dot, label] = STATES[state] || STATES.closed;
     $('#nativeCliState').className = 'native-cli-state ' + dot;
-    $('#nativeCliState span:last-child').textContent = state === 'ready' && current.mode === 'read' ? '已连接 · 只读' : label;
+    $('#nativeCliState span:last-child').textContent = state === 'ready'
+      ? '已连接' + ({ direct: ' · 直连', backup: ' · 备用线路' }[current.route] || '') + (current.mode === 'read' ? ' · 只读' : '') : label;
     const mode = current?.state === 'ready' || current?.state === 'connecting' ? current.mode : wanted;
     $('#nativeCliRestart').hidden = !['disconnected', 'exited', 'failed', 'not_enabled'].includes(state);
     $('#nativeCliStop').hidden = !['ready', 'connecting', 'reconnecting'].includes(state);

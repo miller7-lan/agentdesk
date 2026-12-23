@@ -1,7 +1,7 @@
 {
   "name": "agentdesk-lite",
   "productName": "AgentDesk Lite",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "AgentDesk Lite：在你自己的服务器上运行官方 AI CLI（SSH），CLI 通过反向 SSH 在这台电脑的终端里执行命令",
   "main": "main.js",
   "scripts": {
@@ -28,6 +28,8 @@
       "build/icon.png",
       "src/**/*",
       "orchestrator/native-cli-ssh.js",
+      "orchestrator/ws-client.js",
+      "orchestrator/ws-link.js",
       "orchestrator/pc-bridge.js",
       "orchestrator/terminal-sessions.js",
       "orchestrator/ssh-options.js",
@@ -81,12 +83,13 @@
     "afterPack": "build/adhoc-sign.js"
   },
   "devDependencies": {
-    "electron": "^45.3.0",
-    "electron-builder": "^26.18.0",
+    "@xterm/addon-fit": "0.11.0",
     "@xterm/xterm": "6.0.0",
-    "@xterm/addon-fit": "0.11.0"
+    "electron": "^45.3.0",
+    "electron-builder": "^26.18.0"
   },
   "dependencies": {
-    "node-pty": "1.1.0"
+    "node-pty": "1.1.0",
+    "ws": "8.23.4"
   }
 }

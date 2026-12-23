@@ -116,10 +116,12 @@ function readServer() {
     return value && typeof value.host === 'string' && fs.existsSync(knownHostsFile()) ? value : null;
   } catch { return null; }
 }
-// native-cli-ssh.js 读的连接配置：服务器和它的主机公钥；server.json 里有 jump（可选）时，直连不通会改走这台跳板。
+// native-cli-ssh.js 读的连接配置：服务器和它的主机公钥；server.json 里有 jump（可选）时，直连不通会改走这台跳板；
+// transport: "wss" 时不用 SSH，全部走一条 WebSocket（ws: { name, port, host?, backup? }，见 orchestrator/ws-client.js）。
 const loadConfig = () => {
   const server = readServer();
-  return server ? { host: server.host, port: server.port || 22, knownHosts: knownHostsFile(), ...(server.jump && { jump: server.jump }) } : {};
+  return server ? { host: server.host, port: server.port || 22, knownHosts: knownHostsFile(), ...(server.jump && { jump: server.jump }),
+    ...(server.transport === 'wss' && server.ws && { transport: 'wss', ws: server.ws }) } : {};
 };
 
 // ---------- SSH：服务器上的官方 CLI ----------
@@ -252,9 +254,9 @@ ipcMain.handle('setup:connect', async (event, request = {}) => {
       keyFile, knownHosts: pending, device: String(request.device || '').trim(), publicKey, pty: require('./orchestrator/terminal-sessions').loadPty() });
     progress('register', 'ok');
     const before = readServer();
-    const kept = before?.host === found.host ? before.jump : null;   // 重新登录同一台服务器时保留备用线路
+    const kept = before?.host === found.host ? { jump: before.jump, transport: before.transport, ws: before.ws } : null;   // 重新登录同一台服务器时保留备用线路
     fs.renameSync(pending, knownHostsFile());
-    fs.writeFileSync(serverFile(), JSON.stringify({ host: found.host, port: found.port, device, fingerprint: found.fingerprint, ...(kept && { jump: kept }) }, null, 2) + '\n', { mode: 0o600 });
+    fs.writeFileSync(serverFile(), JSON.stringify({ host: found.host, port: found.port, device, fingerprint: found.fingerprint, ...kept }, null, 2) + '\n', { mode: 0o600 });
     progress('verify', 'run', '验证 SSH 和反向 SSH');
     pcBridge?.stop();
     await setup.verifyBridge(() => backend.bridgeProcess());

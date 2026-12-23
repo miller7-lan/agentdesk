@@ -10,6 +10,7 @@ const { promisify } = require('node:util');
 const { loadPty } = require('./terminal-sessions');
 const { SSH, buildSshInvocation, normalizeJump, classifySshFailure } = require('./ssh-options');
 const { routeFor } = require('./ssh-route');
+const { createWsClient } = require('./ws-client');
 
 const run = promisify(execFile);
 const win = process.platform === 'win32';
@@ -68,7 +69,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     const entry = sessions.get(key);
     return { key, state: entry?.state || 'closed', mode: entry?.mode || null, error: entry?.error || null, exitCode: entry?.exitCode ?? null,
       // The whole computer is mounted in the CLI's sandbox under its own paths: a dropped file is typed as its path.
-      computer: Boolean(entry?.request?.includes('pc')) };
+      computer: Boolean(entry?.request?.includes('pc')), route: socketState?.route || null };
   };
   const setState = (key, entry, state, extra = {}) => { Object.assign(entry, { state, ...extra }); emit(key, { type: 'state', ...view(key) }); };
 
@@ -96,6 +97,58 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       target: 'agentdesk@' + cfg.host, targetHost: cfg.host, route: choice.route, jump, afterTarget });
     if (terminal) result.args[result.args.indexOf('-T')] = '-tt';
     return { ...result, route, choice };
+  }
+
+  // ---- the transport: ssh, or (server.json transport "wss") one WebSocket for everything (ws-client.js) ----
+  let socketClient = null;
+  let socketState = null;
+  function wsClient() {
+    const cfg = loadConfig();
+    if (cfg.transport !== 'wss') return null;
+    const signature = JSON.stringify(cfg.ws);
+    if (socketClient?.signature === signature) return socketClient;
+    socketClient?.close();
+    socketClient = Object.assign(createWsClient({ config: cfg.ws, keyFile, onState: linkChanged }), { signature });
+    return socketClient;
+  }
+  // While the line is down the terminals stay open and continue where they were once it is back.
+  function linkChanged(next) {
+    socketState = next;
+    for (const [key, entry] of sessions) {
+      if (!entry.term || entry.closing) continue;
+      if (!next.online && entry.state === 'ready') setState(key, entry, 'reconnecting');
+      else if (next.online && entry.state === 'reconnecting') setState(key, entry, 'ready');
+    }
+  }
+  function openTerminal(words, { cols, rows }) {
+    const ws = wsClient();
+    if (ws) return { term: ws.terminal(words, { cols, rows }), noteSuccess() {}, noteFailure() {} };
+    const call = invocation(words, true);
+    const term = pty.spawn(SSH, call.args, { name: 'xterm-256color', cols, rows, cwd: os.homedir(),
+      env: { ...process.env, ...call.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'en_US.UTF-8' } });
+    return { term, noteSuccess: () => call.route.noteSuccess(call.choice.route),
+      noteFailure: (stderr) => call.route.noteFailure(call.choice.route, classifySshFailure({ stderr, code: 255, route: call.choice.route })) };
+  }
+  function openProcess(words, { stdio = ['pipe', 'pipe', 'pipe'] } = {}) {
+    const ws = wsClient();
+    if (ws) return ws.channel(words);
+    const call = invocation(words, false);
+    return spawn(SSH, call.args, { windowsHide: true, stdio, env: { ...process.env, ...call.env } });
+  }
+  // One request and its answer: { stdout, stderr }.
+  function runRemote(words, { input, timeout = 20_000, maxBuffer = 4096 } = {}) {
+    const ws = wsClient();
+    if (ws) return ws.run(words, { input, timeout, maxBuffer });
+    const call = invocation(words, false);
+    return new Promise((resolve, reject) => {
+      const child = execFile(SSH, call.args, { timeout, maxBuffer, windowsHide: true, env: { ...process.env, ...call.env } }, (error, stdout, stderr) => {
+        if (!error) { resolve({ stdout, stderr }); return; }
+        if (error.code === 255) call.route.noteFailure(call.choice.route, classifySshFailure({ stderr, code: 255, route: call.choice.route }));
+        reject(Object.assign(error, { stderr }));
+      });
+      child.stdin?.on('error', () => {});
+      child.stdin?.end(input);
+    });
   }
 
   // 派遣单聊「终端」: a group step the person took over (服务器: agentdesk-cli.js `step`). No mount, no uploads; the key
@@ -144,10 +197,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
 
   function connect(key, entry) {
     let call;
-    try { call = invocation(entry.request, true); }
+    try { call = openTerminal(entry.request, entry); }
     catch (error) { setState(key, entry, 'failed', { error: error.message }); return; }
-    const term = pty.spawn(SSH, call.args, { name: 'xterm-256color', cols: entry.cols, rows: entry.rows, cwd: os.homedir(),
-      env: { ...process.env, ...call.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', LANG: process.env.LANG || 'en_US.UTF-8' } });
+    const { term } = call;
     entry.term = term;
     entry.output = '';
     let ready = false;
@@ -165,7 +217,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         ready = true;
         readyAt = Date.now();
         entry.attempt = 0;
-        call.route.noteSuccess(call.choice.route);
+        call.noteSuccess();
         setState(key, entry, 'ready');
       }
       entry.buffer.push(data);
@@ -179,7 +231,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       if (entry.notEnabled) { setState(key, entry, 'not_enabled'); return; }
       // 255 is ssh's own failure (network, route); anything else is the CLI ending on VPS2.
       if (exitCode === 255) {
-        if (!ready) call.route.noteFailure(call.choice.route, classifySshFailure({ stderr: entry.output, code: exitCode, route: call.choice.route }));
+        if (!ready) call.noteFailure(entry.output);
         // After the short pauses it keeps trying every 30 s for about two hours, unless the server refuses this key.
         if (entry.attempt < RETRY.length + 240) {
           const delay = RETRY[Math.min(entry.attempt++, RETRY.length - 1)];
@@ -206,9 +258,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
 
   function stopRemote(provider, chatId) {
     if (!PROVIDERS.has(provider) || !ID.test(chatId || '')) return Promise.resolve();
-    const call = invocation(['stop', provider, chatId], false);
     return new Promise((resolve) => {
-      const child = spawn(SSH, call.args, { windowsHide: true, stdio: ['ignore', 'ignore', 'ignore'], env: { ...process.env, ...call.env } });
+      const child = openProcess(['stop', provider, chatId], { stdio: ['ignore', 'ignore', 'ignore'] });
+      child.stdin?.end(); child.stdout?.resume(); child.stderr?.resume();
       const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(); }, 15_000);
       child.on('close', () => { clearTimeout(timer); resolve(); });
       child.on('error', () => { clearTimeout(timer); resolve(); });
@@ -231,19 +283,13 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     const entry = sessions.get(provider + ':' + projectId + ':' + chatId);
     if (entry) { clearTimeout(entry.timer); entry.attempt = Infinity; }
     for (let attempt = 0;;attempt++) {
-      const call = invocation(['handoff',provider,chatId,to,target,projectId,model,effort],false);
       try {
-        const result = await new Promise((resolve,reject) => {
-          const child = execFile(SSH,call.args,{ timeout:25000,maxBuffer:8192,windowsHide:true,env:{...process.env,...call.env} },
-            (err,stdout,stderr) => err ? reject(Object.assign(Error(stderr.trim() || 'ssh_failed'),{ code:err.code })) : resolve(stdout));
-          child.stdin.on('error',()=>{}); child.stdin.end(changes);
-        });
-        const reply = JSON.parse(result);
+        const reply = JSON.parse((await runRemote(['handoff',provider,chatId,to,target,projectId,model,effort],{ input:changes,timeout:25000,maxBuffer:8192 })
+          .catch(err => { throw Object.assign(Error(String(err.stderr || '').trim() || 'ssh_failed'),{ code:err.code }); })).stdout);
         if (!ID.test(reply.chatId) || !ID.test(reply.id)) throw Error('handoff_invalid_response');
         return reply;
       } catch (error) {
         if (error.code !== 255 || attempt >= RETRY.length) throw error;
-        call.route.noteFailure(call.choice.route, classifySshFailure({ stderr:error.message,code:255,route:call.choice.route }));
         await new Promise(resolve => setTimeout(resolve,RETRY[attempt]));
       }
     }
@@ -255,11 +301,11 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
   function upload({ projectId, name, fileName, bytes }) {
     if (!ID.test(projectId || '')) return Promise.reject(new Error('cli_request_invalid'));
     const data = Buffer.from(bytes);
-    const call = invocation(['upload', projectId, hex(name), hex(fileName), String(data.length)], false);
+    const words = ['upload', projectId, hex(name), hex(fileName), String(data.length)];
     return new Promise((resolve, reject) => {
       let folder;
       let fd;
-      try {
+      if (!wsClient()) try {
         folder = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-upload-'));
         const file = path.join(folder, 'data');
         fs.writeFileSync(file, data, { mode: 0o600 });
@@ -274,8 +320,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         try { fs.rmSync(folder, { recursive: true, force: true }); } catch {}
       };
       let child;
-      try { child = spawn(SSH, call.args, { windowsHide: true, stdio: [fd, 'pipe', 'pipe'], env: { ...process.env, ...call.env } }); }
+      try { child = openProcess(words, { stdio: [fd, 'pipe', 'pipe'] }); }
       catch (error) { cleanup(); reject(error); return; }
+      child.stdin?.end(data);
       let out = '';
       let err = '';
       child.stdout.on('data', (chunk) => { out += chunk; });
@@ -366,8 +413,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
 
   // The `pc` bridge (orchestrator/pc-bridge.js): a plain ssh without a terminal, JSON lines both ways.
   function bridgeProcess() {
-    const call = invocation(['pcbridge'], false);
-    return spawn(SSH, call.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...call.env } });
+    return openProcess(['pcbridge']);
   }
 
   // ---- the project's own folder on this computer, mounted on VPS2 ----
@@ -388,10 +434,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     let rejectReady;
     mount.ready = new Promise((resolve, reject) => { resolveReady = resolve; rejectReady = reject; });
     mount.ready.catch(() => {});
-    let call;
-    try { call = invocation(['mount', mount.projectId, mount.mode], false); }
+    let child;
+    try { child = openProcess(['mount', mount.projectId, mount.mode]); }
     catch (error) { rejectReady(error); retryMount(mount); return; }
-    const child = spawn(SSH, call.args, { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: { ...process.env, ...call.env } });
     mount.child = child;
     let served = null;
     let errors = '';
@@ -419,14 +464,10 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     const key = reason + ':' + chatId;
     if (Date.now() - (reported.get(key) || 0) < 600000) return { ok: true, repeated: true };
     reported.set(key, Date.now());
-    const call = invocation(['incident', reason, chatId, projectId], false);
     const input = JSON.stringify({ clientVersion, os: process.platform, at: new Date().toISOString(),
       ...(Number.isInteger(exitCode) && { exitCode }), untrusted: String(untrusted || '').slice(0, 4096) });
-    return new Promise((resolve, reject) => {
-      const child = execFile(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true },
-        (error, stdout) => { if (error) reject(error); else { try { resolve(JSON.parse(stdout)); } catch { resolve({ ok: true }); } } });
-      child.stdin?.end(input);
-    });
+    const { stdout } = await runRemote(['incident', reason, chatId, projectId], { input });
+    try { return JSON.parse(stdout); } catch { return { ok: true }; }
   }
   function retryMount(mount) {
     if (mount.closing || mount.timer) return;
@@ -469,8 +510,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         case 'handoff-resend': {
           const {provider,chatId,projectId}=fields;
           if (!PROVIDERS.has(provider) || ![chatId,projectId].every(v=>typeof v === 'string' && ID.test(v))) throw Error('handoff_invalid');
-          const call=invocation([op,provider,chatId,projectId],false);
-          return JSON.parse((await run(SSH,call.args,{env:{...process.env,...call.env},timeout:20000,maxBuffer:4096,windowsHide:true})).stdout);
+          return JSON.parse((await runRemote([op,provider,chatId,projectId])).stdout);
         }
         case 'handoff': return handoff(fields);
         case 'step-handback': {
@@ -478,9 +518,8 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
           if (!/^[0-9a-f-]{36}$/.test(taskId || '') || !/^[\w-]{1,64}$/.test(stepId || '')) throw Error('cli_request_invalid');
           // One retry: a dropped connection (the VPS1 route) is not a refusal. VPS2's own words come back as the error.
           for (let attempt = 1; ; attempt += 1) {
-            const call = invocation(['step-handback', taskId, stepId], false);
             try {
-              return JSON.parse((await run(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true })).stdout);
+              return JSON.parse((await runRemote(['step-handback', taskId, stepId])).stdout);
             } catch (error) {
               const said = String(error.stderr || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).pop() || '';
               if (/^AgentDesk：/.test(said)) throw Error(said.replace(/^AgentDesk：/, ''));
@@ -498,8 +537,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
         case 'incident-resolved': {
           const { chatId, outcome } = fields;
           if (typeof chatId !== 'string' || !ID.test(chatId) || (op === 'incident-resolved' && !['ok', 'failed'].includes(outcome))) throw Error('incident_invalid');
-          const call = invocation([op, chatId, ...(op === 'incident-resolved' ? [outcome] : [])], false);
-          return JSON.parse((await run(SSH, call.args, { env: { ...process.env, ...call.env }, timeout: 20000, maxBuffer: 4096, windowsHide: true })).stdout);
+          return JSON.parse((await runRemote([op, chatId, ...(op === 'incident-resolved' ? [outcome] : [])])).stdout);
         }
         case 'open': return fields.taskId ? openStep(fields) : open(fields);
         case 'input': live(key).term.write(String(fields.data ?? '')); return true;
@@ -545,6 +583,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     closeAll() {
       for (const entry of sessions.values()) { entry.closing = true; clearTimeout(entry.timer); try { entry.term?.kill(); } catch {} }
       for (const mount of [...mounts.values()]) stopMount(mount);
+      setTimeout(() => socketClient?.close(), 200).unref?.();
     },
   };
 }
