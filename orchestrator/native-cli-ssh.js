@@ -583,7 +583,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     closeAll() {
       for (const entry of sessions.values()) { entry.closing = true; clearTimeout(entry.timer); try { entry.term?.kill(); } catch {} }
       for (const mount of [...mounts.values()]) stopMount(mount);
-      setTimeout(() => socketClient?.close(), 200).unref?.();
+      socketClient?.close();
     },
   };
 }

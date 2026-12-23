@@ -96,6 +96,8 @@ function createGateway({ name, devicesFile, start = startCli, keep = KEEP_MS, lo
       if (session && session.who.device !== who.device) { ws.terminate(); return; }
       if (!session && hello.resume === true) { ws.send('{"t":"gone"}', () => ws.close()); return; }
       if (!session) {
+        // AgentDesk on this computer was started again: what its last run left waiting is over.
+        for (const { who: other, link } of [...sessions.values()]) if (other.device === who.device && !link.socket) link.end('replaced');
         session = { who, link: new Link(), timer: null };
         sessions.set(hello.session, session);
         const { link } = session;

@@ -399,6 +399,8 @@ function pcBridge(env = process.env) {
   const capsFile = path.join(folder, 'caps.json');
   try { fs.unlinkSync(capsFile); } catch {}
   const previous = Number(readJson(pidFile, {}).pid);
+  // Recorded before the old one is told to end: ending, it removes the socket only while the record is still its own.
+  writeJson(pidFile, { pid: process.pid, at: new Date().toISOString() });
   if (previous && previous !== process.pid) { try { process.kill(previous, 'SIGTERM'); } catch {} }
   try { fs.unlinkSync(socket); } catch {}
   const net = require('node:net');
@@ -437,7 +439,6 @@ function pcBridge(env = process.env) {
   });
   server.listen(socket, () => {
     fs.chmodSync(socket, 0o600);
-    writeJson(pidFile, { pid: process.pid, at: new Date().toISOString() });
     send({ op: 'ready' });
   });
   // The repair service's way to this computer (0.7.0): a second socket in a folder no CLI sandbox gets (only pc/ is

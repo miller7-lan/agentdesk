@@ -167,6 +167,32 @@ test('ws: the backup is used when the direct way fails, and direct is tried firs
   child.kill();
 });
 
+test('ws: a direct way that never answers is given up early for the backup', async (t) => {
+  const { gateway, keyFile } = await setup(t, { start: node('process.stdin.pipe(process.stdout)') });
+  const silent = net.createServer((s) => s.on('error', () => {})); await new Promise((r) => silent.listen(0, '127.0.0.1', r));
+  const client = createWsClient({ config: { name: NAME, port: 8443, host: '10.0.0.1', backup: { host: '10.0.0.2', port: 28444 } }, keyFile, retry: [0, 20, 40], firstTry: 200,
+    dial: ({ host }) => net.connect(host === '10.0.0.2' ? gateway.server.address().port : silent.address().port, '127.0.0.1') });
+  t.after(() => { client.close(); silent.close(); });
+  const at = Date.now();
+  assert.equal((await client.run(['a'], { input: '1' })).stdout, '1');
+  assert.equal(client.state.route, 'backup'); assert.ok(Date.now() - at < 5000);
+});
+
+test('ws: quitting ends the session at once; a new start replaces one left waiting', async (t) => {
+  const { client, gateway, line, keyFile } = await setup(t, { start: node('process.stdin.pipe(process.stdout)') });
+  assert.equal((await client.run(['a'], { input: '1' })).stdout, '1');
+  assert.equal(gateway.sessions.size, 1);
+  client.close(); await until(() => gateway.sessions.size === 0);
+  const lost = createWsClient({ config: { name: NAME, port: 8443 }, keyFile, retry: [0, 100_000], dial: () => net.connect(line.port, '127.0.0.1') });
+  const child = lost.channel(['b']); child.stdout.resume(); await until(() => gateway.sessions.size === 1 && [...gateway.sessions.values()][0].link.channels.size === 1);
+  const [old] = gateway.sessions.values();
+  line.cut(); await until(() => !old.link.socket);
+  const again = createWsClient({ config: { name: NAME, port: 8443 }, keyFile, dial: () => net.connect(line.port, '127.0.0.1') });
+  assert.equal((await again.run(['c'], { input: '2' })).stdout, '2');
+  assert.equal(old.link.ended, true);
+  lost.close(); again.close();
+});
+
 test('ws: frames out of order, repeated or unexpected', () => {
   const socket = Object.assign(new EventEmitter(), { sent: [], send(d) { this.sent.push(d); }, terminate() { this.dead = true; }, close() {} });
   const link = new Link(); const opened = []; const seen = [];

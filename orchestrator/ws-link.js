@@ -6,7 +6,7 @@
 const { EventEmitter } = require('node:events');
 const crypto = require('node:crypto');
 
-const T = { OPEN: 1, DATA: 2, RESIZE: 3, EOF: 4, EXIT: 5, CLOSE: 6, WINDOW: 7, ACK: 16, PING: 17, PONG: 18 };
+const T = { OPEN: 1, DATA: 2, RESIZE: 3, EOF: 4, EXIT: 5, CLOSE: 6, WINDOW: 7, ACK: 16, PING: 17, PONG: 18, BYE: 19 };
 const HEADER = 9;
 const CHUNK = 16 * 1024;
 const WINDOW = 1024 * 1024;          // bytes one channel stream may have on the way without being read
@@ -173,6 +173,7 @@ class Link extends EventEmitter {
     const seq = data.readUInt32BE(1);
     if (type === T.PING) { this.raw(frame(T.PONG, 0, 0)); return; }
     if (type === T.PONG) return;
+    if (type === T.BYE) { this.end('bye'); return; }
     if (type === T.ACK) { this.confirm(seq); return; }
     if (seq <= this.received) { this.owe(0, true); return; }     // sent again after a drop, already handled
     if (seq !== this.received + 1) throw new Error('gap');
@@ -210,6 +211,7 @@ class Link extends EventEmitter {
     if (this.ended) return;
     this.ended = true;
     const socket = this.socket;
+    if (this.initiator) this.raw(frame(T.BYE, 0, 0));   // nothing to wait for on the other side
     this.detach();
     try { socket?.close(); } catch {}
     this.unacked = []; this.unackedBytes = 0;

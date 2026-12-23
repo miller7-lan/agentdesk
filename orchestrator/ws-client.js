@@ -22,7 +22,7 @@ function checkConfig(ws) {
 }
 
 // config: { name: certificate name, port, host?: address to dial, backup?: { host, port } }
-function createWsClient({ config, keyFile, onState = () => {}, connectTimeout = 15_000, idle = IDLE_MS, ca, dial = tls.connect, retry = RETRY }) {
+function createWsClient({ config, keyFile, onState = () => {}, connectTimeout = 15_000, firstTry = 5000, idle = IDLE_MS, ca, dial = tls.connect, retry = RETRY }) {
   const routes = checkConfig(config);
   let link = null;
   let session = null;
@@ -52,7 +52,8 @@ function createWsClient({ config, keyFile, onState = () => {}, connectTimeout = 
     clearTimeout(timer); clearTimeout(idleTimer); timer = null;
     link = null;
     const old = socket; socket = null;
-    try { old?.terminate(); } catch {}
+    // An open socket is closed by the link, after its goodbye.
+    try { if (old?.readyState !== WebSocket.CLOSING) old?.terminate(); } catch {}
     setState({ online: false, route: null });
   }
   function schedule() {
@@ -68,7 +69,8 @@ function createWsClient({ config, keyFile, onState = () => {}, connectTimeout = 
     const ws = new WebSocket(`wss://${config.name}:${config.port || 443}/link`, { perMessageDeflate: false, maxPayload: MAX_PAYLOAD, followRedirects: false,
       createConnection: () => dial({ host: route.host, port: route.port, servername: config.name, ALPNProtocols: ['http/1.1'], rejectUnauthorized: true, ...(ca && { ca }) }) });
     socket = ws;
-    const limit = setTimeout(() => ws.terminate(), connectTimeout);
+    // A blocked way often just stays silent: with a backup, the first try is given up early.
+    const limit = setTimeout(() => ws.terminate(), routes.length > 1 && turn === 1 ? Math.min(firstTry, connectTimeout) : connectTimeout);
     const failed = () => { clearTimeout(limit); if (socket !== ws) return; socket = null; schedule(); };
     ws.on('error', () => {});
     ws.on('close', failed);
