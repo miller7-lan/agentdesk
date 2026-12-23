@@ -54,6 +54,8 @@ function prepareHome(provider, home, sharedRoot) {
   if (!spec) throw new Error('cli_provider_invalid');
   fs.mkdirSync(home, { recursive: true, mode: 0o700 });
   // No shared login: the device's own home is all there is; the person signs in inside the CLI and it stays here.
+  // Codex refuses to start when CODEX_HOME does not exist.
+  if (provider === 'codex') fs.mkdirSync(path.join(home, '.codex'), { recursive: true, mode: 0o700 });
   if (!sharedRoot) return [];
   const shared = path.join(sharedRoot, spec.shared);
   // Two chats opening a new home at once: one fills it (holding the lock folder), the other waits for it.

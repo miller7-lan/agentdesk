@@ -180,8 +180,9 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       // 255 is ssh's own failure (network, route); anything else is the CLI ending on VPS2.
       if (exitCode === 255) {
         if (!ready) call.route.noteFailure(call.choice.route, classifySshFailure({ stderr: entry.output, code: exitCode, route: call.choice.route }));
-        if (entry.attempt < RETRY.length) {
-          const delay = RETRY[entry.attempt++];
+        // After the short pauses it keeps trying every 30 s for about two hours, unless the server refuses this key.
+        if (entry.attempt < RETRY.length + 240) {
+          const delay = RETRY[Math.min(entry.attempt++, RETRY.length - 1)];
           setState(key, entry, 'reconnecting', { error: entry.output.trim().split('\n').pop()?.slice(0, 200) || null });
           entry.timer = setTimeout(() => { if (!entry.closing) connect(key, entry); }, delay);
           return;
@@ -228,7 +229,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
       changes = (status.stdout + '\n' + diff.stdout).slice(0,8000);
     } catch {}
     const entry = sessions.get(provider + ':' + projectId + ':' + chatId);
-    if (entry) { clearTimeout(entry.timer); entry.attempt = RETRY.length; }
+    if (entry) { clearTimeout(entry.timer); entry.attempt = Infinity; }
     for (let attempt = 0;;attempt++) {
       const call = invocation(['handoff',provider,chatId,to,target,projectId,model,effort],false);
       try {
