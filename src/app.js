@@ -624,6 +624,8 @@
   $$('.ptab').forEach((b) => b.addEventListener('click', () => showPanel(b.dataset.panel)));
   $('#closePanel').addEventListener('click', togglePanel);
   $('#sbPanel').addEventListener('click', togglePanel);
+  // A mouse click on these must not take the focus out of the CLI: the next Enter would press the button again.
+  for (const id of ['#sbPanel', '#closePanel', '#themeToggle']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
   function togglePanel() {
     state.panelOpen = !state.panelOpen;
     store.set('panelOpen', state.panelOpen);
