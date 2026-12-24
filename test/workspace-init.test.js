@@ -119,3 +119,12 @@ test('system folders, the disk root and the home folder are refused as projects'
   assert.equal(refusedRoot('/Users/me/documents', { platform: 'darwin', home: '/Users/me' }), true);
   assert.equal(refusedRoot('/Users/me/Desktop/app', { platform: 'darwin', home: '/Users/me' }), false);
 });
+
+test('no Git on this computer: the folder is used as it is, nothing is written', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'agentdesk-nogit-'));
+  const key = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH');
+  const saved = process.env[key]; process.env[key] = path.join(root, 'nothing-here');
+  t.after(() => { process.env[key] = saved; fs.rmSync(root, { recursive: true, force: true }); });
+  assert.deepEqual(await initializeWorkspace(root), { kind: 'no_git', gitRoot: null });
+  assert.deepEqual(fs.readdirSync(root), []);
+});

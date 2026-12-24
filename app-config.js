@@ -78,6 +78,7 @@ async function initialCommit(root, options = gitOptions()) {
 //   repository   the folder is a repository root: nothing written
 //   subdirectory the folder is inside a repository: the parent repository is used, nothing written
 //   empty        a brand-new empty folder: git init, .gitignore, and a first commit when the identity exists
+//   no_git       this computer has no Git: nothing written, the folder is used as it is
 //   existing     a folder with any entry (even only .DS_Store / Thumbs.db / desktop.ini): git init only
 async function initializeWorkspace(root) {
   const options = gitOptions();
@@ -92,6 +93,7 @@ async function initializeWorkspace(root) {
     if (same) return { kind: 'repository', gitRoot: top };
     return { kind: 'subdirectory', gitRoot: top, subdirectory: path.relative(top, chosen) };
   } catch (error) {
+    if (error.code === 'ENOENT' && /^spawn/.test(error.syscall || '')) return { kind: 'no_git', gitRoot: null };
     if (error.code !== 128 || !/not a git repository/i.test(error.stderr || '')) throw error;
     // A broken repository must not be silently reinitialized.
     try {

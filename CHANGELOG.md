@@ -1,5 +1,10 @@
 # 更新记录
 
+## 0.2.1
+
+- 这台电脑没有安装 Git 时也能添加项目（不初始化仓库）。
+- 可选：`server.json` 里设 `connectOnOpen: true`，打开应用就连接服务器，不用先打开单聊。默认不变。
+
 ## 0.2.0
 
 - 可选的 WebSocket 连接（`server.json` 里 `transport: "wss"`）：不用 SSH，全部走一条 HTTPS 长连接，短断线后从原处继续；可配备用线路，不使用系统代理。默认仍是 SSH。

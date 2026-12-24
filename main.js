@@ -254,7 +254,7 @@ ipcMain.handle('setup:connect', async (event, request = {}) => {
       keyFile, knownHosts: pending, device: String(request.device || '').trim(), publicKey, pty: require('./orchestrator/terminal-sessions').loadPty() });
     progress('register', 'ok');
     const before = readServer();
-    const kept = before?.host === found.host ? { jump: before.jump, transport: before.transport, ws: before.ws } : null;   // 重新登录同一台服务器时保留备用线路
+    const kept = before?.host === found.host ? { jump: before.jump, transport: before.transport, ws: before.ws, connectOnOpen: before.connectOnOpen } : null;   // 重新登录同一台服务器时保留备用线路
     fs.renameSync(pending, knownHostsFile());
     fs.writeFileSync(serverFile(), JSON.stringify({ host: found.host, port: found.port, device, fingerprint: found.fingerprint, ...kept }, null, 2) + '\n', { mode: 0o600 });
     progress('verify', 'run', '验证 SSH 和反向 SSH');
@@ -376,6 +376,8 @@ app.whenReady().then(async () => {
   await loadAppConfig();
   logger.log('application_start', { status: configError ? 'config_error' : 'ok' });
   createWindow();
+  // server.json connectOnOpen: connected from the start, not only once a CLI chat is opened.
+  if (readServer()?.connectOnOpen === true) { try { pcBridgeBackend().start(); } catch {} }
 });
 app.on('window-all-closed', () => app.quit());
 app.on('activate', () => { if (!win) createWindow(); });

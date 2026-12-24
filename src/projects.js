@@ -133,6 +133,7 @@
     if (!init) return;
     const messages = {
       repository: '',
+      no_git: '项目已添加。这台电脑没有安装 Git，所以没有初始化仓库，不影响使用。',
       subdirectory: `所选文件夹在一个 Git 仓库里，将使用父仓库（工作目录：${init.subdirectory}）。`,
       existing: '已在该文件夹执行 git init；现有文件未提交（显示为未跟踪），也没有创建 .gitignore。',
       empty: init.committed ? '已初始化新仓库：创建 .gitignore 并完成首个提交（只含 .gitignore，未添加远程）。'

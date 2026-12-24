@@ -1,7 +1,7 @@
 {
   "name": "agentdesk-lite",
   "productName": "AgentDesk Lite",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "AgentDesk Lite：在你自己的服务器上运行官方 AI CLI（SSH），CLI 通过反向 SSH 在这台电脑的终端里执行命令",
   "main": "main.js",
   "scripts": {
