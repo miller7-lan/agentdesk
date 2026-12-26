@@ -36,6 +36,21 @@ contextBridge.exposeInMainWorld('desk', {
     onChanged: on('projects:changed'),
   },
   remote: { config: () => ipcRenderer.invoke('remote:config') },
+  // 更新：检查、下载、安装都由主进程决定（updates.js、update-gate.js）。
+  updates: {
+    state: () => ipcRenderer.invoke('updates:state'),
+    check: () => ipcRenderer.invoke('updates:check'),
+    download: () => ipcRenderer.invoke('updates:download'),
+    retry: () => ipcRenderer.invoke('updates:retry'),
+    later: () => ipcRenderer.invoke('updates:later'),
+    install: () => ipcRenderer.invoke('updates:install'),
+    watch: () => ipcRenderer.invoke('updates:watch'),
+    reveal: () => ipcRenderer.invoke('updates:reveal'),
+    setAutoDownload: (value) => ipcRenderer.invoke('updates:autoDownload', value === true),
+    online: () => ipcRenderer.invoke('updates:online'),
+    changelog: () => ipcRenderer.invoke('updates:changelog'),
+    onState: on('updates:state'),
+  },
   // 首次登录：读指纹 → 用密码或密钥登录一次开通本机钥匙 → 验证 SSH 和反向 SSH（lite-setup.js）。
   setup: {
     defaults: () => ipcRenderer.invoke('setup:defaults'),

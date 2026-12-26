@@ -496,6 +496,8 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
   return {
     publicKey,
     bridgeProcess,
+    // A plain read-only request (update-source.js); null while no server is set up.
+    requestProcess: (words) => loadConfig().host ? openProcess(words) : null,
     groupPut,
     groupGet,
     groupVerify,

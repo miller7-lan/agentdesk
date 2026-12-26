@@ -720,6 +720,8 @@ async function main() {
   const original = String(process.env.SSH_ORIGINAL_COMMAND || '');
   if (original.startsWith('mount ')) { await mountCommand(original); return; }
   if (original === 'pcbridge') { pcBridge(); return; }
+  // New versions of the app itself, when this server keeps a copy (client-release.js).
+  if (/^client-update(?:-file)? /.test(original)) { await require('./client-release').serve(original, { root: path.join(STATE, 'lite-updates') }); return; }
   if (original.startsWith('incident ')) { await incident(original); return; }
   if (/^incident-(status|resolved) /.test(original)) { incidentStatus(original); return; }
   if (original.startsWith('upload ')) { upload(original); return; }

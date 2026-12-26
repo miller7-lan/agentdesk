@@ -200,12 +200,18 @@
     status.textContent = line;
     A.toast(`正在删除「${removingName}」：${line}`, step !== steps);
   });
+  // Lite: only the entry in this app goes. Adding the folder again makes a new project, so its chats do not come back.
+  function removeText(project) {
+    const chats = D.sessions.filter((item) => item.surface === 'cli' && item.project === project.id).length;
+    return `删除项目「${project.name}」？\n\n电脑上的文件夹和文件不会被删除。` +
+      (chats ? `\n它下面的 ${chats} 个单聊会从列表里消失，重新添加这个文件夹也不会自动回来。` : '');
+  }
   async function removeProjectOnce(id) {
     if (groupOnly(id) && !snapshot?.projects.some(item => item.id === id)) return removeGroupProject(id);
     const project = snapshot?.projects.find(item => item.id === id);
     if (!project) return;
     removingName = project.name;
-    if (window.desk?.lite && !window.confirm(`从列表移除「${project.name}」？本机文件夹不会被删除。`)) return;
+    if (window.desk?.lite && !window.confirm(removeText(project))) return;
     status.textContent = '正在核对删除范围（确认前不会删除任何东西）…';
     // The slot (e.g. mac-5) is emptied on VPS2 only when no other project here uses it.
     const releaseWorkspace = Boolean(project.orchestratorWorkspace) &&
@@ -221,7 +227,7 @@
     window.__group?.removeProject?.(id);
     apply(result);
     if (dialog.open) dialog.close();
-    A.toast('已移除项目（本机文件夹和服务器上的对话都还在）。');
+    A.toast('已删除项目，电脑上的文件夹没有动。');
   }
   $('#workspaceRemove').addEventListener('click', () => removeProject(editing));
 

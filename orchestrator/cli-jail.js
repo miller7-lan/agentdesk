@@ -26,7 +26,7 @@ const LOCAL_PROGRAMS = ['/usr/local/bin/grok', '/usr/local/bin/agy'];
 const ETC = ['ssl', 'ca-certificates', 'ca-certificates.conf', 'alternatives', 'ld.so.cache', 'ld.so.conf', 'ld.so.conf.d',
   'nsswitch.conf', 'localtime', 'timezone', 'mime.types', 'protocols', 'services', 'gai.conf', 'host.conf', 'os-release',
   'lsb-release', 'debian_version', 'bash.bashrc', 'inputrc', 'terminfo', 'python3', 'python3.12', 'vim', 'gitattributes',
-  'magic', 'magic.mime', 'environment'];
+  'magic', 'magic.mime', 'environment', 'libreoffice', 'fonts'];
 const NET_HELPER = path.join(__dirname, 'cli-net.py');
 const HOSTNAME = 'vps2';
 

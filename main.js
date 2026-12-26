@@ -1,5 +1,5 @@
 // AgentDesk Lite：只保留核心——经 SSH 在服务器上运行官方 CLI（原生 CLI 单聊），以及 CLI 经反向通道（pcbridge）
-// 在这台电脑的共用终端里执行命令。没有群聊、主控 Bridge、微信、修复助手和自动更新，也不内置任何服务器配置：
+// 在这台电脑的共用终端里执行命令。没有群聊、主控 Bridge、微信和修复助手，也不内置任何服务器配置：
 // 首次打开时由使用者在「连接服务器」里填地址并登录一次（lite-setup.js），结果存在 userData/server.json。
 const { app, BrowserWindow, ipcMain, nativeTheme, dialog, shell, session } = require('electron');
 const path = require('node:path');
@@ -127,6 +127,9 @@ const loadConfig = () => {
 // ---------- SSH：服务器上的官方 CLI ----------
 // `ssh -tt agentdesk@<host> cli <provider> <chat> <project> …`；这台电脑的项目文件夹经 SFTP 挂到服务器
 // （orchestrator/native-cli-ssh.js；服务器端：orchestrator/agentdesk-cli.js）。
+const { createUpdateGate, countProbe } = require('./update-gate');
+const updateGate = createUpdateGate();
+const UPDATE_LOCKED = '正在安装更新，暂不能开始新的任务。';
 let nativeCli = null;
 function nativeCliBackend() {
   nativeCli ||= require('./orchestrator/native-cli-ssh').createNativeCli({
@@ -161,6 +164,7 @@ const TERMINAL_OPS = new Set(['capabilities', 'list', 'read', 'open', 'input', '
 ipcMain.handle('terminal:call', async (event, agent, threadId, op, fields = {}) => {
   if (!fromMainWindow(event) || typeof agent !== 'string' || typeof threadId !== 'string' || !threadId.startsWith('cli:') ||
       !TERMINAL_OPS.has(op) || !fields || typeof fields !== 'object' || Array.isArray(fields)) return { ok: false, error: 'invalid_request' };
+  if (updateGate.locked && ['open', 'input'].includes(op)) return { ok: false, error: UPDATE_LOCKED };
   try { return { ok: true, value: await pcBridgeBackend().call(agent, threadId, op, fields) }; }
   catch (error) { return { ok: false, error: error.message }; }
 });
@@ -170,6 +174,7 @@ ipcMain.handle('tui:call', async (event, op, fields = {}) => {
   if (!fromMainWindow(event) || !TUI_OPS.has(op) || !fields || typeof fields !== 'object' || Array.isArray(fields)) {
     return { ok: false, error: 'invalid_request' };
   }
+  if (updateGate.locked && ['open', 'input', 'upload'].includes(op)) return { ok: false, error: UPDATE_LOCKED };
   try {
     const value = await nativeCliBackend().call(op, fields);
     if (op === 'open') pcBridgeBackend().start();
@@ -367,8 +372,59 @@ ipcMain.handle('appearance:set', (_e, settings = {}) => {
   return { theme, skin };
 });
 
+// ---------- 更新（和完整版同样的流程；updates.js、update-source.js）----------
+// 新版本先问已连接的服务器，那里没有再问 GitHub Releases。不开本机端口，不用系统代理；安装总要人点一下。
+let updates = null;
+function startUpdates() {
+  const { spawn } = require('node:child_process');
+  const portable = process.platform === 'win32' && Boolean(process.env.PORTABLE_EXECUTABLE_FILE);
+  const platform = mac ? 'mac-' + process.arch : process.platform === 'win32' && process.arch === 'x64' ? (portable ? 'win-portable' : 'win-setup') : null;
+  const stateFile = path.join(app.getPath('userData'), 'update-state.json');
+  updateGate.register('CLI 单聊', countProbe(() => nativeCli ? nativeCli.activeCount() : 0, 'CLI 单聊正在执行（30 秒内仍有输出）'));
+  updates = require('./updates').createUpdateManager({
+    app, logger, gate: updateGate, manualInstall: portable, settings: appConfig.value.update || {},
+    source: platform && require('./update-source').createUpdateSource({ platform, cacheDir: path.join(app.getPath('userData'), 'update-cache'),
+      openRemote: (words) => readServer() ? nativeCliBackend().requestProcess(words) : null }),
+    stateStore: { read: () => JSON.parse(fs.readFileSync(stateFile, 'utf8')), write: (value) => fs.writeFileSync(stateFile, JSON.stringify(value) + '\n', { mode: 0o600 }) },
+    reveal: (file) => shell.showItemInFolder(file),
+    runInstaller: mac
+      ? require('./mac-self-update').createMacReplace({ app, logDir: path.join(app.getPath('userData'), 'logs') })
+      // The NSIS installer waits for this program to end, replaces it and opens the new one.
+      : (file) => new Promise((resolve, reject) => {
+        const child = spawn(file, ['--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+        child.once('error', reject);
+        child.once('spawn', () => { child.unref(); resolve(); });
+      }),
+    onState: (state) => toUi('updates:state', state),
+  });
+  updates.verifyPreviousInstall();
+  updates.start();
+  require('electron').powerMonitor.on('resume', () => updates.networkRestored());
+}
+const updateCall = (name, run) => ipcMain.handle('updates:' + name, (event, value) => fromMainWindow(event) && updates ? run(value) : { status: 'disabled' });
+updateCall('state', () => updates.state);
+updateCall('check', () => updates.check());
+updateCall('download', () => updates.download());
+updateCall('retry', () => updates.retry());
+updateCall('later', () => updates.later());
+updateCall('install', () => updates.install());
+updateCall('watch', () => updates.watchUntilIdle());
+updateCall('reveal', () => updates.revealDownload());
+updateCall('online', () => { updates.networkRestored(); return true; });
+updateCall('autoDownload', async (value) => {
+  const result = updates.setAutoDownload(value === true);
+  await appConfig.mutate((draft) => { draft.update = { ...draft.update, autoDownload: result.autoDownload }; }).catch(() => {});
+  return result;
+});
+// 打包在应用里的 CHANGELOG.md 中本版的一节。
+updateCall('changelog', () => {
+  const version = app.getVersion();
+  try { return { version, notes: require('./scripts/changelog-notes').changelogNotes(fs.readFileSync(path.join(__dirname, 'CHANGELOG.md'), 'utf8'), version) }; }
+  catch { return { version, notes: null }; }
+});
+
 // 退出即断开：服务器上的 CLI 随连接结束，下次连上从同一段对话继续。
-app.on('before-quit', () => { try { nativeCli?.closeAll(); } catch {} try { pcBridge?.stop(); } catch {} });
+app.on('before-quit', () => { try { updates?.stop(); } catch {} try { nativeCli?.closeAll(); } catch {} try { pcBridge?.stop(); } catch {} });
 
 app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => callback(permission === 'clipboard-sanitized-write'));
@@ -376,6 +432,7 @@ app.whenReady().then(async () => {
   await loadAppConfig();
   logger.log('application_start', { status: configError ? 'config_error' : 'ok' });
   createWindow();
+  if (!process.env.AGENTDESK_SHOT) startUpdates();
   // server.json connectOnOpen: connected from the start, not only once a CLI chat is opened.
   if (readServer()?.connectOnOpen === true) { try { pcBridgeBackend().start(); } catch {} }
 });

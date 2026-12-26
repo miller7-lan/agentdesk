@@ -266,6 +266,33 @@
       </div>
     </form>
   </dialog>
+  <dialog id="updatesDialog" class="orchestrator-dialog" aria-labelledby="updatesTitle">
+    <form method="dialog" class="orchestrator-heading">
+      <h2 id="updatesTitle">更新</h2>
+      <button type="submit" class="orchestrator-close" aria-label="关闭">×</button>
+    </form>
+    <p id="updatesTitleStatus" role="status" aria-live="polite"></p>
+    <ul id="updatesLines" class="updates-lines"></ul>
+    <section id="updatesNotesBox" class="updates-notes-box" hidden>
+      <h3 id="updatesNotesTitle"></h3>
+      <ul id="updatesNotes" class="updates-notes"></ul>
+    </section>
+    <progress id="updatesProgress" class="updates-progress" max="100" value="0" hidden></progress>
+    <p id="updatesProgressText" class="updates-muted"></p>
+    <p id="updatesNotice"></p>
+    <ul id="updatesReasons" class="updates-reasons"></ul>
+    <p id="updatesError" class="updates-error" role="alert"></p>
+    <label class="updates-auto"><input type="checkbox" id="updatesAutoDownload" /> 自动下载更新（下载后仍需你确认才安装）</label>
+    <div class="task-actions">
+      <button type="button" class="btn" id="updatesCheckNow">检查更新</button>
+      <button type="button" class="btn" id="updatesDownload">立即下载</button>
+      <button type="button" class="btn" id="updatesRetry">重试</button>
+      <button type="button" class="btn" id="updatesLater">稍后更新</button>
+      <button type="button" class="btn" id="updatesWatch" hidden>任务结束后提醒我</button>
+      <button type="button" class="btn" id="updatesReveal" hidden>打开下载位置</button>
+      <button type="button" class="btn primary" id="updatesInstall">重启并更新</button>
+    </div>
+  </dialog>
   <div class="toast" id="toast" role="status"></div>
   <script src="data.js"></script>
   <script src="vendor/agent-hud/artwork.js"></script>
@@ -285,5 +312,6 @@
   <script src="projects.js"></script>
   <script src="lite-sidebar.js"></script>
   <script src="setup-ui.js"></script>
+  <script src="updates-ui.js"></script>
 </body>
 </html>

@@ -69,7 +69,7 @@
       <button type="button" class="chip" data-cli-tool="upload" title="上传文件给 CLI（也可以直接拖进来或粘贴图片）"><svg viewBox="0 0 24 24"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg>附件</button>
       <button type="button" class="chip" data-cli-tool="terminal" title="你电脑上的共用终端：CLI 用 pc 命令在这里执行，你可以随时输入、中断、接管"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>终端</button>
       <button type="button" class="chip" data-cli-tool="model" title="在 CLI 里打开 /model（会先清空当前输入的那一行）"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>模型</button>
-      <button type="button" class="chip" data-cli-tool="quota" title="额度与分工（每 1 分钟刷新）"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8h-8z"/></svg>额度</button>
+      <button type="button" class="chip" data-cli-tool="quota" title="在 CLI 里打开它自己的额度页（会先清空当前输入的那一行）"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8h-8z"/></svg>额度</button>
       <button type="button" class="chip" data-cli-tool="help" title="原生 CLI 帮助：按键、命令、断线、开通"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>帮助</button>
     </footer>
     <input type="file" id="nativeCliFile" multiple hidden>`;
@@ -644,24 +644,25 @@
     catch (error) { A.toast('没能复制公钥：' + explain(error)); }
   });
   $('#nativeCliHelp').addEventListener('click', () => window.AgentDeskNativeCliHelp?.open());
+  const USAGE_COMMANDS = { codex: '/status' };      // the others: /usage
   $('#nativeCliTools').addEventListener('click', (event) => {
     const tool = event.target.closest('[data-cli-tool]')?.dataset.cliTool;
     if (tool === 'upload') $('#nativeCliFile').click();
     else if (tool === 'help') window.AgentDeskNativeCliHelp?.open();
-    else if (tool === 'quota') window.__quotaView?.open();
     else if (tool === 'terminal') window.AgentDeskTerminal?.show(true);
-    else if (tool === 'model') {
+    else if (tool === 'model' || tool === 'quota') {
+      const command = tool === 'model' ? '/model' : USAGE_COMMANDS[current?.provider] || '/usage';
       if (current?.state !== 'ready') { A.toast('CLI 还没连上'); return; }
       // All three go to the CLI the button was pressed in, even if another chat is opened meanwhile.
       const key = current.key;
       const typed = (async () => {
         await sendTo(key, '\x15');                     // Ctrl+U: the line being typed goes first
         await new Promise((resolve) => setTimeout(resolve, 60));
-        await sendTo(key, '/model');
+        await sendTo(key, command);
         await new Promise((resolve) => setTimeout(resolve, 200));
         await sendTo(key, '\r');
       })();
-      typed.catch((error) => A.toast('没能打开 /model：' + explain(error)));
+      typed.catch((error) => A.toast(`没能打开 ${command}：` + explain(error)));
       term?.focus();
     }
   });
@@ -726,7 +727,7 @@
     const quota = await window.__quotaView?.latest?.();
     if (!dialog.open) return;
     const used = p => quota?.quotas?.find(q => q.provider === p)?.used;
-    const remainLabel = u => Number.isFinite(u) ? ' · 剩余 ' + Math.max(0, Math.round((100 - u) * 10) / 10) + '%' : ' · 额度未知';
+    const remainLabel = u => Number.isFinite(u) ? ' · 剩余 ' + Math.max(0, Math.round((100 - u) * 10) / 10) + '%' : '';
     const roles = Object.keys(CLI_NAMES).filter(p => p !== conv.provider).sort((a,b) => (used(a) ?? 101) - (used(b) ?? 101));
     for (const p of roles) to.add(new Option(CLI_NAMES[p] + remainLabel(used(p)),p));
     function syncWarning() {

@@ -57,10 +57,10 @@
     theme: store.get('theme', 'light'),
     active: LIVE ? 'L1' : 's1',
     previousConversation: null,
-    panel: 'diff',
+    panel: window.desk?.lite ? 'terminal' : 'diff',
     group: null,
     groupPanel: 'lanes',
-    directPanel: 'diff',
+    directPanel: window.desk?.lite ? 'terminal' : 'diff',
     panelOpen: store.get('panelOpen', true),
     collapsed: new Set(store.get('collapsed', LIVE ? ['p1', 'p2', 'p3'] : [])),
     attachments: [],
@@ -637,7 +637,7 @@
   function renderPanel() {
     panelSession = state.group || state.active;
     $('#panel').dataset.view = state.panel || '';
-    $('#panelTitle').textContent = state.group ? '群聊详情' : '检查工作区';
+    $('#panelTitle').textContent = state.group ? '群聊详情' : window.desk?.lite ? '共用终端' : '检查工作区';
     $$('[data-group-panel]').forEach((tab) => { tab.hidden = !state.group || tab.hasAttribute('data-retired'); });
     $$('[data-direct-panel]').forEach((tab) => { tab.hidden = Boolean(state.group); });   // in a group they live under 任务
     const shownTab = state.group && ['graph', 'diff', 'terminal'].includes(state.panel) ? 'tasks' : state.panel;
@@ -780,7 +780,7 @@
     }
     else if (k === 'j') { e.preventDefault(); togglePanel(); }
     else if (k === 'n') { e.preventDefault(); newDirect(undefined, sess(state.active)?.agent || 'codex'); }
-    else if (k === 'k') { e.preventDefault(); focusSearch(); }
+    else if (k === 'k' && window.AgentDeskLancer) { e.preventDefault(); focusSearch(); }
     else if (e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
   });
 

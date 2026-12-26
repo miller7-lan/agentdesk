@@ -8,8 +8,8 @@
   const commands = [
     ['Claude Code', '/help 全部命令 · /model 换模型 · /usage 看额度 · /resume 打开以前的对话 · /clear 新对话 · /compact 压缩上下文'],
     ['Codex', '/status 看额度和设置 · /model 换模型 · /resume 打开以前的对话 · /new 新对话 · /approvals 批准方式'],
-    ['Grok Build', '/help 全部命令 · /model 换模型 · Shift+Tab 切换模式 · Ctrl+x 快捷键列表'],
-    ['Antigravity', '/help 全部命令 · /model 换模型 · Shift+Tab 切换模式'],
+    ['Grok Build', '/help 全部命令 · /model 换模型 · /usage 看额度 · Shift+Tab 切换模式 · Ctrl+x 快捷键列表'],
+    ['Antigravity', '/help 全部命令 · /model 换模型 · /usage 看额度 · Shift+Tab 切换模式'],
   ];
   const html = `
     <header class="qv-head"><h2>原生 CLI 帮助</h2><button type="button" class="qv-close" data-help-close aria-label="关闭">×</button></header>
@@ -38,14 +38,14 @@
       <section><h3>模式与批准</h3>
         <p>全部用 CLI 自己的方式：Claude Code 和 Grok 按 <kbd>Shift+Tab</kbd> 切换模式（含只读的计划模式），Codex 用 <code>/approvals</code>，Antigravity 按 <kbd>Shift+Tab</kbd>。每个操作要不要批准，由 CLI 在界面里问你。</p></section>
       <section><h3>底部工具栏</h3>
-        <p>「附件」上传文件；「模型」先清空你正在输入的那一行，再替你在 CLI 里打开 <code>/model</code>；「额度」打开额度与分工；「帮助」打开本页。</p></section>
+        <p>「附件」上传文件；「模型」先清空你正在输入的那一行，再替你在 CLI 里打开 <code>/model</code>；「额度」同样会打开这个 CLI 自己的额度页（Codex 是 <code>/status</code>，其他是 <code>/usage</code>）；「帮助」打开本页。</p></section>
       <section><h3>按键（${mac ? 'Mac' : 'Windows'}）</h3>
         <table>${keys.map(([key, text]) => `<tr><td><kbd>${key}</kbd></td><td>${text}</td></tr>`).join('')}</table>
         <p>在 CLI 里按的组合键只发给 CLI，不会触发 AgentDesk 自己的快捷键（Ctrl+Tab 切换对话除外）。</p></section>
       <section><h3>常用命令</h3>
         <table>${commands.map(([name, text]) => `<tr><td>${name}</td><td>${text}</td></tr>`).join('')}</table></section>
       <section><h3>额度</h3>
-        <p>「额度与分工」每 1 分钟自动刷新一次，读的是各 CLI 的 <code>/usage</code>、<code>/status</code> 同一份数据；点「刷新」立即读取。</p></section>
+        <p>点底部的「额度」查看，显示的是官方 CLI 自己的数据。</p></section>
       <section><h3>开通一台新电脑</h3>
         <p>第一次打开 AgentDesk Lite 时会弹出「连接服务器」：用服务器的 root（或有 sudo 的账号）登录一次，就会自动开通这台电脑。以后要换服务器或重新开通，点侧栏顶部的服务器名。</p>
         <p>管理员也可以在服务器上手动管理：<code>node /opt/agentdesk-orchestrator/agentdesk-cli-keys.js list</code> 查看，<code>remove &lt;设备名&gt;</code> 停用。</p></section>

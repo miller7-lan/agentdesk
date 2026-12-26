@@ -14,6 +14,10 @@
 .lite-project-name:hover, .lite-chat:hover { background: var(--hover); }
 .lite-caret { display: inline-block; width: 14px; color: var(--muted); }
 .lite-new { width: 30px; height: 26px; border-radius: 7px; border: 1px solid var(--border); background: transparent; color: var(--text); cursor: pointer; text-align: center; }
+.lite-more { flex: none; width: 24px; height: 26px; border-radius: 7px; color: var(--muted); opacity: 0; }
+.lite-project-row:hover .lite-more, .lite-more:focus-visible { opacity: 1; }
+.lite-more:hover { background: var(--hover); color: var(--text); }
+.lite-chat .rename-input { margin: 3px 6px; }
 .lite-chats { padding-left: 14px; display: grid; gap: 1px; }
 .lite-chat { display: flex; align-items: center; border-radius: 7px; }
 .lite-chat.active { background: var(--active, var(--hover)); }
@@ -28,7 +32,7 @@
 .lite-side .side-footer { border-top: 1px solid var(--border); }
 /* Full-app parts that have no use without the group chat / orchestrator. */
 #sbGroupRoute, #sbGroupMembers, #sbQuota, #sbQuotaOpen, #sbResources, #sbDesktop, #sbReconnect, #sbPet, #sbConn, #sbTokens,
-#diagnosticsOpen, #updatesOpen, #sbOrchestrator, #newGroupProject { display: none !important; }
+#diagnosticsOpen, .panel-tabs, .sb-item:has(> #sbBranch), #sbOrchestrator, #newGroupProject { display: none !important; }
 .lite-server { text-align: left; padding: 0; background: none; border: 0; cursor: pointer; }
 .lite-server:hover { text-decoration: underline; }
 /* 连接服务器 */
@@ -55,3 +59,11 @@
 .lite-setup label input:not([type="radio"]) { width: 100%; box-sizing: border-box; color: var(--text); }
 .lite-setup-auth label { display: inline-flex; align-items: center; gap: 5px; }
 .lite-setup .task-actions { justify-content: flex-end; }
+/* The menus lie over the sidebar's text: no see-through background. */
+.ctx-menu { background: #fff; }
+:root[data-theme="dark"] .ctx-menu { background: #1b1e23; }
+/* 新版本提示 */
+.lite-update { margin: 0 10px 6px; padding: 7px 10px; border-radius: 8px; text-align: left; font-size: 12px; line-height: 1.4; cursor: pointer;
+  color: var(--text); border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.lite-update:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.lite-update[hidden] { display: none; }

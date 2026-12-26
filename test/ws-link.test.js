@@ -67,6 +67,25 @@ test('ws: a command, its output streams, input and exit code', async (t) => {
   assert.deepEqual(started[0], [{ words: ['stop', 'claude', 'C1'] }, 'pc1']);
 });
 
+test('ws: a new version of the app comes over the same connection, also when the line is cut', async (t) => {
+  const { client, line, dir, started } = await setup(t, { rate: 8e6, start: ({ words }) => spawn(process.execPath, ['-e',
+    'require(process.argv[1]).serve(process.argv[2], { root: process.argv[3] }).catch(() => { process.exitCode = 1; })',
+    require.resolve('../orchestrator/client-release'), words.join(' '), path.join(dir, 'copy')], { stdio: ['pipe', 'pipe', 'pipe', 'pipe'] }) });
+  const data = crypto.randomBytes(4 * 1024 * 1024);
+  const file = { name: 'AgentDesk-Lite-9.0.0-setup.exe', size: data.length, sha256: crypto.createHash('sha256').update(data).digest('hex') };
+  fs.mkdirSync(path.join(dir, 'copy'));
+  fs.writeFileSync(path.join(dir, 'copy', file.name), data);
+  fs.writeFileSync(path.join(dir, 'copy', 'latest.json'), JSON.stringify({ version: '9.0.0', notes: '- x', files: { 'win-setup': file } }));
+  const source = require('../update-source').createUpdateSource({ platform: 'win-setup', cacheDir: path.join(dir, 'cache'),
+    openRemote: (words) => client.channel(words), get: () => assert.fail('asked GitHub') });
+  const release = await source.latest();
+  let cuts = 0;
+  const got = await source.download(release, { onProgress: ({ transferred }) => { if (transferred > (cuts + 1) * 1e6 && cuts < 2) { cuts += 1; line.cut(); } } });
+  assert.deepEqual(fs.readFileSync(got), data);
+  assert.equal(cuts, 2);
+  assert.equal(started.length, 2);
+});
+
 test('ws: cut again and again, every byte arrives once and in order and nothing is started twice', async (t) => {
   const { client, line, started, states } = await setup(t, { start: node('process.stdin.pipe(process.stdout)') });
   const child = client.channel(['mount', 'computer', 'write']);
