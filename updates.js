@@ -7,6 +7,7 @@ const { compareVersions } = require('./orchestrator/client-release');
 
 const FIRST_CHECK = 30_000;
 const DAY = 24 * 60 * 60_000;
+const TICK = 30 * 60_000;           // a failed check or download is tried again this soon, not a day later
 const NETWORK_RECHECK_GAP = 10 * 60_000;
 const GATE_WATCH = 30_000;
 
@@ -36,6 +37,7 @@ function createUpdateManager({ app, source, gate, settings = {}, manualInstall =
   let cancel = null;
   let installing = false;
   let lastCheckAt = 0;
+  let checkFailed = false;
   let timer = null;
   let watchTimer = null;
   let stopped = false;
@@ -59,8 +61,10 @@ function createUpdateManager({ app, source, gate, settings = {}, manualInstall =
       lastCheckAt = now();
       try {
         const found = await source.latest();
+        checkFailed = false;
         if (!found || compareVersions(found.version, app.getVersion()) <= 0) {
           release = null; file = null;
+          try { source.clear(); } catch {}                 // e.g. this version was installed by hand meanwhile
           audit('update_check', { status: 'current' });
           return set('current');
         }
@@ -73,8 +77,9 @@ function createUpdateManager({ app, source, gate, settings = {}, manualInstall =
         return result;
       } catch (error) {
         const checkError = errorCategory(error);
+        checkFailed = true;
         audit('update_check', { status: 'failed', error: checkError });
-        return set(file ? 'ready' : release ? 'available' : 'idle', { checkError });
+        return set(file ? 'ready' : release ? 'available' : 'idle', { checkError, ...(previous.deferred && { deferred: true }) });
       }
     })().finally(() => { checking = null; });
     return checking;
@@ -207,7 +212,10 @@ function createUpdateManager({ app, source, gate, settings = {}, manualInstall =
   }
 
   function schedule(delay) {
-    timer = timers.setTimeout(async () => { await check().catch(() => {}); if (!stopped) schedule(DAY); }, delay);
+    timer = timers.setTimeout(async () => {
+      if (!lastCheckAt || checkFailed || state.status === 'download_failed' || now() - lastCheckAt >= DAY) await check().catch(() => {});
+      if (!stopped) schedule(TICK);
+    }, delay);
     timer.unref?.();
   }
   return {

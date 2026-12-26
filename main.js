@@ -432,7 +432,7 @@ app.whenReady().then(async () => {
   await loadAppConfig();
   logger.log('application_start', { status: configError ? 'config_error' : 'ok' });
   createWindow();
-  if (!process.env.AGENTDESK_SHOT) startUpdates();
+  if (!process.env.AGENTDESK_SHOT) { try { startUpdates(); } catch (error) { logger.log('updates_start', { status: 'failed', code: error.code }); } }
   // server.json connectOnOpen: connected from the start, not only once a CLI chat is opened.
   if (readServer()?.connectOnOpen === true) { try { pcBridgeBackend().start(); } catch {} }
 });

@@ -176,6 +176,34 @@ test('never installed while a CLI works, after being withdrawn, when changed on 
   assert.equal((await portable.updates.install()).error, 'manual_install_required');
 });
 
+test('a failed check or download is tried again within the hour; a good one only the next day', async (t) => {
+  let clock = 1e9; let pending; let asked = 0; let fail = true; let cleared = 0;
+  const timers = { setTimeout: (run, ms) => { pending = [run, ms]; return { unref() {} }; }, clearTimeout() {}, setInterval, clearInterval };
+  const m = manager(t, { version: '0.3.0', timers, now: () => clock, source: { clear: () => { cleared += 1; } }, latest: async () => { asked += 1; if (fail) throw new TypeError('fetch failed'); return release(); } });
+  m.updates.start();
+  const tick = async () => { const [run, ms] = pending; clock += ms; await run(); };
+  await tick(); await tick();
+  assert.equal(asked, 2);
+  fail = false;
+  await tick();
+  assert.equal(m.updates.state.status, 'current');
+  assert.equal(cleared, 1);
+  for (let i = 0; i < 47; i++) await tick();
+  assert.equal(asked, 3);
+  await tick();
+  assert.equal(asked, 4);
+});
+
+test('a version put off stays put off when a check fails', async (t) => {
+  let ask = async () => release();
+  const m = manager(t, { latest: () => ask() });
+  await m.updates.check(); await until(() => m.updates.state.status === 'ready');
+  m.updates.later();
+  ask = async () => { throw new TypeError('fetch failed'); };
+  await m.updates.check();
+  assert.equal(m.updates.state.deferred, true);
+});
+
 test('after the restart it says whether the update took', (t) => {
   for (const [version, status] of [['0.3.0', 'updated'], ['0.2.0', 'install_failed']]) {
     const m = manager(t, { version });

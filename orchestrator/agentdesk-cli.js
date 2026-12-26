@@ -126,7 +126,9 @@ function readFirstLine(file, maxBytes = 2 * 1024 * 1024) {
   }
 }
 
-function findNewSession(provider, { home, cwd, since }) {
+// taken: conversations other chats already have. Two chats opened before either has a message would otherwise both take
+// the first conversation that appears.
+function findNewSession(provider, { home, cwd, since, taken = new Set() }) {
   if (provider === 'codex') {
     const targetCwd = normalizeSandboxCwd(cwd);
     const root = path.join(home, '.codex', 'sessions');   // the device's own home
@@ -139,19 +141,29 @@ function findNewSession(provider, { home, cwd, since }) {
           try {
             if (fs.statSync(full).mtimeMs < since) continue;
             const meta = JSON.parse(readFirstLine(full));
-            if (normalizeSandboxCwd(meta?.payload?.cwd) === targetCwd && typeof meta.payload.id === 'string') return meta.payload.id;
+            if (normalizeSandboxCwd(meta?.payload?.cwd) === targetCwd && typeof meta.payload.id === 'string' && !taken.has(meta.payload.id)) return meta.payload.id;
           } catch {}
         }
       }
     }
   }
   if (provider === 'antigravity') {
+    // agy notes the last conversation of each folder: one noted for another folder is not this chat's.
+    const last = readJson(path.join(home, '.gemini', 'antigravity-cli', 'cache', 'last_conversations.json'), null) || {};
+    const elsewhere = new Set(Object.entries(last).filter(([folder]) => cwd && folder !== cwd).map(([, id]) => id));
     const fresh = antigravityFiles(home).filter((file) => UUID.test(path.basename(file).split('.')[0]))
       .map((file) => ({ id: path.basename(file).split('.')[0], at: (() => { try { return fs.statSync(file).birthtimeMs || fs.statSync(file).mtimeMs; } catch { return 0; } })() }))
-      .filter((item) => item.at >= since).sort((a, b) => b.at - a.at);
+      .filter((item) => item.at >= since && !taken.has(item.id) && !elsewhere.has(item.id)).sort((a, b) => b.at - a.at);
     return fresh[0]?.id || null;
   }
   return null;
+}
+
+// The conversations this device's other chats with the same CLI already have.
+function takenSessions(folder, own) {
+  const provider = path.basename(own).split('-')[0];
+  return new Set(list(folder).filter((file) => file.startsWith(provider + '-') && file.endsWith('.json') && file !== path.basename(own))
+    .map((file) => readJson(path.join(folder, file), null)?.session).filter(Boolean));
 }
 
 const INSIDE_HOME = '/home/agentdesk';
@@ -743,7 +755,7 @@ async function main() {
       const chatRecord = readJson(chatRecordFile, null);
       let session = chatRecord?.session || null;
       if (!session && chatRecord?.cwd) {
-        session = findNewSession(provider, { home: path.join(root,'home',provider), cwd: chatRecord.cwd, since: row.created - 5000 });
+        session = findNewSession(provider, { home: path.join(root,'home',provider), cwd: chatRecord.cwd, since: row.created - 5000, taken: takenSessions(path.dirname(chatRecordFile), chatRecordFile) });
         if (session) { try { writeJson(chatRecordFile, { ...chatRecord, session, at: new Date().toISOString() }); } catch {} }
       }
       if (session && continuity.hasReceipt(continuity.transcript(root,provider,session), row.id)) {
@@ -808,7 +820,7 @@ async function main() {
         if (!record.started) { record.started = true; save(); }
         clearInterval(remember);
       } else if (!record.session) {
-        record.session = findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started - 1000 });
+        record.session = findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started - 1000, taken: takenSessions(path.dirname(recordFile), recordFile) });
         if (record.session) { save(); clearInterval(remember); } else if (++checks > 60) clearInterval(remember);
       } else clearInterval(remember);
     }, 5000);
@@ -823,7 +835,7 @@ async function main() {
       if (!action) return false;
       clearInterval(remember);
       const session = record.session && sessionExists(request.provider, launch.home, record.session)
-        ? record.session : findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started });
+        ? record.session : findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started, taken: takenSessions(path.dirname(recordFile), recordFile) });
       if (session) {
         record.session = session;
         record.started = true;
@@ -857,7 +869,7 @@ async function main() {
       if (launch.handoff.state !== 'acked') {
         let attempts = 0;
         const timer = setInterval(() => {
-          const session = record.session || findNewSession(request.provider,{home:launch.home,cwd:launch.cwd,since:started - 1000});
+          const session = record.session || findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started - 1000, taken: takenSessions(path.dirname(recordFile), recordFile) });
           if (!record.session && session) { record.session = session; save(); }
           const raw = continuity.transcript(root,request.provider,session);
           if (continuity.hasReceipt(raw, launch.handoff.id)) {
@@ -879,7 +891,7 @@ async function main() {
       if (request.provider === 'claude' || request.provider === 'grok') {
         record.started = record.started || !quick || code === 0;
       } else if (!record.session) {
-        record.session = findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started - 1000 });
+        record.session = findNewSession(request.provider, { home: launch.home, cwd: launch.cwd, since: started - 1000, taken: takenSessions(path.dirname(recordFile), recordFile) });
       }
       save();
       fs.rmSync(launch.runtime, { recursive: true, force: true });
@@ -894,4 +906,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { trustCodexFolder, incidentRecord, untrustedText, startupRecovery, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
+module.exports = { trustCodexFolder, incidentRecord, untrustedText, startupRecovery, takenSessions, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
