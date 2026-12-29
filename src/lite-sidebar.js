@@ -10,12 +10,31 @@
   const side = document.createElement('aside');
   side.className = 'lite-side';
   side.setAttribute('aria-label', '项目和单聊');
-  side.innerHTML = `<div class="lite-head"><b>AgentDesk Lite</b><button type="button" class="lite-server" id="liteServer"></button></div>
+  const icon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
+  const FOLDER = icon('<path d="M3 6h6l2 2h10v11H3z"/>');
+  const FOLDER_OPEN = icon('<path d="M3 19V6h6l2 2h8v3M3 19l3-8h16l-3 8z"/>');
+  const key = (name) => window.AgentDeskPlatform?.shortcutLabel(window.desk?.system?.os, name) || '';
+  side.innerHTML = `<div class="lite-head"><b>AgentDesk Lite</b></div>
+    <nav class="lite-nav" aria-label="操作">
+      <button type="button" class="lite-row" id="liteHome">${icon('<path d="M12 4H5v15h15v-7"/><path d="m10 14 1-4 8-7 3 3-8 7z"/>')}<span>新建对话</span><kbd>${key('N')}</kbd></button>
+      <button type="button" class="lite-row" id="liteSearch" aria-expanded="false">${icon('<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5 5"/>')}<span>搜索对话</span><kbd>${key('K')}</kbd></button>
+      <input type="search" class="lite-query" id="liteQuery" placeholder="搜索对话或项目" aria-label="搜索对话或项目" hidden />
+      <button type="button" class="lite-row" id="liteTerminal">${icon('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/>')}<span>共用终端</span></button>
+    </nav>
+    <div class="lite-section"><span>项目</span><button type="button" class="icon-btn" id="liteAddProject" title="添加项目" aria-label="添加项目">${icon('<path d="M3 6h6l2 2h10v11H3zM12 11v5M9.5 13.5h5"/>')}</button></div>
     <div class="lite-list" id="liteList"></div>
-    <button type="button" class="lite-add" id="liteAddProject">＋ 添加项目</button>
-    <button type="button" class="lite-update" id="updatesBanner" aria-live="polite" hidden></button>`;
+    <button type="button" class="lite-update" id="updatesBanner" aria-live="polite" hidden></button>
+    <div class="lite-foot"><span class="lite-badge" aria-hidden="true">A</span><button type="button" class="lite-server" id="liteServer"></button></div>`;
   const footer = document.querySelector('#navParts .side-footer');
-  if (footer) side.append(footer);
+  if (footer) side.querySelector('.lite-foot').append(footer);
+  // Icons, so that the computer's name has room next to them.
+  for (const [id, label, path] of [['workspaceSettings', '项目设置', '<path d="M3 6h6l2 2h10v11H3z"/>'], ['updatesOpen', '更新', '<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>']]) {
+    const button = side.querySelector('#' + id);
+    if (!button) continue;
+    button.innerHTML = icon(path);
+    button.title = label;
+    button.setAttribute('aria-label', label);
+  }
   document.querySelector('.workbench').prepend(side);
   const list = side.querySelector('#liteList');
 
@@ -23,6 +42,12 @@
   const chatsOf = (id) => D.sessions.filter((s) => s.surface === 'cli' && s.project === id);
   const open = new Set();
   let shownChat = null;
+  let query = '';
+  const ago = (at) => {
+    if (!at) return '';
+    const minutes = Math.floor((Date.now() - at) / 60000);
+    return minutes < 1 ? '刚刚' : minutes < 60 ? minutes + ' 分' : minutes < 1440 ? Math.floor(minutes / 60) + ' 小时' : Math.floor(minutes / 1440) + ' 天';
+  };
 
   function render() {
     if (list.querySelector('.rename-input')) return;   // redrawn when the renaming ends
@@ -30,24 +55,28 @@
     const active = A.sess(state.active);
     if (active && state.active !== shownChat) open.add(active.project);
     shownChat = active ? state.active : null;
+    side.querySelector('#liteHome').classList.toggle('active', !active);
+    const has = (text) => String(text || '').toLowerCase().includes(query);
     const html = projects().map((project) => {
-      const chats = chatsOf(project.id);
-      const expanded = open.has(project.id);
+      const all = chatsOf(project.id);
+      const chats = !query || has(project.name) ? all : all.filter((s) => has(s.title) || has(s.agent));
+      if (query && !chats.length && !has(project.name)) return '';
+      const expanded = Boolean(query) || open.has(project.id);
       return `<section class="lite-project${expanded ? ' open' : ''}">
         <div class="lite-project-row" data-project-row="${esc(project.id)}">
           <button type="button" class="lite-project-name" data-lite-project="${esc(project.id)}" title="${esc(project.localRoot || project.remoteCwd || '服务器上的项目文件夹')}">
-            <span class="lite-caret">${expanded ? '▾' : '▸'}</span>${esc(project.name)}</button>
+            ${expanded ? FOLDER_OPEN : FOLDER}<span>${esc(project.name)}</span></button>
           <button type="button" class="lite-more" data-lite-more="${esc(project.id)}" title="更多操作" aria-label="${esc(project.name)}：更多操作" aria-haspopup="menu">···</button>
           <select class="lite-new" data-lite-new="${esc(project.id)}" aria-label="新建 CLI 单聊" title="新建 CLI 单聊">
             <option value="">＋</option>${AGENTS.map(([id, name]) => `<option value="${id}">${esc(name)}</option>`).join('')}
           </select>
         </div>
         ${expanded ? `<div class="lite-chats">${chats.map((s) => `<div class="lite-chat${s.id === state.active ? ' active' : ''}" data-lite-row="${esc(s.id)}">
-            <button type="button" data-lite-chat="${esc(s.id)}">${avatars?.html?.(s.agent, { size: 18, still: true }) || ''}<span>${esc(s.title || s.agent)}</span></button>
+            <button type="button" data-lite-chat="${esc(s.id)}">${avatars?.html?.(s.agent, { size: 18, still: true }) || ''}<span class="lite-title">${esc(s.title || s.agent)}</span><small>${ago(s.created)}</small></button>
             <button type="button" class="lite-del" data-lite-del="${esc(s.id)}" title="删除这个单聊" aria-label="删除">×</button>
-          </div>`).join('') || '<p class="lite-empty">还没有单聊，点右边 ＋ 选一个 CLI</p>'}</div>` : ''}
+          </div>`).join('') || '<p class="lite-empty">还没有对话</p>'}</div>` : ''}
       </section>`;
-    }).join('') || '<p class="lite-empty">还没有项目。点下面「添加项目」选一个本机文件夹。</p>';
+    }).join('') || `<p class="lite-empty">${query ? '没有找到' : '还没有项目，点上面的文件夹图标添加'}</p>`;
     if (list.dataset.html !== html) { list.innerHTML = html; list.dataset.html = html; }
   }
 
@@ -141,12 +170,42 @@
     A.newDirect(select.dataset.liteNew, agent);
   });
   side.querySelector('#liteAddProject').addEventListener('click', () => window.AgentDeskProjects?.quickAdd());
+  side.querySelector('#liteHome').addEventListener('click', () => window.AgentDeskHome?.open());
+  side.querySelector('#liteTerminal').addEventListener('click', () => {
+    if (!A.sess(state.active)) { A.toast('先打开一个对话，共用终端跟着对话走'); return; }
+    window.AgentDeskTerminal?.show(true);
+  });
+
+  const queryBox = side.querySelector('#liteQuery');
+  function search(on) {
+    queryBox.hidden = !on;
+    side.querySelector('#liteSearch').setAttribute('aria-expanded', String(on));
+    queryBox.value = query = '';
+    render();
+    if (on) queryBox.focus();
+  }
+  side.querySelector('#liteSearch').addEventListener('click', () => search(queryBox.hidden));
+  queryBox.addEventListener('input', () => { query = queryBox.value.trim().toLowerCase(); render(); });
+  queryBox.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); search(false); } });
+
+  // The sidebar folds away (Ctrl/⌘ B or the button in the header) and stays that way for the next start.
+  function toggleSide(on = side.hidden) {
+    side.hidden = !on;
+    document.body.classList.toggle('side-hidden', !on);
+    A.store.set('sideOpen', on);
+  }
+  document.querySelector('#sideToggle')?.addEventListener('click', () => toggleSide());
+  toggleSide(A.store.get('sideOpen', true));
+  window.AgentDeskSide = { toggle: () => toggleSide() };
+  window.AgentDeskLancer = { focusSearch: () => { toggleSide(true); search(true); } };
+  setInterval(render, 60000);   // the times
 
   // 服务器：Lite 不内置任何服务器。点它打开「连接服务器」（首次登录或换服务器）。
   const server = side.querySelector('#liteServer');
   function showServer() {
     window.desk?.remote?.config?.().then((cfg) => {
-      server.textContent = cfg?.configured ? `${cfg.host} · ${cfg.device}` : '未连接服务器，点这里登录';
+      server.innerHTML = cfg?.configured ? `<b>${esc(cfg.device)}</b><small>${esc(cfg.host)}</small>` : '<b>未连接服务器</b><small>点这里登录</small>';
+      side.querySelector('.lite-badge').textContent = (cfg?.device || 'A').slice(0, 1).toUpperCase();
       server.classList.toggle('missing', !cfg?.configured);
       server.title = cfg?.configured ? '点击重新登录或更换服务器' : '首次使用：登录你的服务器';
     }).catch(() => {});

@@ -625,7 +625,7 @@
   $('#closePanel').addEventListener('click', togglePanel);
   $('#sbPanel').addEventListener('click', togglePanel);
   // A mouse click on these must not take the focus out of the CLI: the next Enter would press the button again.
-  for (const id of ['#sbPanel', '#closePanel', '#themeToggle']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
+  for (const id of ['#sideToggle', '#sbPanel', '#closePanel', '#themeToggle']) $(id).addEventListener('mousedown', (e) => e.preventDefault());
   function togglePanel() {
     state.panelOpen = !state.panelOpen;
     store.set('panelOpen', state.panelOpen);
@@ -769,7 +769,7 @@
   $('#themeToggle').addEventListener('click', toggleTheme);
 
   window.addEventListener('keydown', (e) => {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey && !(e.metaKey && window.desk?.platform === 'darwin')) return;
     const k = e.key.toLowerCase();
     if (k === 'tab') {
       const previous = state.previousConversation;
@@ -779,7 +779,8 @@
       else if (sess(previous.direct)) openSession(previous.direct);
     }
     else if (k === 'j') { e.preventDefault(); togglePanel(); }
-    else if (k === 'n') { e.preventDefault(); newDirect(undefined, sess(state.active)?.agent || 'codex'); }
+    else if (k === 'b') { e.preventDefault(); window.AgentDeskSide?.toggle(); }
+    else if (k === 'n') { e.preventDefault(); if (window.AgentDeskHome) window.AgentDeskHome.open(); else newDirect(undefined, sess(state.active)?.agent || 'codex'); }
     else if (k === 'k' && window.AgentDeskLancer) { e.preventDefault(); focusSearch(); }
     else if (e.shiftKey && k === 'l') { e.preventDefault(); toggleTheme(); }
   });
@@ -803,50 +804,18 @@
   const L = () => window.__live;
 
   /* ---------- 汇总渲染 ---------- */
-  // No project yet (all deleted, or a first start): a welcome card instead of an empty Codex chat and a workspace
-  // panel with nothing in it (2026-12-03, the person: 项目都删了还显示老界面).
+  // No open chat (「新建对话」, a first start, everything deleted): the start page (orbit-home.js) fills the middle.
   const noProjects = () => !!window.desk?.projects && !state.group && !D.projects.some((project) => project.configured);
-  const HOME_MEMBERS = [['claude', 'Claude Code'], ['codex', 'Codex CLI'], ['grok', 'Grok Build'], ['antigravity', 'Antigravity CLI']];
-  function renderHome() {
-    const box = $('#homeEmpty');
-    const used = (role) => {
-      const value = window.__quotaView?.used?.(role);
-      return Number.isFinite(value) ? Math.round(value) + '%' : '—';
-    };
-    const faces = HOME_MEMBERS.map(([role]) => avatars.html(role, { size: 40, still: true }));
-    const key = JSON.stringify([HOME_MEMBERS.map(([role]) => used(role)), faces]);
-    if (box.dataset.rendered === key) return;
-    box.dataset.rendered = key;
-    box.innerHTML = `<div class="home-card">
-      <div class="home-icon">${svg('folder')}</div>
-      <h2>还没有项目</h2>
-      <p>选一个本机文件夹做项目，就能在里面开 CLI 单聊。</p>
-      <div class="home-ways">
-        <div><b>SSH</b><span>官方 CLI（Claude Code、Codex、Grok、Antigravity）运行在你的服务器上，界面原样显示在这里。</span></div>
-        <div><b>反向 SSH</b><span>CLI 用 <code>pc</code> 命令在这台电脑的共用终端里执行，你随时可以接管。</span></div>
-      </div>
-      <button type="button" class="btn primary home-new" data-home-new>＋ 选择文件夹</button>
-      <div class="home-members">${HOME_MEMBERS.map(([role, name], index) =>
-        `<div class="home-member">${faces[index]}<b>${esc(name)}</b></div>`).join('')}</div>
-    </div>`;
-  }
-  // Avatars are drawn once after start and quota loads later: the card picks both up when they arrive.
-  setInterval(() => { if (!$('#homeEmpty').hidden) renderHome(); }, 3000);
-  document.addEventListener('click', (event) => {
-    if (!event.target.closest('[data-home-new]')) return;
-    window.AgentDeskProjects?.quickAdd();
-  });
-
   function renderAll() {
-    const home = noProjects();
+    const home = noProjects() || (!!window.desk?.lite && !sess(state.active));
     document.body.classList.toggle('no-projects', home);
     $('#homeEmpty').hidden = !home;
     if (home) {
       renderSidebar();
       for (const selector of ['#directBreadcrumb', '#conversationHead', '#threadBanner', '#timeline', '[data-direct].composer', '#projectGroup', '#groupBreadcrumb', '#sbMode', '#sbState']) $(selector).hidden = true;
       $('#directBreadcrumb').hidden = false;
-      $('#directBreadcrumb').textContent = '开始';
-      renderHome();
+      $('#directBreadcrumb').innerHTML = '<b>新对话</b>';
+      window.AgentDeskHome?.render();
       G()?.syncLancer?.();
       return;
     }
@@ -871,8 +840,7 @@
     $('#sbGroupRoute').hidden = $('#sbGroupMembers').hidden = $('#sbQuota').hidden = $('#sbResources').hidden = true;
 const provider = s?.provider || s?.agent || 'codex';
     const providerName = window.__providerDirect?.names[provider] || agentName(provider);
-    $('#directBreadcrumb').textContent = (project?.name ? project.name + ' / ' : '') +
-      '单聊 · ' + providerName;
+    $('#directBreadcrumb').innerHTML = `<b>${esc(s?.title || providerName)}</b>${project?.name ? `<span>${esc(project.name)}</span>` : ''}`;
     renderTimeline();
     $('#conversationTitle').textContent = s?.title || '';
     if (s) {

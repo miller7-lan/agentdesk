@@ -1,0 +1,145 @@
+/* The Orbit look (0.3.0): plain paper, one orange mark, quiet rows, a rounded box to write in.
+   First the parts every skin uses (start page, sidebar rows), then the skin itself. */
+
+:root { --orbit: #e35c29; }
+[hidden].lite-side, .lite-query[hidden] { display: none; }
+
+/* Window: the strips along the top move it; the buttons in them stay buttons. */
+.session-strip, .lite-head, .panel-heading { -webkit-app-region: drag; }
+.session-strip button, .session-strip a, .panel-heading button, .native-cli-bar { -webkit-app-region: no-drag; }
+/* Room for the window's own buttons: on Windows they lie over the top right corner, on a Mac over the top left. */
+:root { --win-right: 0px; }
+:root[data-os="win"] { --win-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, calc(100vw - 138px))); }
+.panel-heading { padding-right: calc(13px + var(--win-right)); }
+.center:has(~ .panel.hidden) .session-strip, body.no-projects .session-strip { padding-right: calc(12px + var(--win-right)); }
+.native-mac body.side-hidden .session-strip { padding-left: 80px; }
+
+/* Header title */
+#directBreadcrumb { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; white-space: nowrap; }
+#directBreadcrumb b { font-weight: 600; font-size: 13px; overflow: hidden; text-overflow: ellipsis; }
+#directBreadcrumb span { color: var(--muted); font-size: 12px; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+
+/* Sidebar rows */
+.lite-nav { padding: 0 8px; display: grid; gap: 2px; }
+.lite-row { height: 34px; display: flex; align-items: center; gap: 10px; padding: 0 10px; border-radius: 8px; text-align: left; font-size: 13px; }
+.lite-row svg, .lite-project-name svg { color: var(--muted); }
+.lite-row span { flex: 1; min-width: 0; }
+.lite-row kbd, .lite-chat small { color: var(--muted); font-size: 11px; }
+.lite-row:hover, .lite-row.active { background: var(--hover); }
+.lite-row.active { font-weight: 500; }
+.lite-query { margin: 2px 6px 4px; height: 30px; padding: 0 9px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--raised); border: 1px solid var(--border); border-radius: 7px; }
+.lite-section { display: flex; align-items: center; justify-content: space-between; padding: 16px 10px 2px 18px; color: var(--muted); font-size: 12px; font-weight: 500; }
+.lite-project-name { display: flex; align-items: center; gap: 10px; }
+.lite-project-name span { overflow: hidden; text-overflow: ellipsis; }
+.lite-chat > button:first-child > span:not(.lite-title) { flex: none; }
+.lite-chat > button:first-child > .lite-title { flex: 1; min-width: 0; }
+.lite-chat:hover small { display: none; }
+.lite-chat .lite-del { display: none; }
+.lite-chat:hover .lite-del, .lite-chat:focus-within .lite-del { display: block; visibility: visible; }
+.lite-chat:focus-within small { display: none; }
+.lite-foot { display: flex; align-items: center; gap: 9px; margin: 6px 10px 0; padding: 10px 2px 12px; border-top: 1px solid var(--border); }
+.lite-badge { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 14px; background: linear-gradient(#ea7a4d, var(--orbit)); }
+.lite-foot .lite-server { flex: 1; min-width: 0; display: grid; line-height: 1.35; }
+.lite-server b, .lite-server small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lite-server b { font-weight: 500; font-size: 12.5px; color: var(--text); }
+.lite-server small { font-size: 11px; }
+.lite-foot .side-footer { border: 0; padding: 0; gap: 0; flex-wrap: nowrap; }
+.lite-foot .side-action, .lite-foot #appearanceBtn, .lite-foot #themeToggle { position: relative; width: 25px; min-height: 28px; padding: 0; justify-content: center; }
+.lite-foot .side-action svg { width: 15px; height: 15px; }
+#updatesOpen.has-update::after { position: absolute; top: 3px; right: 2px; margin: 0; background: var(--orbit); }
+
+/* A long title is cut, it does not widen the list. */
+.lite-list { overflow-x: hidden; }
+.lite-chats { grid-template-columns: minmax(0, 1fr); }
+
+/* Start page */
+body.starting .orbit-home > * { visibility: hidden; }
+.orbit-home { flex-direction: column; padding: 24px 32px; }
+.orbit-start { width: min(664px, 100%); margin: auto; }
+.orbit-start h1 { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 26px; font-size: clamp(23px, 3.2vw, 30px); font-weight: 500; letter-spacing: -.02em; }
+.orbit-emblem { width: 44px; height: 44px; stroke: var(--orbit); stroke-width: 2.6; }
+.orbit-emblem circle { fill: var(--orbit); stroke: none; }
+.orbit-composer { padding: 13px; border: 1px solid color-mix(in srgb, var(--text) 16%, transparent); border-radius: 19px; background: var(--raised); box-shadow: 0 4px 18px rgba(0, 0, 0, .055); }
+.orbit-composer:focus-within { border-color: color-mix(in srgb, var(--text) 32%, transparent); }
+.orbit-composer textarea { display: block; width: 100%; resize: none; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 15px; line-height: 1.5; padding: 5px 6px; min-height: 55px; user-select: text; }
+.orbit-composer textarea::placeholder { color: var(--faint); }
+.orbit-composer-bar { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.orbit-pick { display: inline-flex; align-items: center; gap: 5px; min-width: 0; color: var(--muted); }
+.orbit-pick svg { width: 14px; height: 14px; }
+.orbit-pick select { max-width: 190px; font: inherit; font-size: 12.5px; color: var(--muted); background: transparent; border: 0; border-radius: 6px; padding: 4px 2px; cursor: pointer; text-overflow: ellipsis; }
+.orbit-pick select:hover { color: var(--text); }
+.orbit-pick option { color: var(--text); background: var(--raised); }
+.orbit-send { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: var(--raised); background: var(--text); }
+.orbit-send svg { stroke-width: 2.3; }
+.orbit-send.empty { opacity: .36; }
+.orbit-files { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 4px 0; }
+.orbit-files span { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 2px 4px 2px 9px; border-radius: 7px; background: var(--hover); }
+.orbit-files button { padding: 0 4px; color: var(--muted); }
+.orbit-under { display: flex; justify-content: space-between; gap: 12px; margin: 10px 9px 0; color: var(--muted); font-size: 11.5px; }
+.orbit-under span:last-child { white-space: nowrap; }
+.orbit-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 26px; }
+.orbit-starters button { display: inline-flex; align-items: center; gap: 7px; padding: 7px 14px; border: 1px solid var(--border); border-radius: 99px; color: var(--muted); font-size: 13px; }
+.orbit-starters button:hover { color: var(--text); background: var(--hover); }
+.orbit-open { margin: 12px auto 4px; color: var(--muted); font-size: 12px; }
+.orbit-open:hover { color: var(--text); }
+
+/* The waiting first task, above the CLI */
+.native-cli-first { display: flex; align-items: center; gap: 8px; padding: 7px 14px; font-size: 12px; color: var(--text); border-bottom: 1px solid var(--border); }
+.native-cli-first[hidden] { display: none; }
+.native-cli-first span { flex: 1; }
+.native-cli-first .btn { height: 25px; padding: 0 10px; font-size: 11.5px; }
+
+/* ---------- the skin ---------- */
+:root[data-skin="orbit"][data-theme="light"], :root[data-skin="orbit"][data-theme="light"] .native-cli {
+  --bg: #ffffff; --side: #f5f5f6; --main: #ffffff; --panel: #fafafa; --raised: #ffffff; --surface: #fafafa;
+  --hover: rgba(0, 0, 0, .058); --active: rgba(0, 0, 0, .085); --border: rgba(0, 0, 0, .11); --line: rgba(0, 0, 0, .11);
+  --text: #1d1d1f; --muted: #66666b; --faint: #8b8b90;
+  --accent: #c4471a; --accent-ink: #ffffff; --accent-soft: rgba(227, 92, 41, .11);
+  --code-bg: #f4f4f5; --user-bubble: #f2f2f3; --shadow: 0 10px 32px rgba(0, 0, 0, .12); color-scheme: light;
+}
+:root[data-skin="orbit"][data-theme="dark"], :root[data-skin="orbit"][data-theme="dark"] .native-cli {
+  --bg: #1e1e1e; --side: #272728; --main: #1e1e1e; --panel: #232324; --raised: #29292a; --surface: #232324;
+  --hover: rgba(255, 255, 255, .07); --active: rgba(255, 255, 255, .11); --border: rgba(255, 255, 255, .13); --line: rgba(255, 255, 255, .13);
+  --text: #e8e8ea; --muted: #a4a4a9; --faint: #85858a;
+  --accent: #f0825a; --accent-ink: #26120a; --accent-soft: rgba(227, 92, 41, .2);
+  --code-bg: #19191a; --user-bubble: #2c2c2e; --shadow: 0 10px 32px rgba(0, 0, 0, .4); color-scheme: dark;
+}
+:root[data-skin="orbit"] #wall, :root[data-skin="orbit"] .statusbar { display: none; }
+:root[data-skin="orbit"] .lite-side { width: 225px; background: var(--side); }
+:root[data-skin="orbit"] .lite-head { height: 41px; padding: 0 18px; display: flex; align-items: center; flex: none; }
+:root[data-skin="orbit"] .lite-head b { font-size: 12.5px; font-weight: 600; color: var(--muted); }
+:root[data-skin="orbit"].native-mac .lite-head { visibility: hidden; }
+:root[data-skin="orbit"] .lite-project-name { height: 34px; padding: 0 10px; font-weight: 400; border-radius: 8px; }
+:root[data-skin="orbit"] .lite-new { border-color: transparent; color: var(--muted); opacity: 0; }
+:root[data-skin="orbit"] .lite-project-row:hover .lite-new, :root[data-skin="orbit"] .lite-new:focus-visible { opacity: 1; }
+:root[data-skin="orbit"] .lite-chat { min-height: 32px; border-radius: 8px; }
+:root[data-skin="orbit"] .lite-chat.active { font-weight: 500; }
+:root[data-skin="orbit"] .session-strip { height: 50px; padding-left: 19px; gap: 9px; border-bottom: 0; }
+:root[data-skin="orbit"] .strip-toggle[aria-expanded="true"] { color: var(--text); background: var(--hover); }
+:root[data-skin="orbit"] .center { position: relative; container-type: inline-size; }
+@container (max-width: 600px) { .native-cli-title span { display: none; } }
+@container (max-width: 420px) { .native-cli-avatar { display: none; } .native-cli-bar { flex-wrap: nowrap !important; } .native-cli-title strong { white-space: nowrap; } }
+:root[data-skin="orbit"] .splitter { width: 5px; padding: 0 2px; }
+:root[data-skin="orbit"] .splitter:hover, :root[data-skin="orbit"] .splitter.drag { background: var(--border); }
+:root[data-skin="orbit"] .panel-heading { height: 50px; }
+:root[data-skin="orbit"] .btn { border-radius: 8px; font-weight: 500; }
+
+/* The CLI: its own dark screen as a card on the paper; name and buttons share the header line. */
+:root[data-skin="orbit"] .native-cli { background: var(--main); border-left: 0; backdrop-filter: none; -webkit-backdrop-filter: none; position: static; }
+:root[data-skin="orbit"] .native-cli-bar { background: none; box-shadow: none; border-bottom: 0; padding: 0 19px 8px; gap: 8px; }
+:root[data-skin="orbit"] .native-cli-title { flex-direction: row; align-items: baseline; gap: 8px; }
+:root[data-skin="orbit"] .native-cli-title strong { font-weight: 600; }
+:root[data-skin="orbit"] .native-cli-state { border-color: transparent; background: var(--hover); }
+:root[data-skin="orbit"] #nativeCliUpload, :root[data-skin="orbit"] #nativeCliHelp { display: none; }
+:root[data-skin="orbit"] .native-cli-bar .btn { height: 26px; padding: 0 11px; font-size: 12px; }
+:root[data-skin="orbit"] .native-cli-first { margin: 0 14px 8px; border: 0; border-radius: 10px; background: var(--accent-soft); }
+:root[data-skin="orbit"] .native-cli-body {
+  --main: #1b1b1d; --panel: #232325; --raised: #29292b; --text: #e8e8ea; --muted: #a4a4a9; --faint: #85858a; --border: #38383b; --line: #38383b;
+  --hover: #ffffff12; --accent: #f0825a; --accent-soft: #e35c2933; --accent-ink: #26120a; color-scheme: dark; color: var(--text);
+  margin: 0 14px; border-radius: 14px; background: var(--main); overflow: hidden;
+}
+:root[data-skin="orbit"][data-theme="dark"] .native-cli-body { --main: #161617; box-shadow: inset 0 0 0 1px #ffffff14; }
+:root[data-skin="orbit"] .native-cli-tools { border-top: 0; background: none; padding: 8px 14px 12px; }
+:root[data-skin="orbit"] .native-cli-tools .chip { height: 29px; padding: 0 12px; border: 1px solid var(--border); border-radius: 99px; background: none; }
+:root[data-skin="orbit"] .native-cli-tools .chip:hover { background: var(--hover); }
+@media (max-width: 880px) { .panel { top: 0; } }

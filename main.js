@@ -23,6 +23,13 @@ const OVERLAY = {
   dark: { color: '#191c20', symbolColor: '#e5e8ed', height: 49 },
   light: { color: '#f5f7f8', symbolColor: '#222b32', height: 49 },
 };
+// The Orbit look: the window buttons lie on the same paper as the page.
+const ORBIT_OVERLAY = {
+  dark: { color: '#1e1e1e', symbolColor: '#e8e8ea', height: 49 },
+  light: { color: '#ffffff', symbolColor: '#3a3a3d', height: 49 },
+};
+let currentSkin = 'orbit';
+const overlayFor = (theme) => (currentSkin === 'orbit' ? ORBIT_OVERLAY : OVERLAY)[theme];
 
 let win;
 let appConfig;
@@ -281,11 +288,11 @@ function createWindow() {
     width: 1280, height: 820, minWidth: 900, minHeight: 560,
     title: 'AgentDesk Lite',
     icon: path.join(__dirname, 'build', 'icon.png'),
-    backgroundColor: translucentWindow ? '#00000000' : OVERLAY.light.color,
+    backgroundColor: translucentWindow ? '#00000000' : overlayFor('light').color,
     ...(platformName === 'mac' ? { vibrancy: 'under-window', visualEffectState: 'active' } : {}),
     ...(windowMaterial === 'acrylic' ? { backgroundMaterial: 'acrylic' } : {}),
     titleBarStyle: mac ? 'hiddenInset' : 'hidden',
-    titleBarOverlay: mac ? false : OVERLAY.light,
+    titleBarOverlay: mac ? false : overlayFor('light'),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -326,8 +333,8 @@ ipcMain.on('theme:set', (_e, theme) => {
   const t = theme === 'light' ? 'light' : 'dark';
   nativeTheme.themeSource = t;
   if (win && !win.isDestroyed()) {
-    try { win.setTitleBarOverlay(OVERLAY[t]); } catch {}
-    if (!translucentWindow) win.setBackgroundColor(OVERLAY[t].color);
+    try { win.setTitleBarOverlay(overlayFor(t)); } catch {}
+    if (!translucentWindow) win.setBackgroundColor(overlayFor(t).color);
   }
 });
 ipcMain.handle('platform:info', () => ({
@@ -356,11 +363,11 @@ ipcMain.handle('appearance:wallpaper', () => {
 });
 ipcMain.handle('appearance:set', (_e, settings = {}) => {
   const theme = settings.theme === 'dark' ? 'dark' : 'light';
-  const skin = settings.skin === 'classic' ? 'classic' : 'aqua';
+  const skin = currentSkin = normalizeSettings(settings).skin;
   nativeTheme.themeSource = theme;
   if (win && !win.isDestroyed()) {
-    try { win.setTitleBarOverlay(OVERLAY[theme]); } catch {}
-    if (!translucentWindow) win.setBackgroundColor(skin === 'aqua' ? (theme === 'dark' ? '#060b15' : '#eef3f9') : OVERLAY[theme].color);
+    try { win.setTitleBarOverlay(overlayFor(theme)); } catch {}
+    if (!translucentWindow) win.setBackgroundColor(skin === 'aqua' ? (theme === 'dark' ? '#060b15' : '#eef3f9') : overlayFor(theme).color);
   }
   if (appConfig && !configError && !process.env.AGENTDESK_SHOT) {
     const appearance = { ...normalizeSettings(settings), theme };

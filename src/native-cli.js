@@ -53,6 +53,12 @@
       <button type="button" class="btn" id="nativeCliRestart" title="重新连接并继续上次的对话">重新连接</button>
       <button type="button" class="btn" id="nativeCliStop" title="结束这个 CLI（对话记录保留，下次打开会继续）">结束</button>
     </header>
+    <div class="native-cli-first" id="nativeCliFirst" role="status" hidden>
+      <span id="nativeCliFirstText"></span>
+      <button type="button" class="btn" id="nativeCliFirstFill">现在填入</button>
+      <button type="button" class="btn" id="nativeCliFirstCopy">复制</button>
+      <button type="button" class="icon-btn" id="nativeCliFirstClose" title="不用了" aria-label="不用了"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
     <div class="native-cli-body">
       <div class="native-cli-screen" id="nativeCliScreen"></div>
       <div class="native-cli-cover" id="nativeCliCover" hidden>
@@ -80,12 +86,14 @@
   let shown = false;              // the open conversation is a CLI chat
   // 派遣单聊「终端」: the dispatch record whose taken-over step this view shows ({ sessionId, provider, taskId, stepId }).
   let stepView = null;
+  const firstTasks = new Map();   // chatId -> the task given on the start page, until it is in the CLI
   let current = null;             // { key, provider, projectId, chatId, state, mode, cwd, error }
   let wanted = 'write';
   let term = null;
   let fit = null;
   const opening = new Set();      // chatIds currently opening over SSH
   let receiptTimer = null;
+  let lastOutput = Infinity;      // when the shown CLI last drew something
   const autoStarted = new Set();  // CLI chats started on opening during this run (a stopped one is not restarted)
 
   // ---------- the CLI chats themselves (kept here; they have no thread on VPS2 the sidebar could list) ----------
@@ -126,10 +134,12 @@
     }
     if (added) A.renderSidebar?.();
   }
-  function create(project, agent, id = 'C' + crypto.randomUUID()) {
+  // first: what the start page was given ({ title, prompt, files }). It goes into the CLI once that is ready for it.
+  function create(project, agent, id = 'C' + crypto.randomUUID(), first = null) {
     restore();
     if (A.D.sessions.some(s => s.id === id)) { A.openSession(id); return; }
-    const chat = { id, project, agent, title: CLI_NAMES[agent] || 'CLI', created: Date.now() };
+    const chat = { id, project, agent, title: first?.title || CLI_NAMES[agent] || 'CLI', created: Date.now() };
+    if (first?.prompt || first?.files?.length) firstTasks.set(id, { prompt: first.prompt || '', files: first.files || [], since: Date.now() });
     A.D.sessions.unshift(asSession(chat));
     save();
     A.openSession(chat.id);
@@ -139,11 +149,12 @@
     await call('forget', { provider: agentOf(s), projectId: A.proj(s.project)?.id, chatId: s.id }).catch(() => {});
     try { localStorage.removeItem('cli-handoff:' + s.id); localStorage.removeItem('cli-handoff-ack:' + s.id); } catch {}
     forgotten.add(s.id);
+    firstTasks.delete(s.id);
     A.D.sessions.splice(A.D.sessions.indexOf(s), 1);
     save();
     if (A.state.active === s.id) {
       const next = A.D.sessions.find((x) => x.live && !x.agentThread);
-      if (next) A.openSession(next.id); else A.newDirect(s.project, s.agent);
+      if (next) A.openSession(next.id); else if (window.AgentDeskHome) window.AgentDeskHome.open(s.project); else A.newDirect(s.project, s.agent);
     } else A.renderAll();
     A.toast('已删除会话');
   }
@@ -168,7 +179,7 @@
   // Always dark (like the CLIs' own terminals): the official TUIs are designed for a dark screen. The colours are
   // the .native-cli block's own (styles.css), whatever AgentDesk's theme is.
   function theme() {
-    const css = getComputedStyle(view);
+    const css = getComputedStyle(view.querySelector('.native-cli-body'));
     const color = (name, fallback) => css.getPropertyValue(name).trim() || fallback;
     // Transparent: the glass of the .native-cli block shows behind the text (allowTransparency below).
     const background = '#00000000';
@@ -629,6 +640,62 @@
     upload(files);
   }
 
+  // ---------- the first task from the start page ----------
+  // It is typed into the CLI's prompt, never sent: the person presses Enter. A CLI that is still signing in or asks
+  // whether the folder is trusted would take the text for an answer, so it waits until that is over.
+  const screenText = () => {
+    if (!term) return '';
+    const buffer = term.buffer.active;
+    let text = '';
+    for (let row = 0; row < term.rows; row++) text += (buffer.getLine(buffer.baseY + row)?.translateToString(true) || '') + '\n';
+    return text;
+  };
+  const firstTask = () => { const conv = conversation(); return conv && !conv.step ? firstTasks.get(conv.chatId) : null; };
+  function renderFirst() {
+    const task = firstTask();
+    $('#nativeCliFirst').hidden = !task;
+    if (!task) return;
+    const text = task.files.length ? '正在准备附件和任务…'
+      : task.tried ? '没能确认任务已填进 CLI。看一下输入框，没有的话点「现在填入」或「复制」。'
+        : current?.state === 'ready' && window.AgentDeskFirstTask.busyScreen(screenText())
+          ? '请先在下面完成登录或确认信任文件夹，之后会自动填入你的任务。' : 'CLI 准备好后，会把你的任务填进输入框。';
+    if ($('#nativeCliFirstText').textContent !== text) $('#nativeCliFirstText').textContent = text;
+    $('#nativeCliFirstFill').disabled = current?.state !== 'ready';
+  }
+  async function fillFirst(manual) {
+    const conv = conversation();
+    const task = firstTask();
+    if (!task || task.filling || current?.state !== 'ready' || current.chatId !== conv.chatId) return;
+    task.filling = true;
+    const key = current.key;
+    try {
+      if (task.files.length) { const files = task.files; task.files = []; await upload(files); }
+      if (!task.prompt) { firstTasks.delete(conv.chatId); return; }
+      await sendTo(key, window.AgentDeskFirstTask.pasteText(task.prompt, term.modes.bracketedPasteMode));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      if (conversation()?.chatId !== conv.chatId) { task.tried = true; return; }
+      if (manual || window.AgentDeskFirstTask.shows(screenText(), task.prompt)) {
+        firstTasks.delete(conv.chatId);
+        A.toast('任务已填好，按 Enter 发送');
+        term?.focus();
+      } else task.tried = true;
+    } catch (error) { task.tried = true; A.toast('没能填入任务：' + explain(error)); }
+    finally { task.filling = false; renderFirst(); }
+  }
+  setInterval(() => {
+    const task = firstTask();
+    renderFirst();
+    if (!task || task.tried || task.filling || current?.state !== 'ready') return;
+    if (window.AgentDeskFirstTask.mayFill({ screen: screenText(), quietMs: Date.now() - lastOutput, bracketed: term?.modes.bracketedPasteMode })) fillFirst(false);
+  }, 400);
+  $('#nativeCliFirstFill').addEventListener('click', () => fillFirst(true));
+  $('#nativeCliFirstClose').addEventListener('click', () => { firstTasks.delete(conversation()?.chatId); renderFirst(); term?.focus(); });
+  $('#nativeCliFirstCopy').addEventListener('click', async () => {
+    const task = firstTask();
+    if (!task) return;
+    try { await navigator.clipboard.writeText(task.prompt); A.toast('已复制任务'); } catch { A.toast('没能复制'); }
+  });
+
   // ---------- events ----------
   // Keys typed into the CLI are the CLI's: AgentDesk's own Ctrl shortcuts (B, J, K, N, Shift+L…) must not also fire.
   // Ctrl+Tab still switches conversations.
@@ -819,6 +886,7 @@
   api.onEvent((event) => {
     if (!current || event.key !== current.key) return;
     if (event.type === 'data') {
+      lastOutput = Date.now();
       ensureTerm().write(event.data instanceof Uint8Array ? event.data : new Uint8Array(event.data));
       return;
     }
@@ -848,6 +916,7 @@
     const viewKey = conv ? conv.chatId : null;
     if (viewKey === lastKey) return;
     lastKey = viewKey;
+    lastOutput = Infinity;
     shown = Boolean(conv);
     current = null;
     render();

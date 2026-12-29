@@ -84,6 +84,7 @@
     window.AgentDeskNativeCli?.restore?.();
     const target = D.sessions.find((session) => session.project === id);
     if (target) A.openSession(target.id);
+    else if (id && window.AgentDeskHome) window.AgentDeskHome.open(id);
     else if (id) A.newDirect(id);
     else {
       const example = D.sessions.find((session) => !session.live);
@@ -343,8 +344,8 @@
     if (!result.ok) { if (!result.cancelled) A.toast('没能添加项目：' + result.error); return false; }
     apply(result);
     reportInit(result.init, result.activeProject);
-    A.toast(`已添加项目「${name}」。项目右边的 ＋ 可以换用其他 CLI。`);
-    return true;
+    A.toast(`已添加项目「${name}」`);
+    return result.activeProject || true;
   }
   // The project's local folder is gone (moved, renamed or deleted): pick another one for the same project. Its name,
   // VPS folder and orchestrator binding stay; the new folder gets the usual Git setup.
@@ -372,7 +373,7 @@
     return true;
   }
   window.AgentDeskProjects = { select, bindForDirect, pickFolder, quickAdd, ensureRegistered, relink, bindWorkspace, openSettings: () => $('#workspaceSettings').click() };
-  api.list().then((result) => {
+  api.list().finally(() => { document.body.classList.remove('starting'); }).then((result) => {
     if (!result.ok) return;
     apply(result);
     if (result.activeProject && result.activeProject !== A.sess(A.state.active)?.project) openProject(result.activeProject);

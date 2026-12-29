@@ -16,9 +16,9 @@ function fakeDocument() {
   return { documentElement: root };
 }
 
-test('defaults are the light aqua floating skin', () => {
+test('defaults are the Orbit skin', () => {
   assert.deepEqual(appearance.normalizeSettings({}), {
-    skin: 'aqua', layout: 'float', blur: 22, frost: 72, hue: 212, bright: 1,
+    skin: 'orbit', layout: 'float', blur: 22, frost: 72, hue: 212, bright: 1,
     wallpaper: 'none', wallpaperBlur: 0, boot: 'always',
   });
 });
@@ -28,7 +28,7 @@ test('settings are clamped to safe ranges', () => {
     skin: 'unknown', layout: 'round', blur: -5, frost: 10, hue: 720, bright: 9,
     wallpaper: 'http://example', wallpaperBlur: 90, boot: 'maybe',
   });
-  assert.equal(settings.skin, 'aqua');
+  assert.equal(settings.skin, 'orbit');
   assert.equal(settings.layout, 'float');
   assert.equal(settings.blur, 0);
   assert.equal(settings.frost, 50);
@@ -55,6 +55,15 @@ test('load and save round-trip through storage', () => {
   assert.equal(loaded.frost, 60);
   assert.equal(loaded.boot, 'off');
   storage.values[appearance.STORAGE_KEY] = '{not json';
+  assert.equal(appearance.load(storage).skin, 'orbit');
+});
+
+test('settings saved by an older version move to Orbit once; a later choice stays', () => {
+  const storage = fakeStorage({ [appearance.STORAGE_KEY]: JSON.stringify({ skin: 'aqua', hue: 100 }) });
+  const moved = appearance.load(storage);
+  assert.equal(moved.skin, 'orbit');
+  assert.equal(moved.hue, 100);
+  appearance.save(storage, { ...moved, skin: 'aqua' });
   assert.equal(appearance.load(storage).skin, 'aqua');
 });
 

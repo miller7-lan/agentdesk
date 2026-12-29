@@ -5,8 +5,11 @@
   'use strict';
 
   const STORAGE_KEY = 'agentdesk.appearance';
+  // Saved settings older than this start once in the new Orbit look (0.3.0); a skin chosen afterwards stays.
+  const REVISION = 2;
+  const SKINS = ['orbit', 'aqua', 'classic'];
   const DEFAULTS = Object.freeze({
-    skin: 'aqua',
+    skin: 'orbit',
     layout: 'float',
     blur: 22,
     frost: 72,
@@ -27,7 +30,7 @@
   function normalizeSettings(input) {
     const src = input && typeof input === 'object' ? input : {};
     return {
-      skin: src.skin === 'classic' ? 'classic' : 'aqua',
+      skin: SKINS.includes(src.skin) ? src.skin : DEFAULTS.skin,
       layout: src.layout === 'flat' ? 'flat' : 'float',
       blur: Math.round(number(src.blur, DEFAULTS.blur, 0, 40)),
       // Never below 50%: the frosted panes must keep their text readable.
@@ -45,7 +48,9 @@
     if (!storage || typeof storage.getItem !== 'function') return { ...DEFAULTS };
     try {
       const raw = storage.getItem(STORAGE_KEY);
-      return normalizeSettings(raw ? JSON.parse(raw) : DEFAULTS);
+      const saved = raw ? JSON.parse(raw) : null;
+      if (!saved) return { ...DEFAULTS };
+      return normalizeSettings(saved.revision >= REVISION ? saved : { ...saved, skin: DEFAULTS.skin });
     } catch {
       return { ...DEFAULTS };
     }
@@ -54,7 +59,7 @@
   function save(storage, settings) {
     const normalized = normalizeSettings(settings);
     if (storage && typeof storage.setItem === 'function') {
-      try { storage.setItem(STORAGE_KEY, JSON.stringify(normalized)); } catch { /* quota or private mode */ }
+      try { storage.setItem(STORAGE_KEY, JSON.stringify({ ...normalized, revision: REVISION })); } catch { /* quota or private mode */ }
     }
     return normalized;
   }
