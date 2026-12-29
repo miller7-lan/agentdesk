@@ -143,3 +143,5 @@ body.starting .orbit-home > * { visibility: hidden; }
 :root[data-skin="orbit"] .native-cli-tools .chip { height: 29px; padding: 0 12px; border: 1px solid var(--border); border-radius: 99px; background: none; }
 :root[data-skin="orbit"] .native-cli-tools .chip:hover { background: var(--hover); }
 @media (max-width: 880px) { .panel { top: 0; } }
+/* Dialog buttons: the fixed height cut their padding and pushed the words down. */
+.orchestrator-dialog .btn { height: auto; min-height: 32px; padding: 5px 13px; line-height: 1.4; }
