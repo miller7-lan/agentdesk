@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { parseRequest, sessionArgs, sessionExists, checkRecord, findNewSession } = require('../orchestrator/agentdesk-cli');
+const { antigravityMode, parseRequest, sessionArgs, sessionExists, checkRecord, findNewSession } = require('../orchestrator/agentdesk-cli');
 const { line } = require('../orchestrator/agentdesk-cli-keys');
 const { createNativeCli } = require('../orchestrator/native-cli-ssh');
 
@@ -30,6 +30,16 @@ test('VPS2 entry: the device comes from the forced command, the request is check
     assert.throws(() => parseRequest(`cli codex C1 p1 ${hex('p')} write pc ${hex(bad)}`, env), /cli_root_invalid/, bad);
   }
   assert.throws(() => parseRequest(`cli codex C1 p1 ${hex('p')} write pc`, env), /cli_place_invalid/, 'pc needs the folder');
+});
+
+test('完全自动: only for Antigravity, one flag, and never together with read-only', () => {
+  const env = { AGENTDESK_DEVICE: 'win', AGENTDESK_PLATFORM: 'win32' };
+  const ask = (provider, mode) => parseRequest(`cli ${provider} C1 p1 ${hex('x')} ${mode}`, env);
+  assert.deepEqual([ask('antigravity', 'full').full, ask('antigravity', 'full').writable], [true, true]);
+  assert.deepEqual(antigravityMode(ask('antigravity', 'full')), ['--dangerously-skip-permissions']);
+  assert.deepEqual(antigravityMode(ask('antigravity', 'write')), []);
+  assert.deepEqual(antigravityMode(ask('antigravity', 'read')), ['--mode', 'plan']);
+  for (const provider of ['claude', 'codex', 'grok']) assert.throws(() => ask(provider, 'full'), /cli_mode_invalid/);
 });
 
 test('VPS2 entry: each chat continues its own conversation', () => {

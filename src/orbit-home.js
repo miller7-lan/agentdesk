@@ -5,7 +5,6 @@
   if (!A?.LIVE || !window.desk?.lite) return;
   const { $, esc, D, store } = A;
   const AGENTS = [['antigravity', 'Antigravity'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['grok', 'Grok Build']];
-  const mac = window.desk.platform === 'darwin';
   const svg = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
   const EMBLEM = `<svg class="orbit-emblem" viewBox="0 0 44 44" aria-hidden="true">${[-30, 30, 90].map((angle) =>
     `<ellipse cx="22" cy="22" rx="19.5" ry="8" transform="rotate(${angle} 22 22)"/>`).join('')}<circle cx="22" cy="22" r="3"/></svg>`;
@@ -24,13 +23,14 @@
         <div class="orbit-composer-bar">
           <button type="button" class="icon-btn" id="homeAttach" title="添加文件" aria-label="添加文件">${svg('<path d="M12 5v14M5 12h14"/>')}</button>
           <span class="orbit-pick">${svg('<path d="M3 6h6l2 2h10v11H3z"/>')}<select id="homeProject" aria-label="项目"></select></span>
+          <button type="button" class="orbit-access" id="homeAccess" title="agy 执行操作前是否询问你">${svg('<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3z"/>')}<span></span></button>
           <div class="grow"></div>
           <span class="orbit-pick"><select id="homeAgent" aria-label="使用的 CLI">${AGENTS.map(([id, name]) => `<option value="${id}">${name}</option>`).join('')}</select></span>
-          <button type="submit" class="orbit-send" id="homeSend" title="开始（${mac ? '⌘ Return' : 'Ctrl+Enter'}）" aria-label="开始">${svg('<path d="M12 19V5m-6 6 6-6 6 6"/>')}</button>
+          <button type="submit" class="orbit-send" id="homeSend" title="开始（Enter）" aria-label="开始">${svg('<path d="M12 19V5m-6 6 6-6 6 6"/>')}</button>
         </div>
         <input type="file" id="homeFile" multiple hidden />
       </form>
-      <div class="orbit-under"><span>任务会先填进 CLI 的输入框，确认后按 Enter 发送</span><span>${mac ? '⌘ ↵' : 'Ctrl ↵'}  开始</span></div>
+      <div class="orbit-under"><span>任务会先填进 CLI 的输入框，确认后按 Enter 发送</span><span>Enter 开始 · Shift+Enter 换行</span></div>
       <div class="orbit-starters">${STARTERS.map(([label, , icon], index) => `<button type="button" data-starter="${index}">${svg(icon)}${label}</button>`).join('')}</div>
     </div>
     <button type="button" class="orbit-open" id="homeOpen">打开本机项目…</button>`;
@@ -48,6 +48,12 @@
     const html = list.map((item) => `<option value="${esc(item.id)}">${esc(item.name)}</option>`).join('') + '<option value="+">选择文件夹…</option>';
     if (project.dataset.html !== html) { project.innerHTML = html; project.dataset.html = html; }
     project.value = chosen || '+';
+    const access = $('#homeAccess');
+    const full = window.AgentDeskNativeCli?.isFull() === true;
+    access.hidden = agent.value !== 'antigravity';
+    access.classList.toggle('on', full);
+    access.setAttribute('aria-pressed', String(full));
+    access.querySelector('span').textContent = full ? '完全自动' : '每次询问';
     $('#homeSend').classList.toggle('empty', !input.value.trim() && !files.length);
     const pills = files.map((file, index) => `<span>${esc(file.name)}<button type="button" data-file="${index}" aria-label="移除">×</button></span>`).join('');
     $('#homeFiles').hidden = !files.length;
@@ -89,13 +95,16 @@
   $('#homeForm').addEventListener('submit', (event) => { event.preventDefault(); start(); });
   input.addEventListener('input', () => { grow(); render(); });
   input.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) { event.preventDefault(); start(); }
+    // Enter starts, Shift+Enter is a new line; Enter that only picks a Chinese candidate does neither.
+    if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); start(); }
   });
   project.addEventListener('change', () => {
     if (project.value === '+') { render(); addProject(); return; }
     chosen = project.value;
     window.AgentDeskProjects?.select(chosen);
   });
+  agent.addEventListener('change', render);
+  $('#homeAccess').addEventListener('click', async () => { await window.AgentDeskNativeCli.setFull(!window.AgentDeskNativeCli.isFull()); render(); });
   const addFiles = (list) => { files = [...files, ...list].slice(0, 10); render(); };
   $('#homeAttach').addEventListener('click', () => $('#homeFile').click());
   $('#homeFile').addEventListener('change', (event) => { addFiles(event.target.files); event.target.value = ''; });
@@ -104,7 +113,7 @@
     if (index !== undefined) { files.splice(Number(index), 1); render(); }
   });
   box.addEventListener('paste', (event) => {
-    if (event.clipboardData?.files?.length) { event.preventDefault(); addFiles(event.clipboardData.files); }
+    if (event.clipboardData?.files?.length && !event.clipboardData.getData('text/plain')) { event.preventDefault(); addFiles(event.clipboardData.files); }
   });
   box.addEventListener('dragover', (event) => { if (event.dataTransfer?.types?.includes('Files')) event.preventDefault(); });
   box.addEventListener('drop', (event) => { if (event.dataTransfer?.files?.length) { event.preventDefault(); addFiles(event.dataTransfer.files); } });

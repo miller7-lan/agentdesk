@@ -30,4 +30,6 @@ test('the list has a durable copy in userData (cli-chats.json), validated on bot
   const good = { id: 'C' + '0'.repeat(8) + '-0000-0000-0000-' + '0'.repeat(12), project: 'group-x', agent: 'claude', title: 'Claude Code', created: 1, extra: 1 };
   assert.deepEqual(validCliChats([good, { ...good, id: 'x' }, { ...good, agent: 'sh' }, null]), [{ id: good.id, project: 'group-x', agent: 'claude', title: 'Claude Code', created: 1 }]);
   assert.deepEqual(validCliChats('no'), []);
+  assert.equal(validCliChats([{ ...good, agent: 'antigravity', full: true }])[0].full, true, '完全自动 stays with its chat');
+  assert.deepEqual(validCliChats([{ ...good, full: 'yes' }]), []);
 });

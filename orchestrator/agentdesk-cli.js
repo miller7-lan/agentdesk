@@ -37,10 +37,11 @@ function parseRequest(original = '', env = process.env) {
   if (!PROVIDERS.includes(provider)) throw new Error('cli_provider_invalid');
   if (!CHAT.test(chatId) || !CHAT.test(projectId)) throw new Error('cli_chat_invalid');
   if (!/^(?:[a-f0-9]{2}){1,240}$/.test(nameHex)) throw new Error('cli_name_invalid');
-  if (!['write', 'read'].includes(mode)) throw new Error('cli_mode_invalid');
+  // `full` (0.3.1): like write, and Antigravity approves its own actions (the person chose 「完全自动」 in the app).
+  if (!['write', 'read'].includes(mode) && !(mode === 'full' && provider === 'antigravity')) throw new Error('cli_mode_invalid');
   const platform = env.AGENTDESK_PLATFORM === 'darwin' ? 'darwin' : 'win32';
   return { device, platform, provider, chatId, projectId,
-    name: projectFolderName(Buffer.from(nameHex, 'hex').toString('utf8')), writable: mode === 'write', local: place === 'local',
+    name: projectFolderName(Buffer.from(nameHex, 'hex').toString('utf8')), writable: mode !== 'read', full: mode === 'full', local: place === 'local',
     computer: place === 'pc', start: place === 'pc' ? computerPath(platform, rootHex) : null };
 }
 
@@ -212,6 +213,9 @@ function mountedSoon(directory, ms = 10_000) {
   }
 }
 
+// 完全自动 skips every permission question of agy; the folder trust question (once per folder) stays.
+const antigravityMode = ({ writable, full }) => !writable ? ['--mode', 'plan'] : full ? ['--dangerously-skip-permissions'] : [];
+
 function plan(request, { record, fresh = false, env = process.env, notice = () => {} } = {}) {
   const { device, provider, projectId, name, writable, platform } = request;
   const deviceRoot = path.join(STATE, 'cli-chats', device);
@@ -247,7 +251,7 @@ function plan(request, { record, fresh = false, env = process.env, notice = () =
     args.push('--no-auto-update', '--rules', text, '--leader-socket', path.join(leader, 'grok.sock'),
       ...(writable ? [] : ['--permission-mode', 'plan']));
   } else {
-    args.push(...(writable ? [] : ['--mode', 'plan']));
+    args.push(...antigravityMode(request));
   }
   if (!fresh) args.push(...sessionArgs(provider, record));
   else if (provider === 'claude' || provider === 'grok') args.push('--session-id', record.session);
@@ -794,7 +798,7 @@ async function main() {
   await endPrevious(request);
   // The connection may be gone while the CLI ends; writing to it then must not stop the conversation being saved.
   for (const stream of [process.stdout, process.stderr]) stream.on('error', () => {});
-  try { writeJson(metaFor(request), { pid: process.pid, mode: request.writable ? 'write' : 'read', at: new Date().toISOString() }); } catch {}
+  try { writeJson(metaFor(request), { pid: process.pid, mode: request.full ? 'full' : request.writable ? 'write' : 'read', at: new Date().toISOString() }); } catch {}
   // One record per chat, so chats of the same device ending at the same moment never overwrite each other.
   const recordFile = path.join(STATE, 'cli-chats', request.device, 'chats', `${request.provider}-${request.chatId}.json`);
   fs.mkdirSync(path.dirname(recordFile), { recursive: true, mode: 0o700 });
@@ -906,4 +910,4 @@ async function main() {
 
 if (require.main === module) main().catch((error) => { process.stderr.write(`AgentDesk：${error.message}\r\n`); process.exit(1); });
 
-module.exports = { trustCodexFolder, incidentRecord, untrustedText, startupRecovery, takenSessions, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };
+module.exports = { antigravityMode, trustCodexFolder, incidentRecord, untrustedText, startupRecovery, takenSessions, resetConversation, computerPath, parseRequest, plan, sessionArgs, findNewSession, normalizeSandboxCwd, sessionExists, checkRecord, socketFor, upload };

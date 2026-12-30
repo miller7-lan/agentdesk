@@ -11,6 +11,7 @@ const flag = (name, fallback) => {
 
 contextBridge.exposeInMainWorld('desk', {
   lite: true,
+  notify: (title, body) => ipcRenderer.send('notify', title, body),
   setTheme: (theme) => ipcRenderer.send('theme:set', theme),
   platform: process.platform,
   system: {

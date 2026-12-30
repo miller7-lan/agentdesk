@@ -171,7 +171,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
 
   async function open({ provider, chatId, projectId, name, mode = 'write', cols = 120, rows = 32 }) {
     if (!PROVIDERS.has(provider) || !ID.test(chatId || '') || !ID.test(projectId || '')) throw new Error('cli_request_invalid');
-    if (!['write', 'read'].includes(mode)) throw new Error('cli_mode_invalid');
+    if (!['write', 'read'].includes(mode) && !(mode === 'full' && provider === 'antigravity')) throw new Error('cli_mode_invalid');
     if (!pty) throw new Error('这台电脑缺少终端组件（node-pty），请安装完整版 AgentDesk。');
     const key = provider + ':' + projectId + ':' + chatId;
     const current = sessions.get(key);
@@ -188,7 +188,7 @@ function createNativeCli({ loadConfig, keyFile = path.join(os.homedir(), '.agent
     sessions.set(key, entry);
     // This project's own folder first, so the CLI starts in it (a slow or failed mount does not hold the CLI back
     // for long: it retries by itself, and the running CLI sees the folder as soon as it is there).
-    if (root) await mountFor(sftpServer ? 'computer' : projectId, root, mode, key).catch(() => {});
+    if (root) await mountFor(sftpServer ? 'computer' : projectId, root, mode === 'full' ? 'write' : mode, key).catch(() => {});
     sessions.set(key, entry);
     setState(key, entry, 'connecting');
     connect(key, entry);

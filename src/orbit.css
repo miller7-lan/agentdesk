@@ -68,6 +68,16 @@ body.starting .orbit-home > * { visibility: hidden; }
 .orbit-pick svg { width: 14px; height: 14px; }
 .orbit-pick select { max-width: 190px; font: inherit; font-size: 12.5px; color: var(--muted); background: transparent; border: 0; border-radius: 6px; padding: 4px 2px; cursor: pointer; text-overflow: ellipsis; }
 .orbit-pick select:hover { color: var(--text); }
+.orbit-access { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; font: inherit; font-size: 12.5px; white-space: nowrap; color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 999px; cursor: pointer; }
+.orbit-access:hover { color: var(--text); }
+.orbit-access svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; }
+.orbit-access[hidden] { display: none; }
+.orbit-access.on, .native-cli-tools .chip.on { color: #d9822b; border-color: #d9822b; }
+.ask-dialog { width: min(440px, calc(100vw - 40px)); }
+.ask-dialog h2 { margin: 0 0 10px; font-size: 16px; }
+.ask-dialog p { margin: 0; white-space: pre-line; line-height: 1.65; color: var(--muted); }
+.ask-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.native-cli-tools .chip[hidden] { display: none; }
 .orbit-pick option { color: var(--text); background: var(--raised); }
 .orbit-send { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; color: var(--raised); background: var(--text); }
 .orbit-send svg { stroke-width: 2.3; }

@@ -1,7 +1,7 @@
 // AgentDesk Lite：只保留核心——经 SSH 在服务器上运行官方 CLI（原生 CLI 单聊），以及 CLI 经反向通道（pcbridge）
 // 在这台电脑的共用终端里执行命令。没有群聊、主控 Bridge、微信和修复助手，也不内置任何服务器配置：
 // 首次打开时由使用者在「连接服务器」里填地址并登录一次（lite-setup.js），结果存在 userData/server.json。
-const { app, BrowserWindow, ipcMain, nativeTheme, dialog, shell, session } = require('electron');
+const { app, BrowserWindow, Notification, ipcMain, nativeTheme, dialog, shell, session } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID } = require('node:crypto');
@@ -12,6 +12,7 @@ const { detectOs, parseBuild, materialFor, isWindows11 } = require('./src/platfo
 const setup = require('./lite-setup');
 
 if (!app.requestSingleInstanceLock()) app.quit();
+if (process.platform === 'win32') app.setAppUserModelId('local.agentdesk.lite');   // Windows shows notifications only with it
 
 const mac = process.platform === 'darwin';
 const platformName = detectOs({ platform: process.platform });
@@ -196,8 +197,8 @@ function validCliChats(list) {
   return list.filter((chat) => chat && typeof chat === 'object' && /^C[0-9a-f-]{36}$/.test(chat.id || '') &&
     typeof chat.project === 'string' && chat.project.length <= 128 && /^(claude|codex|grok|antigravity)$/.test(chat.agent || '') &&
     (chat.title === undefined || (typeof chat.title === 'string' && chat.title.length <= 200)) &&
-    (chat.created === undefined || Number.isFinite(chat.created)))
-    .slice(0, 200).map(({ id, project, agent, title, created }) => ({ id, project, agent, title, created }));
+    (chat.created === undefined || Number.isFinite(chat.created)) && (chat.full === undefined || typeof chat.full === 'boolean'))
+    .slice(0, 200).map(({ id, project, agent, title, created, full }) => ({ id, project, agent, title, created, ...(full && { full: true }) }));
 }
 ipcMain.handle('tui:chats', (event) => {
   if (!fromMainWindow(event)) return [];
@@ -329,6 +330,13 @@ function createWindow() {
   }
 }
 
+// 系统通知：窗口不在前台时，CLI 断线、退出或响铃。
+ipcMain.on('notify', (event, title, body) => {
+  if (!fromMainWindow(event) || typeof title !== 'string' || typeof body !== 'string' || !Notification.isSupported()) return;
+  const note = new Notification({ title: title.slice(0, 80), body: body.slice(0, 200) });
+  note.on('click', () => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.show(); win.focus(); } });
+  note.show();
+});
 ipcMain.on('theme:set', (_e, theme) => {
   const t = theme === 'light' ? 'light' : 'dark';
   nativeTheme.themeSource = t;

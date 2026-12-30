@@ -74,6 +74,7 @@
     <footer class="native-cli-tools" id="nativeCliTools">
       <button type="button" class="chip" data-cli-tool="upload" title="上传文件给 CLI（也可以直接拖进来或粘贴图片）"><svg viewBox="0 0 24 24"><path d="M16 7l-7.5 7.5a2.5 2.5 0 0 0 3.5 3.5L19 11a4.5 4.5 0 0 0-6.4-6.4L5 12.2"/></svg>附件</button>
       <button type="button" class="chip" data-cli-tool="terminal" title="你电脑上的共用终端：CLI 用 pc 命令在这里执行，你可以随时输入、中断、接管"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>终端</button>
+      <button type="button" class="chip" data-cli-tool="access" title="agy 执行操作前是否询问你" hidden><svg viewBox="0 0 24 24"><path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6l-8-3z"/></svg><span></span></button>
       <button type="button" class="chip" data-cli-tool="model" title="在 CLI 里打开 /model（会先清空当前输入的那一行）"><svg viewBox="0 0 24 24"><path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="m3 13 9 5 9-5"/></svg>模型</button>
       <button type="button" class="chip" data-cli-tool="quota" title="在 CLI 里打开它自己的额度页（会先清空当前输入的那一行）"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 8 8h-8z"/></svg>额度</button>
       <button type="button" class="chip" data-cli-tool="help" title="原生 CLI 帮助：按键、命令、断线、开通"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg>帮助</button>
@@ -88,7 +89,36 @@
   let stepView = null;
   const firstTasks = new Map();   // chatId -> the task given on the start page, until it is in the CLI
   let current = null;             // { key, provider, projectId, chatId, state, mode, cwd, error }
-  let wanted = 'write';
+  // 完全自动: agy acts without asking. Each chat keeps its own choice (session.full); the start page's is for new chats.
+  const isFull = () => A.store.get('agyFull', false) === true;
+  const modeOf = (conv) => (conv.provider === 'antigravity' && conv.session?.full && !conv.step ? 'full' : 'write');
+  const FULL_NOTE = 'agy 会直接执行所有操作，不再逐次询问：包括修改和删除这台电脑上的文件、在这台电脑上运行命令。出错时可能无法恢复，请先备份重要文件。';
+  async function setFull(on) {
+    if (on && !isFull() && !await ask('新对话使用「完全自动」？', FULL_NOTE + '\n\n这个选择会记住，用于之后新建的 agy 对话；已有的对话不变。', '打开完全自动')) return false;
+    A.store.set('agyFull', on);
+    return true;
+  }
+  // In the page, not window.confirm: on Windows Electron's own box can leave the text fields without the keyboard.
+  function ask(title, text, okLabel) {
+    return new Promise((resolve) => {
+      const dialog = document.createElement('dialog');
+      dialog.className = 'orchestrator-dialog ask-dialog';
+      dialog.innerHTML = '<form method="dialog"><h2></h2><p></p><footer><button class="btn" value="no" autofocus>取消</button><button class="btn primary" value="ok"></button></footer></form>';
+      dialog.querySelector('h2').textContent = title;
+      dialog.querySelector('p').textContent = text;
+      dialog.querySelector('[value="ok"]').textContent = okLabel;
+      dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'ok'); });
+      document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  // The CLI takes the keyboard only when nobody is typing elsewhere: a refresh must not move a half-typed search,
+  // chat name or dialog answer into the CLI.
+  function focusTerm() {
+    const at = document.activeElement;
+    if (at?.closest?.('#nativeCli, input, textarea, select, [contenteditable="true"]') || document.querySelector('dialog[open]')) return;
+    term?.focus();
+  }
   let term = null;
   let fit = null;
   const opening = new Set();      // chatIds currently opening over SSH
@@ -111,7 +141,7 @@
   };
   const save = () => {
     const shownChats = A.D.sessions.filter((s) => s.surface === 'cli')
-      .map(({ id, project, agent, title, created }) => ({ id, project, agent, title, created }));
+      .map(({ id, project, agent, title, created, full }) => ({ id, project, agent, title, created, ...(full && { full: true }) }));
     const ids = new Set(shownChats.map((chat) => chat.id));
     const list = [...shownChats, ...saved().filter((chat) => !ids.has(chat.id))].slice(0, 100);
     try { localStorage.setItem(KEY, JSON.stringify(list)); } catch {}
@@ -123,7 +153,7 @@
     return minutes < 1 ? '刚刚' : minutes < 60 ? minutes + ' 分钟前' : minutes < 1440 ? Math.round(minutes / 60) + ' 小时前' : Math.round(minutes / 1440) + ' 天前';
   };
   const asSession = (chat) => ({ id: chat.id, project: chat.project, agent: chat.agent, surface: 'cli', title: chat.title || CLI_NAMES[chat.agent] || 'CLI',
-    created: chat.created, status: 'idle', time: rel(chat.created), items: [], live: true, diffs: [], term: [] });
+    created: chat.created, full: chat.full === true, status: 'idle', time: rel(chat.created), items: [], live: true, diffs: [], term: [] });
   // The sidebar list is rebuilt from VPS2 threads now and then; the CLI chats are put back after each rebuild.
   function restore() {
     let added = false;
@@ -138,15 +168,16 @@
   function create(project, agent, id = 'C' + crypto.randomUUID(), first = null) {
     restore();
     if (A.D.sessions.some(s => s.id === id)) { A.openSession(id); return; }
-    const chat = { id, project, agent, title: first?.title || CLI_NAMES[agent] || 'CLI', created: Date.now() };
+    const chat = { id, project, agent, title: first?.title || CLI_NAMES[agent] || 'CLI', created: Date.now(), full: agent === 'antigravity' && isFull() };
     if (first?.prompt || first?.files?.length) firstTasks.set(id, { prompt: first.prompt || '', files: first.files || [], since: Date.now() });
     A.D.sessions.unshift(asSession(chat));
     save();
     A.openSession(chat.id);
   }
   async function remove(s) {
-    if (!window.confirm(`删除「${s.title}」？CLI 会结束，这个对话的记录也不再保留。`)) return;
-    await call('forget', { provider: agentOf(s), projectId: A.proj(s.project)?.id, chatId: s.id }).catch(() => {});
+    if (!await ask(`删除「${s.title}」？`, 'CLI 会结束，这个对话的记录也不再保留。', '删除') || !A.D.sessions.includes(s)) return;
+    let ended = true;
+    await call('forget', { provider: agentOf(s), projectId: A.proj(s.project)?.id, chatId: s.id }).catch(() => { ended = false; });
     try { localStorage.removeItem('cli-handoff:' + s.id); localStorage.removeItem('cli-handoff-ack:' + s.id); } catch {}
     forgotten.add(s.id);
     firstTasks.delete(s.id);
@@ -156,7 +187,7 @@
       const next = A.D.sessions.find((x) => x.live && !x.agentThread);
       if (next) A.openSession(next.id); else if (window.AgentDeskHome) window.AgentDeskHome.open(s.project); else A.newDirect(s.project, s.agent);
     } else A.renderAll();
-    A.toast('已删除会话');
+    A.toast(ended ? '已删除会话' : '已从列表删除，但没连上服务器：它的 CLI 可能还在运行，无人连接约 2 小时后会自行结束');
   }
 
   const call = async (op, fields) => {
@@ -199,6 +230,28 @@
     return true;
   }
 
+  // Web addresses the CLI prints as plain text, also when the terminal wrapped them over several rows.
+  function linksAt(row) {
+    const buffer = term.buffer.active;
+    let first = row - 1;
+    while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
+    let text = '';
+    const at = [];                                   // where each character stands (wide ones take two columns)
+    for (let y = first; y === first || buffer.getLine(y)?.isWrapped; y++) {
+      const line = buffer.getLine(y);
+      if (!line || y - first > 40) break;
+      for (let x = 0; x < line.length; x++) {
+        const cell = line.getCell(x);
+        if (!cell?.getWidth()) continue;
+        for (const unit of (cell.getChars() || ' ').split('')) { text += unit; at.push({ x: x + 1, y: y + 1 }); }
+      }
+    }
+    return [...text.matchAll(/https?:\/\/[\w\-.~:/?#[\]@!$&'()*+,;=%]+/g)].map((found) => {
+      const url = found[0].replace(/[.,;:!?'")\]]+$/, '');
+      return { text: url, range: { start: at[found.index], end: at[found.index + url.length - 1] }, activate: () => window.open(url) };
+    }).filter(({ range }) => range.start.y <= row && row <= range.end.y);
+  }
+
   function ensureTerm() {
     if (term) return term;
     term = new window.Terminal({
@@ -235,6 +288,8 @@
     term.onData((data) => send(data));
     term.onBinary((data) => send(data));
     term.onResize(({ cols, rows }) => { if (current?.state === 'ready') call('resize', { key: current.key, cols, rows }).catch(() => {}); });
+    term.onBell(() => tell('需要你看一下'));
+    term.registerLinkProvider({ provideLinks: (row, done) => done(linksAt(row)) });
     term.onTitleChange((title) => { $('#nativeCliWhere').title = title; });
     new ResizeObserver(() => refit()).observe($('#nativeCliScreen'));
     return term;
@@ -349,7 +404,7 @@
       await call('handoff-resend', { provider: conv.provider, chatId: conv.chatId, projectId: conv.projectId }).catch(() => {});
     }
     if (before?.key && ['ready', 'connecting', 'reconnecting'].includes(before.state)) await call('close', { key: before.key }).catch(() => {});
-    await call('open', { ...fields, mode: wanted, cols: term?.cols || 120, rows: term?.rows || 32 });
+    await call('open', { ...fields, mode: modeOf(conv), cols: term?.cols || 120, rows: term?.rows || 32 });
     for (let waited = 0; waited < 45000; waited += 1500) {
       await new Promise((resolve) => setTimeout(resolve, 1500));
       const status = await call('status', fields).catch(() => null);
@@ -404,8 +459,14 @@
     const [dot, label] = STATES[state] || STATES.closed;
     $('#nativeCliState').className = 'native-cli-state ' + dot;
     $('#nativeCliState span:last-child').textContent = state === 'ready'
-      ? '已连接' + ({ direct: ' · 直连', backup: ' · 备用线路' }[current.route] || '') + (current.mode === 'read' ? ' · 只读' : '') : label;
-    const mode = current?.state === 'ready' || current?.state === 'connecting' ? current.mode : wanted;
+      ? '已连接' + ({ direct: ' · 直连', backup: ' · 备用线路' }[current.route] || '') + ({ read: ' · 只读', full: ' · 完全自动' }[current.mode] || '') : label;
+    const running = ['ready', 'connecting', 'reconnecting'].includes(state);
+    const mode = running && current.mode ? current.mode : modeOf(conv);
+    const access = view.querySelector('[data-cli-tool="access"]');
+    access.hidden = conv.provider !== 'antigravity';
+    access.classList.toggle('on', mode === 'full');
+    access.setAttribute('aria-pressed', String(mode === 'full'));
+    access.querySelector('span').textContent = mode === 'full' ? '完全自动' : '每次询问';
     $('#nativeCliRestart').hidden = !['disconnected', 'exited', 'failed', 'not_enabled'].includes(state);
     $('#nativeCliStop').hidden = !['ready', 'connecting', 'reconnecting'].includes(state);
     const hasHandoff = Boolean(localStorage.getItem('cli-handoff:' + conv.chatId));
@@ -447,7 +508,7 @@
       $('#nativeCliCardText').textContent = card[1] || '';
       $('#nativeCliStart').textContent = card[2];
     }
-    if (state === 'ready') requestAnimationFrame(() => { refit(); if (document.activeElement?.closest?.('#nativeCli') == null) term?.focus(); });
+    if (state === 'ready') requestAnimationFrame(() => { refit(); focusTerm(); });
   }
 
   // A taken-over group step: the member's own CLI and conversation; 交还 hands it back, 回到过程 keeps it connected.
@@ -479,7 +540,7 @@
       $('#nativeCliStart').textContent = card[2];
       $('#nativeCliStart').hidden = !card[2];
     }
-    if (state === 'ready') requestAnimationFrame(() => { refit(); if (document.activeElement?.closest?.('#nativeCli') == null) term?.focus(); });
+    if (state === 'ready') requestAnimationFrame(() => { refit(); focusTerm(); });
   }
 
   function openStep({ sessionId, provider, taskId, stepId }) {
@@ -549,8 +610,9 @@
     refit();
     if (!term || current?.state !== 'ready') return;
     const { cols, rows } = term;
-    call('resize', { key: current.key, cols: Math.max(10, cols - 1), rows }).catch(() => {});
-    setTimeout(() => call('resize', { key: current.key, cols, rows }).catch(() => {}), 80);
+    const { key } = current;   // another chat may be open when the second one goes out
+    call('resize', { key, cols: Math.max(10, cols - 1), rows }).catch(() => {});
+    setTimeout(() => call('resize', { key, cols, rows }).catch(() => {}), 80);
   }
 
   async function start() {
@@ -562,10 +624,10 @@
     ensureTerm();
     term.reset();
     refit();
-    current = { ...(current || {}), chatId: targetId, provider: conv.provider, projectId: conv.projectId, state: 'connecting', mode: wanted, error: null };
+    current = { ...(current || {}), chatId: targetId, provider: conv.provider, projectId: conv.projectId, state: 'connecting', mode: modeOf(conv), error: null };
     render();
     try {
-      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: targetId, mode: wanted, cols: term.cols, rows: term.rows,
+      const value = await call('open', { provider: conv.provider, projectId: conv.projectId, name: conv.name, chatId: targetId, mode: current.mode, cols: term.cols, rows: term.rows,
         ...(conv.step && { taskId: conv.step.taskId, stepId: conv.step.stepId }) });
       if (conversation()?.chatId !== targetId) return;
       current = { ...current, ...value };
@@ -576,16 +638,38 @@
     } finally { opening.delete(targetId); }
     if (conversation()?.chatId !== targetId) return;
     render();
-    if (current.state === 'ready') { term.focus(); nudge(); if (!conv.step) { watchReceipt(conv); flushUploads(); } }
+    if (current.state === 'ready') { focusTerm(); nudge(); if (!conv.step) { watchReceipt(conv); flushUploads(); } }
     else if (current.state === 'failed' && !conv.step) openFailed(conv);
     // open can return while the connection is still being made; the files then go up on the 'ready' event.
     else if (!['connecting', 'reconnecting'].includes(current.state) && waitingUploads.delete(targetId)) A.toast('CLI 没有连上，等待上传的文件已取消');
   }
 
+  // The mode is given to agy when it starts: a running one is restarted and continues its conversation.
+  async function switchAccess() {
+    const conv = conversation();
+    if (conv?.provider !== 'antigravity' || conv.step || opening.has(conv.chatId)) return;
+    const running = () => ['ready', 'connecting', 'reconnecting'].includes(current?.state);
+    const next = !((running() && current.mode ? current.mode : modeOf(conv)) === 'full');
+    const restart = running() ? '\n\nagy 会重新打开并接着现在的对话。它正在做的这一步会中断，输入框里没发送的文字会丢失。' : '';
+    const sure = next ? await ask('这个对话改为「完全自动」？', FULL_NOTE + restart, '打开完全自动')
+      : !restart || await ask('这个对话改为「每次询问」？', 'agy 执行操作前会先问你。' + restart, '切换');
+    if (!sure || conversation()?.chatId !== conv.chatId || opening.has(conv.chatId)) return;
+    if (running()) {
+      const { key } = current;
+      try { await call('close', { key }); }
+      catch (error) { A.toast('没能切换：' + explain(error)); return; }
+    }
+    conv.session.full = next;
+    save();
+    if (conversation()?.chatId !== conv.chatId) return;   // opened in the new mode when the person comes back
+    if (restart) await start(); else render();
+    A.toast(next ? '这个对话已改为完全自动' : '这个对话已改为每次询问');
+  }
+
   async function stop() {
     if (!current?.key) return;
-    if (!window.confirm('结束这个 CLI？对话记录会保留，下次打开时继续。')) return;
-    const key = current.key;
+    const { key } = current;
+    if (!await ask('结束这个 CLI？', '对话记录会保留，下次打开时继续。', '结束')) return;
     let answer;
     try { answer = await call('close', { key }); }
     catch (error) { A.toast('没能结束 CLI：' + explain(error) + '。它可能仍在运行，请稍后再点「结束」。'); return; }
@@ -716,6 +800,7 @@
     const tool = event.target.closest('[data-cli-tool]')?.dataset.cliTool;
     if (tool === 'upload') $('#nativeCliFile').click();
     else if (tool === 'help') window.AgentDeskNativeCliHelp?.open();
+    else if (tool === 'access') switchAccess();
     else if (tool === 'terminal') window.AgentDeskTerminal?.show(true);
     else if (tool === 'model' || tool === 'quota') {
       const command = tool === 'model' ? '/model' : USAGE_COMMANDS[current?.provider] || '/usage';
@@ -849,7 +934,8 @@
   // Images pasted from the clipboard go up as files (the CLI on VPS2 cannot read this computer's clipboard).
   $('#nativeCliScreen').addEventListener('paste', (event) => {
     const files = [...(event.clipboardData?.files || [])];
-    if (!files.length) return;
+    // Word and Excel put a picture of the text next to the text: the text is what was meant.
+    if (!files.length || event.clipboardData.getData('text/plain')) return;
     event.preventDefault();
     event.stopPropagation();
     upload(files);
@@ -883,6 +969,11 @@
   // A drag that ends anywhere else (outside the window, Esc) must not leave the cover up.
   for (const type of ['drop', 'dragend']) window.addEventListener(type, hideDrop, true);
 
+  // A system notification, only while the person is in another program.
+  function tell(what) {
+    if (what && !document.hasFocus()) window.desk?.notify?.(CLI_NAMES[current?.provider] || 'CLI', `${conversation()?.session?.title || ''}：${what}`);
+  }
+
   api.onEvent((event) => {
     if (!current || event.key !== current.key) return;
     if (event.type === 'data') {
@@ -899,9 +990,7 @@
       if (event.state === 'ready' && !stepConv) { watchReceipt(conversation()); flushUploads(); }
       // A failed start (also right after a first line of output), or a connection that never came back.
       if (!stepConv && (event.state === 'failed' || (event.state === 'disconnected' && was !== 'ready'))) openFailed(conversation());
-      if (event.state !== 'ready' && was === 'ready' && document.hidden) {
-        window.desk?.notify?.(`${CLI_NAMES[current.provider] || 'CLI'} ${STATES[event.state]?.[1] || ''}`);
-      }
+      if (event.state !== 'ready' && was === 'ready') tell(STATES[event.state]?.[1]);
     }
   });
 
@@ -933,5 +1022,5 @@
   new MutationObserver(() => { if (term) term.options.theme = theme(); })
     .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-skin', 'style'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (term) term.options.theme = theme(); });
-  window.AgentDeskNativeCli = { create, remove, start, restore, openStep, handback, stepOpen: (sessionId) => stepView?.sessionId === sessionId };
+  window.AgentDeskNativeCli = { isFull, setFull, create, remove, start, restore, openStep, handback, stepOpen: (sessionId) => stepView?.sessionId === sessionId };
 })();
